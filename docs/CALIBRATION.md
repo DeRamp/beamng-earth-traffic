@@ -187,12 +187,60 @@ veh/h/lane with no bottleneck the window does not jam on its own (same as before
 the waves live in the micro window round the player (and its puppets and real cars); far traffic drawn from macro
 cells is still a smooth queue. Cost: ~3 us per car per micro step (was ~2.3), 200 cars at 5 Hz = 0.003 ms a frame.
 
+## Every car simulated (micro model over the whole window)
+
+Since the stop-and-go change, the micro model runs over the whole loaded window (`config.t.microEverywhere`), so its
+own jams are the ones the player sees. It had never been checked against PeMS. `tools/calibration/microcal.py` runs
+the calib.py road ensemble with every car simulated: the macro warm start up to the start hour, then car by car,
+sampled every 5 min. A 200 m cell is slow when its cars' space-mean speed is under 72 km/h, the same test as the
+detectors. The same roads and seeds run through the macro model alone for comparison.
+
+First run, 4 roads, 05:00-21:00: the car model was slow **50%** of the time (macro 4.6%, PeMS 4.9%); the busy roads
+were slow 46-87% of the day. Three causes:
+
+- **Desired speeds 15 km/h low.** `v0At` still divided the cell speed by the old over-posted factor 1.10 (now 1.04),
+  so drivers wanted 98 km/h and light traffic ran at 87-91 km/h, against PeMS's 108.
+  Now v0 = vf x `microV0` 1.1, and light traffic runs at 107-110 km/h.
+- **IDM sags long before capacity.** Plain IDM's equilibrium speed falls as soon as gaps shrink: 80 km/h at 1500
+  veh/h/lane and 78 at 1800, which PeMS never shows before a breakdown. Every merge's small dip then read as slow.
+  IIDM (Treiber & Kesting 2013) keeps v0 until the gap reaches s0 + vT (triangular diagram): 104 / 102 km/h at
+  1300 / 1800 veh/h/lane.
+- **Merges broke down early.** Ramp cars entered the acceleration lane at 81 km/h (now 95% of v0, `rampInV`). A
+  slowly rising demand through a merge broke down at ~1600 veh/h/lane, against 1755 in the macro model and 1785
+  (median pre-breakdown flow) in PeMS. The cars' time gaps are now scaled by `microT`.
+  On top of that, the road's `capFit` lowers T so that 1 / (T + 0.25 s) rises with the macro capacity: busy roads
+  were given more capacity to carry their data peak, and the cars now carry it too. Queues discharge at ~1600-1800
+  veh/h/lane (PeMS 1589).
+
+14:00-20:00, 4 roads, slow share of cells:
+
+| | 14 | 15 | 16 | 17 | 18 | 19 | all | hourly error |
+|---|---|---|---|---|---|---|---|---|
+| PeMS D8 | 5.8 | 8.6 | 11.1 | 12.3 | 7.2 | 2.0 | 7.8% | |
+| macro | 9.8 | 9.5 | 9.7 | 10.6 | 5.8 | 3.6 | 8.2% | 2.1 pp |
+| cars, IIDM + v0 + ramps, microT 0.9 | 21.1 | 37.8 | 46.3 | 46.7 | 43.3 | 19.7 | 35.8% | 29.3 pp |
+| cars, microT 0.75 | 13.3 | 21.1 | 22.6 | 22.0 | 15.3 | 2.2 | 16.1% | 9.2 pp |
+| **cars, microT 0.65 (default)** | 7.8 | 10.5 | 11.6 | 14.7 | 4.5 | 1.1 | **8.4%** | **1.9 pp** |
+
+Per road the car model now matches the macro model: 0.1 / 19.5 / 3.6 / 13.9% slow vs 0.0 / 20.4 / 3.8 / 12.3%.
+Jam durations are like the macro model's: p25/50/75/90 of 20/25/35/55 min, against 20/25/35/65. The 6-hour window
+cuts the long ones; the full-day macro figures are above. A mean T of 0.78 s sounds short, but it is what merges
+need to carry the flows the detectors count. Highway headways at capacity are ~1.0-1.2 s, and the IIDM's s0 + vT
+counts gaps between bumpers, so the comparison is rough. The cost is a run of 16 h a road (~2 h of CPU each), so
+only 4 roads were run; more are queued.
+
+Waves with these settings (`test_waves`): -21 km/h (NGSIM -21), slow phases 12 km/h. Go phases are faster, 85 km/h at
+the 90th percentile against NGSIM's 52-60, because IIDM drivers return to full speed in a clear stretch. US-101's
+15 minutes were the start of a long peak, where nobody got back up to speed.
+
 ## Not tested in game
 
 - The warm-start hitch on load: offline 0.1-0.3 s for two 20 km carriageways at worst; in game unknown. Moving the
   US corridor on no longer reloads it (1 km chunks, `stream.lua`): offline the move itself takes ~0.2 ms and warming
   the new kilometre 10-25 ms spread over 1 ms per frame; in game the extra cost is BeamNG.Earth's `toGame` for the
   new window's points, not measured.
+- The cost of every car simulated in game (offline ~0.4-0.5 ms a frame for both directions of a 20 km window), and
+  how the queues and waves look far ahead.
 - Whether the new jam frequency feels right from the driver's seat, and how the micro window (unchanged) looks
   inside the denser rush hours.
 - Corridors from the all-US data (their volumes and TMAS profiles were not available here; only the synthetic

@@ -41,6 +41,14 @@ local function rampZone(cw, s)
 end
 M.rampZone = rampZone
 
+-- the on-ramp whose acceleration lane is within look m ahead of s (or alongside)
+local function onRampAhead(cw, s, look)
+  for _, r in ipairs(cw.ramps) do
+    if r.kind == 'on' and r.s - s < look and s < r.s + r.length then return r end
+  end
+  return nil
+end
+
 -- Lane count blended over 120 m around a cell boundary where it changes, for lateral positions only: with the
 -- integer count every car jumped half a lane sideways at each change of the OSM lanes tag (seen as weaving).
 local function lanesSmooth(cw, s)
@@ -61,11 +69,29 @@ end
 
 -- ------------------------------------------------------------------ IDM
 local delta = 4
+-- time-gap multiplier of the carriageway being stepped (setTMul): the micro capacity follows the macro one
+local tMul = 1
 local function idm(d, v, s, vl, v0)
-  local acc = d.a * (1 - (v / max(v0, 0.1)) ^ delta)
+  v0 = max(v0, 0.1)
+  local acc = d.a * (1 - (v / v0) ^ delta)
   if s then
-    local ss = d.s0 + max(0, v * d.T + v * (v - vl) / (2 * sqrt(d.a * d.b)))
-    acc = acc - d.a * (ss / max(s, 0.1)) ^ 2
+    local ss = d.s0 + max(0, v * d.T * tMul + v * (v - vl) / (2 * sqrt(d.a * d.b)))
+    local z = ss / max(s, 0.1)
+    if config.v.iidm then
+      -- IIDM (Treiber & Kesting 2013): steady following at min(v0, (s - s0) / T), the triangular fundamental
+      -- diagram. Plain IDM drives well under v0 at any real density (~80 km/h at 1500-1800 veh/h/lane), which PeMS
+      -- detectors never show before a breakdown.
+      if v <= v0 then
+        if z >= 1 then acc = d.a * (1 - z * z)
+        elseif acc > 1e-3 then acc = acc * (1 - z ^ (2 * d.a / acc))
+        else acc = 0 end
+      else
+        local af = -d.b * (1 - (v0 / v) ^ (d.a * delta / d.b))
+        acc = z >= 1 and af + d.a * (1 - z * z) or af
+      end
+    else
+      acc = acc - d.a * z * z
+    end
   end
   return max(acc, -9)
 end
@@ -152,7 +178,9 @@ local function v0At(ms, d)
   if d.slowV then return d.slowV end
   local cw = ms.cw
   local vf = cw.cells.vf[cellOf(cw, d.s)]
-  local v0 = d.v0f * vf / 1.1          -- cells carry posted * 1.1; v0f spreads drivers around the posted speed
+  -- cells carry the free-flow speed (posted * overPosted, PeMS 108 km/h on 65 mph roads); a driver's desired speed is
+  -- above it (microV0) so that the cars' own mean speed in light traffic comes out at it. v0f spreads the drivers.
+  local v0 = d.v0f * vf * config.v.microV0
   for _, b in ipairs(ms.blocks) do
     if d.lane ~= b.lane and d.s > b.s0 - 150 and d.s < b.s1 + 50 then return v0 * 0.7 end   -- rubbernecking
   end
@@ -315,9 +343,9 @@ local function mobil(ms, d, by)
           elseif ex and ex.s - d.s < 1500 and ex.s > d.s then
             bias = nl < cur and (1.5 + 3 * (1 - (ex.s - d.s) / 1500)) or -3     -- get right for the exit
           else
-            local rz0 = rampZone(ms.cw, d.s + 100)
+            local rz0 = onRampAhead(ms.cw, d.s, v.mergeLook_m)
             if rz0 and rz0.kind == 'on' and cur == 0 and nl == 1 and by[-1] and #by[-1] > 0 then
-              bias = v.courtesy                                                 -- make room for merging cars
+              bias = v.mergeBias or v.courtesy                                  -- make room for merging cars
             elseif rz0 and rz0.kind == 'on' and nl == 0 then
               bias = -v.courtesy
             else
@@ -416,7 +444,7 @@ local function insertArrivals(ms, st, by, env)
     for j, r in ipairs(cw.ramps) do
       if r.kind == 'on' and ms.sA and r.s >= ms.sA and r.s < ms.sB and (st.rampQ[j] or 0) >= 1 then
         if not env or not env.canSpawnAt or env.canSpawnAt(cw, r.s, -1) then
-          local d = tryInsert(ms, -1, r.s + 1, 0.75 * v.v0_ms, false, by)
+          local d = tryInsert(ms, -1, r.s + 1, v.rampInV * v.v0_ms, false, by)
           if d then
             d.wantsIn = true
             st.rampQ[j] = st.rampQ[j] - 1
@@ -576,6 +604,16 @@ local function drive(ms, d, by, dt, nDelay)
   d.accCmd = cmd
 end
 
+-- The cars' time gaps on this carriageway: microT (the micro merges' own capacity next to the calibrated macro
+-- one) and the road's capFit (model.fitCapacity raises a busy road's capacity to carry its data peak; the cars
+-- carry it by keeping shorter gaps). Capacity of the triangular diagram is 1 / (T + (s0 + len) / v0): T is solved
+-- for capacity * capFit with T 1.2 s and (s0 + len) / v0 0.25 s.
+local function setTMul(ms)
+  local f = ms.cw.capFit or 1
+  tMul = (config.v.microT or 1) * (f > 1 and math.max(0.5, (1.45 / f - 0.25) / 1.2) or 1)
+end
+M.setTMul = setTMul
+
 -- A micro step is split in three so its work can be spread over the frames it spans (model.update): stepBegin
 -- (arrivals, lane lists), stepPart (decisions of the next share of the drivers, on the positions at the step's
 -- start) and stepEnd (the rest of the drivers, then everybody moves). Positions only change in stepEnd, so the
@@ -601,6 +639,7 @@ function M.stepPart(ms, frac)
   local cars, dt = ms.cars, ms.stepDt
   local nDelay = floor(config.v.reaction_s / dt + 0.5)
   local upto = min(#cars, math.ceil(frac * #cars))
+  setTMul(ms)
   for i = ms.cursor, upto do
     local d = cars[i]
     if d.accStep ~= ms.stepN then drive(ms, d, ms.by, dt, nDelay) end
@@ -620,6 +659,7 @@ function M.stepEnd(ms, st, dt, env)
   ms.stepOpen = false
   -- every driver not yet done (cars that moved in the list since the slices ran included)
   local nDelay = floor(v.reaction_s / dt + 0.5)
+  setTMul(ms)
   for _, d in ipairs(ms.cars) do
     if d.accStep ~= ms.stepN then drive(ms, d, ms.by, dt, nDelay) end
   end

@@ -41,6 +41,20 @@ numbers in docs/CALIBRATION.md.
   impostor range (down to 40 %) instead. Real (soft-body) cars stay at 10. The macro model is unchanged, so the
   calibrated jam lengths and durations hold.
 
+- **Every car on the loaded road is simulated.** The car-by-car model now runs over the whole loaded window (15 km
+  ahead, 5 km behind), not just round the player, so waves form wherever there is a queue. The flow model still
+  warms the road from 03:00 (and each new kilometre), feeds the window's ends and is the calibration reference;
+  its density and speed become cars on load. Steps are spread over frames (offline: ~1,300 cars a direction cost
+  0.22 ms a frame on average, 0.76 ms at the 99th percentile; both directions ~0.4-0.5 ms). Far cars are drawn
+  nearest first from real car positions, which ends the even spacing and the 200 m loop pop. Slow PCs still shrink
+  the window (`config.rangeScale`). Turn it off with `config.t.microEverywhere = false`.
+- **The car model calibrated on PeMS.** With every car simulated, the first check showed the car model jamming ten
+  times too often (50% slow vs 5% real). Fixed: desired speeds were ~15 km/h low (left over from the free-flow
+  change), plain IDM sagged to 80 km/h at 1500 veh/h/lane where detectors show ~100 (now IIDM, `iidm`), ramp cars
+  entered at 81 km/h (`rampInV`), and merges broke down at ~1600 veh/h/lane, against ~1785 in PeMS. Time gaps now
+  scale with `microT` 0.65 and with each road's fitted capacity (`capFit`). 14:00-20:00 on the test roads: slow
+  8.4% (PeMS 7.8%, flow model 8.2%), hourly error 1.9 points. Waves still run at -21 km/h (NGSIM -21).
+
 ## 0.5.1 (swap choice follows the motion vector, 2026-12-01)
 
 Which model cars become real (soft-body) cars now follows where the player is **moving**, not where the car is

@@ -11,14 +11,14 @@ real = json.load(open(HERE + '/real.json')); dpl = json.load(open(HERE + '/dpl.j
 H0, H1 = 5, 21
 
 LUA = r'''
-return function(cor, seed)
-  local W = model.new(cor, { hour = 5, dayType = 'weekday', seed = seed })
+return function(cor, seed, h0, h1)
+  local W = model.new(cor, { hour = h0, dayType = 'weekday', seed = seed })
   model.warmStart(W)
   local st, ms, c = W.mac.a, W.mic.a, cor.cways.a.cells
   local out, env = {}, { centre = {}, playerS = {} }
   local per = 5 * 300
   local sumv, cnt = {}, {}
-  for step = 1, 16 * 3600 * 5 do
+  for step = 1, (h1 - h0) * 3600 * 5 do
     model.update(W, 0.2, env)
     if step % 25 == 0 then          -- every 5 s: space-mean speed per cell
       for i = 1, st.n do sumv[i], cnt[i] = sumv[i] or 0, cnt[i] or 0 end
@@ -52,16 +52,17 @@ def corridors(N, seed=1):
 
 def one(args):
     o, s, prof, over = args
+    over = dict(over); h0, h1 = over.pop('H0', H0), over.pop('H1', H1)
     lua = rt(); g = lua.globals()
     for k, v in over.items():
         if k.startswith('t.'): g.config.t[k[2:]] = v
         else: g.config.v[k] = v
     oo = dict(o); oo['profile'] = lua.table_from({'weekday': lua.table_from(prof)})
     cor = g.H.corridor(lua.table_from(oo))
-    rows, ncars = lua.execute(LUA)(cor, s)
+    rows, ncars = lua.execute(LUA)(cor, s, h0, h1)
     micro_rows = list(rows.values())
     cor2 = g.H.corridor(lua.table_from(oo))
-    macro_rows = list(g.H.day(cor2, s).values())[H0 * 12:H1 * 12]
+    macro_rows = list(g.H.day(cor2, s).values())[h0 * 12:h1 * 12]
     return dict(o=o, micro=micro_rows, macro=macro_rows, cars=ncars)
 
 def stats(rowsets):
@@ -87,8 +88,9 @@ if __name__ == '__main__':
     over = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
     procs = int(sys.argv[3]) if len(sys.argv) > 3 else 4
     cs, prof = corridors(N)
+    H0, H1 = over.get('H0', H0), over.get('H1', H1)
     # resumable: corridors already in microcal_out.json (same corridor and overrides) are kept
-    out = HERE + '/microcal_out.json'
+    out = HERE + '/microcal_out.json' if len(sys.argv) < 5 else sys.argv[4]
     res = json.load(open(out)) if os.path.exists(out) else []
     res = [r for r in res if r.get('over', {}) == over and r['o'] in [o for o, _ in cs]]
     todo = [(o, s, prof, over) for o, s in cs if o not in [r['o'] for r in res]]

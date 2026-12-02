@@ -121,6 +121,12 @@ M.v = {
   congestedAt = 1.05,             -- a cell breaks down above this x critical density ...
   recoverAt = 0.90,               -- ... and recovers below this (hysteresis band; = congestedAt: none)
   queueWave_kmh = 15,             -- measured branch: q = w (kj - k) inside queues (PeMS D8 fit: w 15, kj 133)
+  microV0 = 1.1,                  -- micro desired speed / cell free-flow speed: cars' mean in light traffic = vf
+  iidm = true,                    -- IIDM car following: speed holds near vf up to capacity (PeMS), plain IDM sags
+  rampInV = 0.95,                 -- on-ramp cars enter the acceleration lane at this share of v0_ms
+  mergeLook_m = 100,              -- lane-0 drivers this far before an on-ramp (and alongside it) make room
+  mergeBias = 0.6,                -- ... with this lane-change bias when ramp cars are there
+  microT = 0.65,                  -- time-gap multiplier for the micro merges to carry the macro model's capacity
   overPosted = 1.04,              -- free-flow speed / posted limit (PeMS D8: 108 km/h on 65 mph roads; was 1.10)
   macroSliceCells = 400,          -- cells updated per frame at most (time slicing)
   warmStart_h = 0,                -- > 0: fast-forward exactly this much model time on load; 0 = auto (below)

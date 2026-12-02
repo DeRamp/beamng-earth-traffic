@@ -243,7 +243,7 @@ function S.stream_moves_the_window_and_keeps_the_traffic()
   for _, id in ipairs(cor.order) do
     for _, c in ipairs(W.mic[id].cars) do
       local x, y = micro.pose(W.mic[id], c, 1)
-      poses[c] = { x, y, id }
+      poses[c] = { x, y, id, c.s, W.mic[id].cw.line.length }
     end
   end
   -- cars that crossed the window edges since the last macro step are booked into the cells first (the move does it)
@@ -261,7 +261,9 @@ function S.stream_moves_the_window_and_keeps_the_traffic()
   for _, id in ipairs(cor.order) do
     for _, c in ipairs(W.mic[id].cars) do
       local p = poses[c]
-      if p then
+      -- (a car on the old line's first or last metre sat on its clipped end chord: the new line runs through the
+      -- real road points there, up to a couple of metres to the side)
+      if p and p[4] > 1 and p[4] < p[5] - 1 then
         local x, y = micro.pose(W.mic[id], c, 1)
         T.near(x, p[1], 0.3, 'car x unchanged')
         T.near(y, p[2], 0.3, 'car y unchanged')
