@@ -283,14 +283,14 @@ local function mobil(ms, d, by)
   local v = config.v
   if d.slowV or d.pinned or d.lcT then return end
   local ex0 = d.exitJ and ms.cw.ramps[d.exitJ]
-  local urgent0 = (d.wantsMerge or 0) > 0 or d.lane == -1 or (ex0 and ex0.s - d.s < 1500 and ex0.s > d.s)
+  local urgent0 = (d.wantsMerge or 0) > 0 or d.lane == -1 or (ex0 and ex0.s - d.s < (v.exitPrep_m or 1500) and ex0.s > d.s)
   if d.lcCool > 0 and not urgent0 then return end
   local cur = d.lane
   local aCur = accIn(ms, d, cur, d.s, d.v, by)
   local ex = exitRamp(ms, d)
   local best, bestGain = nil, 0
   local opts = cur == -1 and { 0 } or { cur - 1, cur + 1 }
-  local urgent = (d.wantsMerge or 0) > 0 or cur == -1 or (ex and ex.s - d.s < 1500 and ex.s > d.s)
+  local urgent = (d.wantsMerge or 0) > 0 or cur == -1 or (ex and ex.s - d.s < (v.exitPrep_m or 1500) and ex.s > d.s)
   for _, nl in ipairs(opts) do
     local ok = laneOK(ms, nl, d.s)
     -- no going back to the lane just left (discretionary changes only): stops the left-right-left weave
@@ -340,16 +340,25 @@ local function mobil(ms, d, by)
             bias = (nl < cur) and (3 + 3 * max(0, 1 - (le - d.s) / 600)) or -5  -- leave a dropped lane
           elseif blockAhead(ms, nl, d.s, 400) or laneEndAhead(ms, nl, d.s, 600) then
             bias = -5
-          elseif ex and ex.s - d.s < 1500 and ex.s > d.s then
-            bias = nl < cur and (1.5 + 3 * (1 - (ex.s - d.s) / 1500)) or -3     -- get right for the exit
+          elseif ex and ex.s - d.s < (v.exitPrep_m or 1500) and ex.s > d.s then
+            bias = nl < cur and (1.5 + 3 * (1 - (ex.s - d.s) / (v.exitPrep_m or 1500))) or -3    -- get right for the exit
           else
             local rz0 = onRampAhead(ms.cw, d.s, v.mergeLook_m)
-            if rz0 and rz0.kind == 'on' and cur == 0 and nl == 1 and by[-1] and #by[-1] > 0 then
-              bias = v.mergeBias or v.courtesy                                  -- make room for merging cars
+            -- make room for merging cars: lane 0 moves left, and on 4+ lanes lane 1 too (mergeLanes), so that lane 0
+            -- has a lane to move into
+            local nClear = lanesAt(ms.cw, d.s) >= 4 and (v.mergeLanes or 1) or 1
+            if rz0 and rz0.kind == 'on' and cur < nClear and nl == cur + 1 and by[-1] and #by[-1] > 0 then
+              bias = v.mergeBias or v.courtesy
+            elseif rz0 and rz0.kind == 'on' and nl < nClear and nl < cur then
+              bias = -(v.mergeBias or v.courtesy)
             elseif rz0 and rz0.kind == 'on' and nl == 0 then
               bias = -v.courtesy
             else
               bias = nl < cur and v.keepRight or -v.keepRight
+              -- 4+ lanes: drivers stay out of the right lane, which the on-ramps feed (rightAvoid)
+              if (v.rightAvoid or 0) > 0 and lanesAt(ms.cw, d.s) >= 4 then
+                if nl == 0 then bias = bias - v.rightAvoid elseif cur == 0 then bias = bias + v.rightAvoid end
+              end
             end
           end
           local gain = aNew - aCur + v.politeness * (aNFnew - aNF + dOF) + bias - v.lcThreshold

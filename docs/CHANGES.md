@@ -54,6 +54,12 @@ numbers in docs/CALIBRATION.md.
   entered at 81 km/h (`rampInV`), and merges broke down at ~1600 veh/h/lane, against ~1785 in PeMS. Time gaps now
   scale with `microT` 0.65 and with each road's fitted capacity (`capFit`). 14:00-20:00 on the test roads: slow
   8.4% (PeMS 7.8%, flow model 8.2%), hourly error 1.9 points. Waves still run at -21 km/h (NGSIM -21).
+- **4-lane roads, exits and merges.** Four more test roads showed the car model jamming 4-lane roads (61-74% slow
+  where the flow model says 4-7%). Exiting drivers now move right from 3 km out (was 1.5 km; on 4 lanes most had to
+  cross 1-3 lanes in the last kilometre), drivers on 4+ lanes keep out of the right lane the ramps feed, and before
+  an on-ramp the two right lanes make room. US drivers no longer keep right. 4-lane roads: 16.5% and 45.9% slow
+  (flow model 3.9% and 6.8%); 2-3 lane roads still match. Busy 4-lane roads with heavy ramps still jam too much
+  (docs/CALIBRATION.md).
 
 ## 0.5.1 (swap choice follows the motion vector, 2026-12-01)
 

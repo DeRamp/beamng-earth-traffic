@@ -229,6 +229,43 @@ need to carry the flows the detectors count. Highway headways at capacity are ~1
 counts gaps between bumpers, so the comparison is rough. The cost is a run of 16 h a road (~2 h of CPU each), so
 only 4 roads were run; more are queued.
 
+### Four more roads: 4-lane roads
+
+Roads 5-8 of the ensemble (three of them 4 lanes) showed a problem the first four did not have: the car model jammed
+4-lane roads that the macro model barely slows (61% and 74% slow vs 3.9% and 6.8%). Lane profiles showed why:
+
+- **Exits.** Exiting drivers only started moving right 1.5 km before their exit. On 4 lanes three in four of them
+  must cross 1-3 lanes, all in the last kilometre, and the right two lanes slowed to 50 km/h before every exit.
+  They now start 3 km out (`exitPrep_m`).
+- **Merges load one lane.** An on-ramp feeds the right lane only, so per lane of the road it loads that lane twice
+  as much on 4 lanes as on 2. A rising demand through a merge broke down at 1733 veh/h/lane on 4 lanes (6 seeds)
+  against ~1860 on 2-3 lanes. Shorter time gaps did not help (0.85 x: 1737). Drivers on 4+ lanes now keep out of the
+  right lane (`rightAvoid` 0.6, as on real US 4-lane roads, where it carries the least): 1869. Before an on-ramp
+  lanes 0 and 1 both make room (`mergeLanes` 2), so lane 0 has a lane to move into.
+- `keepRight` is now 0 (US drivers do not keep right; 0.1 loaded the right lanes into every merge), and lane 0 makes
+  room from 400 m before an on-ramp (`mergeLook_m`, was 100) with bias 1.0 (`mergeBias`, was 0.6).
+
+Slow share 14:00-20:00, per road (car model; macro alone in brackets):
+
+| road | before | now |
+|---|---|---|
+| 3 lanes, 16858 veh/lane/day | 0.1 (0.0) | 0.0 |
+| 2 lanes, 27418, 16 km | 19.5 (20.4) | 11.7 |
+| 2 lanes, 28094 | 3.6 (3.8) | 2.8 |
+| 3 lanes, 30475 | 13.9 (12.3) | 8.6 |
+| 2 lanes, 27418, 24 km | 79.0 (64.6) | 70.7 |
+| 4 lanes, 28786 | 61.0 (3.9) | 16.5 |
+| 4 lanes, 27119 | 73.9 (6.8) | 45.9 |
+
+All 7 roads: 23.4% slow, macro 16.8% (these roads are busier than PeMS's average of 7.8%). Before: 36.0%. Jam
+durations p25/50/75/90 40/146/296 min at p50/75/90 against the macro's 35/200/325. The eighth road (4 lanes, 50051
+veh/lane/day, macro 37% slow) was 89% slow before; it takes over 2 h of CPU and did not finish in the time limit
+with the new settings.
+
+**Still off:** 4-lane roads with busy ramps (13% of the traffic off and 13% on, 400 m apart) jam more than the macro
+model says, 46% slow vs 7%. The lane-0 merge zone crawls at ~13 km/h while the left lanes run at 70-85: drivers in
+the right lanes do not find gaps into the much faster left lanes. 2-3 lane roads match.
+
 Waves with these settings (`test_waves`): -21 km/h (NGSIM -21), slow phases 12 km/h. Go phases are faster, 85 km/h at
 the 90th percentile against NGSIM's 52-60, because IIDM drivers return to full speed in a clear stretch. US-101's
 15 minutes were the start of a long peak, where nobody got back up to speed.

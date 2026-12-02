@@ -94,7 +94,8 @@ M.v = {
   reaction_s = 0.7,               -- reaction delay on acceleration (traffic-lab fit to the NGSIM wave speed: -22.7 km/h)
   edgeSlow = 0.8,                 -- the micro window's first cars follow the macro road ahead when it is under this x vf
   anticipation = 1.0,             -- 0..1: drivers make up for the delay by looking ahead (Human Driver Model)
-  politeness = 0.3, lcThreshold = 0.25, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
+  -- keepRight 0: US drivers do not keep right (0.1 loaded the right lanes into every merge)
+  politeness = 0.3, lcThreshold = 0.25, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0,
   courtesy = 0.6,                 -- share of drivers who open a gap for a merging car
   zipperRange_m = 250,            -- forced merges start this far before a blockage
   noise_ms2 = 0.15,
@@ -124,8 +125,14 @@ M.v = {
   microV0 = 1.1,                  -- micro desired speed / cell free-flow speed: cars' mean in light traffic = vf
   iidm = true,                    -- IIDM car following: speed holds near vf up to capacity (PeMS), plain IDM sags
   rampInV = 0.95,                 -- on-ramp cars enter the acceleration lane at this share of v0_ms
-  mergeLook_m = 100,              -- lane-0 drivers this far before an on-ramp (and alongside it) make room
-  mergeBias = 0.6,                -- ... with this lane-change bias when ramp cars are there
+  mergeLook_m = 400,              -- lane-0 drivers this far before an on-ramp (and alongside it) make room
+  mergeBias = 1.0,                -- ... with this lane-change bias when ramp cars are there
+  exitPrep_m = 3000,              -- exiting drivers start moving right this far before their exit (1500 m jammed the
+                                  -- right lanes of 4-lane roads at every exit: breakdown 1665 -> 1767 veh/h/lane)
+  rightAvoid = 0.6,               -- 4+ lanes: lane-change bias out of the right lane, which takes all on-ramp cars (per
+                                  -- lane of the road twice the load of a 2-lane road; merges broke at 1733 veh/h/lane,
+                                  -- 2-3 lanes ~1860; with it 1869). Real US 4-lane roads run the right lane lightest.
+  mergeLanes = 2,                 -- 4+ lanes: lanes 0..mergeLanes-1 make room before on-ramps (lane 0 needs a lane to go to)
   microT = 0.65,                  -- time-gap multiplier for the micro merges to carry the macro model's capacity
   overPosted = 1.04,              -- free-flow speed / posted limit (PeMS D8: 108 km/h on 65 mph roads; was 1.10)
   macroSliceCells = 400,          -- cells updated per frame at most (time slicing)
