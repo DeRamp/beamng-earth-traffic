@@ -81,7 +81,7 @@ function M.draw(S, cam)
   if o.tiers or o.reach then
     for _, id in ipairs(W.cor.order) do
       local ms = W.mic[id]
-      for _, c in ipairs(ms.cars) do
+      for _, c in ipairs(S.near and S.near[id] and S.near[id].cars or ms.cars) do
         if c.tier ~= 'player' then
           local x, y, z = micro.pose(ms, c, W.alpha)
           z = c.zDraw or z

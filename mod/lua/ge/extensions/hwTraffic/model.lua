@@ -163,6 +163,7 @@ end
 -- Drop a carriageway's micro window: its cars go back to macro density (k already holds their count).
 function M.clearWindow(W, id, env)
   local ms, st = W.mic[id], W.mac[id]
+  ms.stepOpen = false
   if not ms.wa then return end
   micro.settleFlux(ms, st)
   local keep = {}
@@ -176,6 +177,42 @@ function M.clearWindow(W, id, env)
   st.pendingIn, st.inflowToWindow, st.outflowFromWindow = 0, 0, 0
   ms.wa, ms.wb, ms.sA, ms.sB = nil, nil, nil, nil
   st.windowA, st.windowB = nil, nil
+end
+
+-- the env a carriageway's micro step gets
+local menv = {}
+function M.microEnv(env, id)
+  local e = menv[id]
+  if not e then e = {}; menv[id] = e end
+  e.playerS, e.onRemove, e.canSpawnAt = env.playerS and env.playerS[id], env.onRemove, env.canSpawnAt
+  return e
+end
+
+-- Open carriageway id's next micro step: place its window (round the player, or the whole corridor with
+-- microEverywhere), then micro.stepBegin. No window: its cars go back to the macro cells.
+function M.openStep(W, id, env, mdt)
+  local v, tg = config.v, config.t
+  local ms, st = W.mic[id], W.mac[id]
+  local sc = env.centre and env.centre[id]
+  local L = W.cor.cways[id].line.length
+  if tg.microEverywhere and not sc then sc = L / 2 end
+  if not sc then
+    if ms.wa then M.clearWindow(W, id, env) end
+    return
+  end
+  local opp = env.playerCw and env.playerCw ~= id
+  local rs = config.rangeScale()
+  local ahead = (opp and v.opposingWindow_m or v.window_m) * rs
+  local behind = (opp and v.opposingWindow_m or v.windowBehind_m) * rs
+  if tg.microEverywhere then
+    -- every car on the corridor is simulated one by one (stop-and-go waves everywhere); on a slow PC the adaptive
+    -- scale shrinks the stretch round the player that is, down to microMin_m each way
+    local span = math.max(v.microMin_m, L * config.auto.scale)
+    ahead, behind = math.max(ahead, span), math.max(behind, span)
+  end
+  local e = M.microEnv(env, id)
+  micro.setWindow(ms, st, sc, ahead, behind, nil, e)
+  micro.stepBegin(ms, st, mdt, e)
 end
 
 -- env = { centre = { [cwId] = s or nil }, playerS = { [cwId] = s }, canSpawnAt, onRemove }
@@ -200,34 +237,28 @@ function M.update(W, dt, env)
     end
     if guard >= 5 then W.accMacro = 0 end
   end
-  -- micro
+  -- micro: a step spans the frames between two step times. Its setup runs when it opens, the drivers' decisions are
+  -- spread over those frames (microSlice) and everybody moves when it closes (micro.stepBegin / stepPart / stepEnd).
   local mdt = 1 / v.microHz
   local doStep = not tg.freezeMicro or tg.stepOnce
   if doStep then
     W.accMicro = W.accMicro + (tg.freezeMicro and mdt or dt)
+    for _, id in ipairs(W.cor.order) do
+      if not W.mic[id].stepOpen then M.openStep(W, id, env, mdt) end
+    end
     local guard = 0
     while W.accMicro >= mdt and guard < 3 do
       W.accMicro = W.accMicro - mdt
       guard = guard + 1
-      for _, id in ipairs(W.cor.order) do
-        local ms, st = W.mic[id], W.mac[id]
-        local sc = env.centre and env.centre[id]
-        if sc then
-          local opp = env.playerCw and env.playerCw ~= id
-          local rs = config.rangeScale()
-          local ahead = (opp and v.opposingWindow_m or v.window_m) * rs
-          local behind = (opp and v.opposingWindow_m or v.windowBehind_m) * rs
-          micro.setWindow(ms, st, sc, ahead, behind, nil,
-            { playerS = env.playerS and env.playerS[id], onRemove = env.onRemove, canSpawnAt = env.canSpawnAt })
-          micro.step(ms, st, mdt, { playerS = env.playerS and env.playerS[id], onRemove = env.onRemove,
-            canSpawnAt = env.canSpawnAt })
-        elseif ms.wa then
-          M.clearWindow(W, id, env)
-        end
-      end
+      for _, id in ipairs(W.cor.order) do micro.stepEnd(W.mic[id], W.mac[id], mdt, M.microEnv(env, id)) end
       W.steps.micro = W.steps.micro + 1
+      for _, id in ipairs(W.cor.order) do M.openStep(W, id, env, mdt) end
     end
     if guard >= 3 then W.accMicro = 0 end
+    if tg.microSlice ~= false then
+      local f = math.min(1, W.accMicro / mdt)
+      for _, id in ipairs(W.cor.order) do micro.stepPart(W.mic[id], f) end
+    end
     tg.stepOnce = false
   end
   W.alpha = math.min(1, W.accMicro / mdt)

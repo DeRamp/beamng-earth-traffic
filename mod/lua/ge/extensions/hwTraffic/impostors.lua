@@ -99,16 +99,47 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     end
     drawn = drawn + 1
   end
-  -- 1) micro cars without a puppet (beyond the puppet range or over the puppet budget)
+  -- 1) micro cars without a puppet (beyond the puppet range or over the puppet budget). With the micro model over the
+  -- whole corridor these are thousands of real car positions (gaps, platoons, stop-and-go waves), so: a quick cut by
+  -- distance along the road, then nearest first: when more are in range than the cap allows, the range shrinks to
+  -- the 100 m step that fits (the same cars from frame to frame, no flicker).
+  local BIN = 100
+  local bins = M._bins or {}
+  M._bins = bins
+  local nb = math.floor(range / BIN) + 2
+  for b = 1, nb do bins[b] = 0 end
+  local camS = M._camS or {}
+  M._camS = camS
   for _, id in ipairs(W.cor.order) do
     local ms = W.mic[id]
-    for _, c in ipairs(ms.cars) do
-      if c.tier == 'micro' and not (puppetSet and puppetSet[c]) and not c.pinned then
-        if not budgetLeft() then break end
-        local x, y, z, dx, dy = micro.pose(ms, c, W.alpha)
-        local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
-        cur.vr, cur.col = c.variant, c.color
-        if d > 30 and d < range then draw(x, y, ground.zAt(ms.cw, c.s - c.len / 2, z) + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
+    local sCam, lat = geo.project(ms.cw.line, cam.x, cam.y)
+    camS[id] = sCam and { sCam, math.abs(lat or 0) } or nil
+    if sCam then
+      for _, c in ipairs(ms.cars) do
+        if c.tier == 'micro' and not c.pinned then
+          local ds = math.abs(c.s - sCam)
+          if ds < range then local b = math.floor(ds / BIN) + 1; bins[b] = bins[b] + 1 end
+        end
+      end
+    end
+  end
+  local cut, acc = range, 0
+  for b = 1, nb do
+    acc = acc + bins[b]
+    if acc > cap then cut = (b - 1) * BIN; break end
+  end
+  for _, id in ipairs(W.cor.order) do
+    local ms = W.mic[id]
+    local cs = camS[id]
+    if cs and cs[2] < cut then
+      for _, c in ipairs(ms.cars) do
+        if c.tier == 'micro' and not (puppetSet and puppetSet[c]) and not c.pinned and math.abs(c.s - cs[1]) < cut then
+          if not budgetLeft() then break end
+          local x, y, z, dx, dy = micro.pose(ms, c, W.alpha)
+          local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
+          cur.vr, cur.col = c.variant, c.color
+          if d > 30 and d < range then draw(x, y, ground.zAt(ms.cw, c.s - c.len / 2, z) + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
+        end
       end
     end
   end

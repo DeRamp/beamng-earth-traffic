@@ -239,7 +239,7 @@ function S.stream_moves_the_window_and_keeps_the_traffic()
   T.ok(slices >= 1, 'warming ran in slices: ' .. slices)
   for _ = 1, 20 do model.update(W, 0.2, { centre = centres(sP), playerS = {} }) end   -- time goes by meanwhile
   local carsBefore = {}
-  for _, c in ipairs(W.mic.A.cars) do carsBefore[c] = true end
+  for _, c in ipairs(W.mic.A.cars) do carsBefore[c] = c.s end
   for _, id in ipairs(cor.order) do
     for _, c in ipairs(W.mic[id].cars) do
       local x, y = micro.pose(W.mic[id], c, 1)
@@ -270,7 +270,10 @@ function S.stream_moves_the_window_and_keeps_the_traffic()
     end
   end
   T.ok(moved > 8, 'cars carried: ' .. moved)
-  for c in pairs(carsBefore) do T.ok(not c.removed, 'no car round the player removed') end
+  -- (the micro model covers the whole corridor: cars on the dropped kilometre leave with it, no others)
+  for c, s in pairs(carsBefore) do
+    T.ok(not c.removed or s < info.offs.A + 1, 'only cars on the dropped road removed: ' .. s)
+  end
   -- the road that stayed holds the same traffic; the new road is warm; the books balance
   T.near(vehIn(W, cor, 'A', s0, pack.us.s1), beforeA, 0.01, 'traffic on the road that stayed')
   local newA = vehIn(W, cor, 'A', pack.us.s1, s1)

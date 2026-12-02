@@ -84,6 +84,7 @@ M.v = {
 
   -- micro model (IDM + MOBIL), defaults from the Freeway Traffic Lab calibration
   microHz = 5,
+  microMin_m = 2000,              -- microEverywhere: the micro stretch each way of the player on the slowest PCs
   window_m = 700,                 -- micro window half-length along the player's carriageway
   windowBehind_m = 450,
   opposingWindow_m = 450,
@@ -184,6 +185,9 @@ M.t = {
   -- and move the corridor along with the player in 1 km chunks (stream.lua: the traffic is carried over)
   autoLoadUS = true,
   usFollow = true,
+  -- the micro model (car by car: waves, lane changes) runs over the whole corridor; the macro cells only warm it up,
+  -- feed its entry and ramps and stand in for it on slow PCs (config.auto.scale shrinks the micro stretch)
+  microEverywhere = true,
 }
 
 -- Overlays shown in the world.

@@ -20,7 +20,7 @@ local function run(reaction, seed)
     for j, r in ipairs(cw2.ramps) do if r.kind == 'on' then d.ramps[j] = 700 / 3600 end end
     return d
   end
-  local det = { 400, 800, 1200, 1600 }
+  local det = { 200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800 }
   local acc, series = {}, {}
   for i = 1, #det do acc[i] = { n = 0, inv = 0 }; series[i] = {} end
   local prev = setmetatable({}, { __mode = 'k' })
@@ -98,9 +98,11 @@ function S.queue_behind_a_merge_runs_in_waves()
 end
 
 -- a queue in the macro road just past the micro window: the window's cars slow into it instead of driving off at
--- full speed (they used to: nothing told them about the macro road ahead)
+-- full speed (they used to: nothing told them about the macro road ahead). The micro model covers the whole
+-- corridor by default; a short window is the fallback on slow PCs.
 function S.window_runs_into_a_macro_queue()
   local config = require('hwTraffic/config')
+  config.t.microEverywhere = false
   local model = require('hwTraffic/model')
   local corridor = require('hwTraffic/corridor')
   local cw = corridor.buildCarriageway({ id = 'A', points = { { 0, 0, 0 }, { 4000, 0, 0 } }, lanes = 3, speed_kmh = 104 })
@@ -119,6 +121,7 @@ function S.window_runs_into_a_macro_queue()
     end
   end
   model.stepDemand = stepDemand
+  config.t.microEverywhere = true
   local vFront = sumV / math.max(n, 1) * 3.6
   print(string.format('      window front %.0f km/h, macro past it %.0f km/h', vFront, st.v[ms.wb + 1] * 3.6))
   T.ok(edge > 0, 'the macro road past the window is slow')

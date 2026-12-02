@@ -24,7 +24,9 @@ function M.update(W, T, dt, extra)
     nPuppets = T and T.nPuppets or 0, frameMs = extra and extra.frameMs, ours = extra and extra.ours }
   local n = 0
   for ci, id in ipairs(W.cor.order) do
-    for _, c in ipairs(W.mic[id].cars) do
+    -- the cars near the player when main passes them (the micro model may hold thousands over the whole corridor)
+    local list = extra and extra.near and extra.near[id] and extra.near[id].cars or W.mic[id].cars
+    for _, c in ipairs(list) do
       n = n + 1
       local tier = TIER[c.tier] or 0
       if T and T.puppets and T.puppets[c] and tier == 0 then tier = 1 end

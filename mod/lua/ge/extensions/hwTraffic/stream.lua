@@ -207,7 +207,7 @@ local function moveOne(W, cw, ncw, off, temps, env, out)
   local nch = ncw.spec.chain
   local dc = floor(off / oc.len + 0.5)              -- whole cells (the grid makes off a whole number of cells)
   -- the micro window: shifted by dc cells; if it would leave the new road, it is cleared first (cars to density)
-  if ms.wa and (ms.wa - dc < 1 or ms.wb - dc > nc.n) then model.clearWindow(W, id, env) end
+  if ms.wa and (ms.wb - dc < 1 or ms.wa - dc > nc.n) then model.clearWindow(W, id, env) end
   if ms.wa then micro.settleFlux(ms, st) end
   local before = macro.vehicles(st)
   -- macro cells
@@ -239,7 +239,9 @@ local function moveOne(W, cw, ncw, off, temps, env, out)
       fromTemp[i] = true
     end
   end
-  local wa, wb = ms.wa and ms.wa - dc, ms.wb and ms.wb - dc
+  -- (a window reaching into the dropped road is cut at the new ends: its cars there leave with the road; new road
+  -- joins the window at the next micro step, which turns its warmed cells into cars)
+  local wa, wb = ms.wa and max(1, ms.wa - dc), ms.wb and min(nc.n, ms.wb - dc)
   local function inWin(i) return wa and i >= wa and i <= wb end
   local upQ = st.upQ
   for _, t in ipairs(temps) do
@@ -306,7 +308,7 @@ local function moveOne(W, cw, ncw, off, temps, env, out)
   local rmap = map
   for _, car in ipairs(ms.cars) do
     local ns = car.s - off
-    if car.pinned or (ns - (car.len or 4.6) >= 0 and ns <= newL) then
+    if car.pinned or (ns >= 0 and ns <= newL) then
       car.s, car.sPrev = ns, (car.sPrev or car.s + off) - off
       if car.exitJ then car.exitJ = rmap[car.exitJ] end
       keep[#keep + 1] = car

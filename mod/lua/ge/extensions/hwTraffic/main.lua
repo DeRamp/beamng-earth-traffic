@@ -365,10 +365,32 @@ local function stepGround(now)
 end
 
 -- ------------------------------------------------------------------ the frame
+-- The cars near the player (or camera) on each carriageway, by distance along the road: with the micro model over
+-- the whole corridor there are thousands, and the tiers (reach times), puppets, recorder and overlays only need
+-- these. Rebuilt every frame (one pass over the cars).
+M.NEAR_M = 1500
+local nearLists = {}
+S.near = nearLists
+local function buildNear()
+  for _, id in ipairs(S.cor.order) do
+    local l = nearLists[id]
+    if not l then l = { cars = {} }; nearLists[id] = l end
+    local list, n = l.cars, 0
+    local sc = env.centre[id]
+    if sc then
+      for _, c in ipairs(S.W.mic[id].cars) do
+        if c.pinned or math.abs(c.s - sc) < M.NEAR_M then n = n + 1; list[n] = c end
+      end
+    end
+    for i = n + 1, #list do list[i] = nil end
+  end
+  for id in pairs(nearLists) do if not S.cor.cways[id] then nearLists[id] = nil end end
+end
+
 local function stepTiers(cam, now)
   local T = S.T
   local standby, parked = real.free()
-  local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
+  local ctx = { now = now, cam = cam, lists = nearLists, posOf = function(c) return poseOf(c) end,
     freeSlots = standby + parked,
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
@@ -414,7 +436,7 @@ local function stepPuppets(cam, dt)
     local list = {}
     for _, id in ipairs(S.cor.order) do
       local ms = S.W.mic[id]
-      for _, c in ipairs(ms.cars) do
+      for _, c in ipairs(nearLists[id] and nearLists[id].cars or {}) do
         if not c.pinned then
           local x, y, z = micro.pose(ms, c, S.W.alpha)
           list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = c.zDraw or z }
@@ -481,12 +503,13 @@ local function update(dtReal, dtSim)
     end
     real.update((S.onCorridor and real.taken) and config.v.standby or 0)
   end)
+  buildNear()
   if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
   diag.run('puppets', stepPuppets, cam, dtReal)
   if tg.isolate == 'none' or tg.isolate == 'impostors' then
     diag.run('impostors', impostors.update, S.W, cam, S.playerCw, S.night, S.puppetSet, S.W.t)
   end
-  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
+  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours, near = nearLists })
   -- elevation calibration for packs (every 10 s near the player)
   if S.cor.source == 'pack' and S.playerVeh and now - S.calibT > 10 then
     S.calibT = now

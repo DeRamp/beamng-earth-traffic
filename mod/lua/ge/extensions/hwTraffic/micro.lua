@@ -71,17 +71,44 @@ local function idm(d, v, s, vl, v0)
 end
 M.idm = idm
 
--- lane lists sorted by s
+-- lane lists sorted by s. Insertion sort: from one step to the next the order barely changes, so this is ~linear
+-- (table.sort cost ~n log n every call, and with the whole corridor in the micro model n is in the thousands).
+local function bySort(l)
+  for i = 2, #l do
+    local c = l[i]
+    local cs = c.s
+    local j = i - 1
+    while j >= 1 and l[j].s > cs do l[j + 1] = l[j]; j = j - 1 end
+    l[j + 1] = c
+  end
+end
 function M.sortLanes(ms)
   local by = ms.by
-  for k in pairs(by) do by[k] = nil end
+  for _, l in pairs(by) do for i = #l, 1, -1 do l[i] = nil end end
   for _, c in ipairs(ms.cars) do
     local l = by[c.lane]
     if not l then l = {}; by[c.lane] = l end
     l[#l + 1] = c
   end
-  for _, l in pairs(by) do table.sort(l, function(a, b) return a.s < b.s end) end
+  for _, l in pairs(by) do bySort(l) end
   return by
+end
+
+-- put car d into its lane's sorted list (after a lane change or an insertion), without re-sorting everything
+local function laneInsert(by, d)
+  local arr = by[d.lane]
+  if not arr then by[d.lane] = { d }; return end
+  local lo, hi = 1, #arr + 1
+  while lo < hi do
+    local m = floor((lo + hi) / 2)
+    if arr[m].s <= d.s then lo = m + 1 else hi = m end
+  end
+  table.insert(arr, lo, d)
+end
+local function laneRemove(by, d, lane)
+  local arr = by[lane]
+  if not arr then return end
+  for i = 1, #arr do if arr[i] == d then table.remove(arr, i); return end end
 end
 
 -- leader and follower of position s in a sorted lane list, excluding self
@@ -318,17 +345,21 @@ local function mobil(ms, d, by)
 end
 
 -- ------------------------------------------------------------------ spawning
--- Driver decides at spawn which downstream off-ramp (if any) it takes within the window's look-ahead.
+-- Each driver decides, one off-ramp at a time, whether to take the next off-ramp ahead (with that ramp's split):
+-- at spawn, and again each time it passes one. (v1 decided once, within 3 km: with the whole corridor in the micro
+-- model a car would have passed every later exit.)
 local function decideExit(ms, d)
   local r = ms.r
+  d.exitCheckS = nil
   for j, ramp in ipairs(ms.cw.ramps) do
-    if ramp.kind == 'off' and ramp.s > d.s + 150 and ramp.s < d.s + 3000 then
+    if ramp.kind == 'off' and ramp.s > d.s + 150 then
       local split = ramp.splitNow or ramp.split or 0.08
-      if r() < split then d.exitJ = j end
+      if r() < split then d.exitJ = j else d.exitCheckS = ramp.s end
       return
     end
   end
 end
+M.decideExit = decideExit
 
 -- place a new car at s in lane if the equilibrium gap allows; returns the car or nil
 local function tryInsert(ms, lane, s, vIns, bunched, by, car)
@@ -351,10 +382,7 @@ local function tryInsert(ms, lane, s, vIns, bunched, by, car)
   d.born = ms.t
   d.cwId = ms.cw.id
   ms.cars[#ms.cars + 1] = d
-  if arr then
-    table.insert(arr, d)
-    table.sort(arr, function(a, b) return a.s < b.s end)
-  else by[lane] = { d } end
+  laneInsert(by, d)
   decideExit(ms, d)
   return d
 end
@@ -379,7 +407,8 @@ local function insertArrivals(ms, st, by, env)
     local d = tryInsert(ms, bestL, sA + 0.5, vIn, ms.r() < 0.3, by)
     if not d then ms.stats.insertFail = ms.stats.insertFail + 1; break end
     st.pendingIn = st.pendingIn - 1
-    st.inflowToWindow = (st.inflowToWindow or 0) + 1
+    -- (a window at the corridor start takes its cars from the entry queue itself: nothing crosses a macro edge)
+    if (ms.wa or 1) > 1 then st.inflowToWindow = (st.inflowToWindow or 0) + 1 end
     ms.stats.inserted = ms.stats.inserted + 1
   end
   -- on-ramps inside the window: whole cars from the macro ramp queue
@@ -512,55 +541,87 @@ end
 
 -- ------------------------------------------------------------------ step
 -- env: { playerS, player (pinned car or nil), canSpawnAt(cw, s, lane), onRemove(car, why) }
-function M.step(ms, st, dt, env)
+-- One driver's decisions for this step: exit choice, lane change (MOBIL; each driver about once per second, urgent
+-- ones every step), and acceleration, which is applied after the reaction delay (traffic-lab sim.js: a queue of
+-- commands per driver; a hard brake < -3 m/s^2 goes through at once: humans brake by reflex).
+local function drive(ms, d, by, dt, nDelay)
+  local v = config.v
+  local cw = ms.cw
+  d.lcCool = d.lcCool - dt
+  if d.pinned then return end
+  d.accStep = ms.stepN
+  d.wantsMerge = 0
+  if d.lane >= 0 then
+    local b = blockAhead(ms, d.lane, d.s, v.zipperRange_m)
+    local le = laneEndAhead(ms, d.lane, d.s, v.zipperRange_m)
+    local x0 = b and b.s0 or le
+    if x0 then d.wantsMerge = max(0.05, min(1, 1 - (x0 - d.s) / v.zipperRange_m)) end
+  end
+  if not d.exitJ and d.exitCheckS and d.s > d.exitCheckS then decideExit(ms, d) end
+  local ex = d.exitJ and cw.ramps[d.exitJ]
+  local urgentExit = ex and d.lane >= 0 and ex.s - d.s < 600 and ex.s > d.s
+  if d.lane == -1 or d.wantsMerge > 0 or urgentExit or ((ms.t + d.lcPhase) % 1) < dt then
+    local from = d.lane
+    if mobil(ms, d, by) then laneRemove(by, d, from); laneInsert(by, d) end
+  end
+  local a = accIn(ms, d, d.lane, d.s, d.v, by, true) + v.noise_ms2 * ms.r.normal() * sqrt(0.2 / dt)
+  local cmd = a
+  if nDelay > 0 then
+    local q = d.accQ
+    if not q then q = {}; d.accQ = q end
+    q[#q + 1] = a
+    if #q > nDelay then cmd = table.remove(q, 1) end
+    if a < -3 and cmd > a then cmd = a end
+  end
+  d.accCmd = cmd
+end
+
+-- A micro step is split in three so its work can be spread over the frames it spans (model.update): stepBegin
+-- (arrivals, lane lists), stepPart (decisions of the next share of the drivers, on the positions at the step's
+-- start) and stepEnd (the rest of the drivers, then everybody moves). Positions only change in stepEnd, so the
+-- result is the same as one step in one go, but a frame never pays for thousands of cars at once.
+function M.stepBegin(ms, st, dt, env)
   local v = config.v
   local cw = ms.cw
   ms.t = ms.t + dt
+  ms.stepN = (ms.stepN or 0) + 1
+  ms.stepDt, ms.cursor, ms.stepOpen = dt, 1, true
   local by = M.sortLanes(ms)
   insertArrivals(ms, st, by, env)
-  by = M.sortLanes(ms)
-  -- lane-change decisions (each driver about once per second; urgent ones every step)
-  for _, d in ipairs(ms.cars) do
-    d.lcCool = d.lcCool - dt
-    if not d.pinned then
-      d.wantsMerge = 0
-      if d.lane >= 0 then
-        local b = blockAhead(ms, d.lane, d.s, v.zipperRange_m)
-        local le = laneEndAhead(ms, d.lane, d.s, v.zipperRange_m)
-        local x0 = b and b.s0 or le
-        if x0 then d.wantsMerge = max(0.05, min(1, 1 - (x0 - d.s) / v.zipperRange_m)) end
-      end
-      local ex = d.exitJ and cw.ramps[d.exitJ]
-      local urgentExit = ex and d.lane >= 0 and ex.s - d.s < 600 and ex.s > d.s
-      if d.lane == -1 or d.wantsMerge > 0 or urgentExit or ((ms.t + d.lcPhase) % 1) < dt then
-        if mobil(ms, d, by) then by = M.sortLanes(ms) end
-      end
-    end
-  end
-  -- accelerations
   -- the macro road past the window's end: its speed when it is slow (the queue the window runs into)
   ms.edgeV = nil
   if st and ms.wb and ms.wb < cw.cells.n then
     local j = ms.wb + 1
     if st.v[j] < v.edgeSlow * cw.cells.vf[j] then ms.edgeV = st.v[j] end
   end
-  -- accelerations, applied after the reaction delay (traffic-lab sim.js: a queue of commands per driver). A hard
-  -- brake (< -3 m/s^2) goes through at once: humans brake by reflex, and the delay must not cause a crash.
-  local noise = v.noise_ms2
+end
+
+function M.stepPart(ms, frac)
+  if not ms.stepOpen then return end
+  local cars, dt = ms.cars, ms.stepDt
+  local nDelay = floor(config.v.reaction_s / dt + 0.5)
+  local upto = min(#cars, math.ceil(frac * #cars))
+  for i = ms.cursor, upto do
+    local d = cars[i]
+    if d.accStep ~= ms.stepN then drive(ms, d, ms.by, dt, nDelay) end
+  end
+  ms.cursor = max(ms.cursor, upto + 1)
+end
+
+function M.step(ms, st, dt, env)
+  M.stepBegin(ms, st, dt, env)
+  M.stepEnd(ms, st, dt, env)
+end
+
+function M.stepEnd(ms, st, dt, env)
+  local v = config.v
+  local cw = ms.cw
+  if not ms.stepOpen then return end
+  ms.stepOpen = false
+  -- every driver not yet done (cars that moved in the list since the slices ran included)
   local nDelay = floor(v.reaction_s / dt + 0.5)
   for _, d in ipairs(ms.cars) do
-    if not d.pinned then
-      local a = accIn(ms, d, d.lane, d.s, d.v, by, true) + noise * ms.r.normal() * sqrt(0.2 / dt)
-      local cmd = a
-      if nDelay > 0 then
-        local q = d.accQ
-        if not q then q = {}; d.accQ = q end
-        q[#q + 1] = a
-        if #q > nDelay then cmd = table.remove(q, 1) end
-        if a < -3 and cmd > a then cmd = a end
-      end
-      d.accCmd = cmd
-    end
+    if d.accStep ~= ms.stepN then drive(ms, d, ms.by, dt, nDelay) end
   end
   -- integrate
   local keep = {}
@@ -569,9 +630,9 @@ function M.step(ms, st, dt, env)
     local remove
     if not d.pinned then
       d.sPrev, d.latPrev = d.s, d.lat
-      local vn = max(0, d.v + d.accCmd * dt)
+      local vn = max(0, d.v + (d.accCmd or 0) * dt)
       d.s = d.s + (d.v + vn) / 2 * dt
-      d.acc, d.v = d.accCmd, vn
+      d.acc, d.v = d.accCmd or 0, vn
       -- lateral: lane-change profile (smoothstep over lcDur), otherwise ease to the lane centre (lane drops)
       local target = M.laneLat(cw, d.lane, d.s)
       if d.lcT then
@@ -625,6 +686,9 @@ end
 -- one that moved over could end up on top of a model car. That car then could not be promoted without a crash, and
 -- the player could drive into it. Push the model car out along the lane to the nearer free side.
 function M.separate(ms)
+  local any = false
+  for _, c in ipairs(ms.cars) do if c.pinned then any = true; break end end
+  if not any then return 0 end
   local by = M.sortLanes(ms)
   local n = 0
   for lane, arr in pairs(by) do
