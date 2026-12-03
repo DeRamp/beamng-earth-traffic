@@ -4,7 +4,8 @@ vehicle recorded per lane and direction (length, speed, class). Licence Creative
 
   stations:  https://tie.digitraffic.fi/api/tms/v1/stations             (GeoJSON; needs Accept-Encoding: gzip)
   station:   https://tie.digitraffic.fi/api/tms/v1/stations/<id>        (road number, bearing of direction 1)
-  raw day:   https://tie.digitraffic.fi/api/tms/v1/history/raw/lamraw_<id>_<yy>_<day of year>.csv
+  raw day:   https://tie.digitraffic.fi/api/tms/v1/history/raw/lamraw_<tmsNumber>_<yy>_<day of year>.csv
+             (the LAM number, tmsNumber, not the station id: they differ for most stations)
 
 Raw rows: station; year; day; hour; minute; second; 1/100 s; length m; lane; direction (1, 2); class; speed; faulty;
 total time; interval; queue start. Classes: 1 car or van, 2 truck (no trailer), 3 bus, 4 truck with semi-trailer,
@@ -73,7 +74,7 @@ def list_stations(cache_dir, max_road=99, workers=6):
         road = (p.get('roadAddress') or {}).get('roadNumber')
         if not road or road > max_road or p.get('bearing') is None:
             continue
-        out.append(dict(id=p['id'], name=p.get('name'), lat=lat, lon=lon, road=str(road),
+        out.append(dict(id=p['id'], tms=p.get('tmsNumber') or p['id'], name=p.get('name'), lat=lat, lon=lon, road=str(road),
                         bearing1=p['bearing'] % 360, bearing2=(p['bearing'] + 180) % 360,
                         towards1=p.get('direction1Municipality'), towards2=p.get('direction2Municipality')))
     os.makedirs(cache_dir, exist_ok=True)
@@ -142,22 +143,24 @@ def fetch(stations, days, cache_dir, workers=4):
     JSON summary (the raw files are not kept)."""
     cdir = os.path.join(cache_dir, 'tms_days')
     os.makedirs(cdir, exist_ok=True)
-    jobs = [(s['id'], d) for s in stations for d in days]
+    jobs = [(s['id'], s.get('tms', s['id']), d) for s in stations for d in days]
     failed = []
 
     def one(job):
-        sid, d = job
+        sid, tms, d = job
         path = os.path.join(cdir, f'{sid}_{d:%Y%m%d}.json')
         if os.path.exists(path):
             with open(path) as f:
                 return sid, d, json.load(f)
         try:
-            body = http_get(RAW.format(id=sid, yy=d.year % 100, doy=d.timetuple().tm_yday), tries=2, timeout=120,
+            body = http_get(RAW.format(id=tms, yy=d.year % 100, doy=d.timetuple().tm_yday), tries=2, timeout=120,
                             backoff=(5,))
             res = {str(k): v for k, v in parse_raw(body.decode('latin-1')).items()}
         except NetError as e:
-            failed.append(str(e))
-            return sid, d, {}       # not cached: a refused or failed request is tried again next run
+            if '404' not in str(e):
+                failed.append(str(e))
+                return sid, d, {}       # not cached: a refused or failed request is tried again next run
+            res = {}                    # no file: the station did not record that day
         with open(path, 'w') as f:
             json.dump(res, f)
         return sid, d, res
