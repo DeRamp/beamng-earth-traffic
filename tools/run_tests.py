@@ -4,6 +4,8 @@
     pip install lupa
     python tools/run_tests.py            # all tests in tests/lua/test_*.lua
     python tools/run_tests.py macro      # only files whose name contains "macro"
+    python tools/run_tests.py --known    # known-bug probes (tests/lua/known_*.lua): expected to FAIL until fixed;
+                                         # rename a probe to test_*.lua when its bug is fixed
 
 Each test file returns a table of test functions. tests/lua/stub.lua provides the few engine globals the pure
 modules touch (log, os.clockhp). Exit code 1 if anything fails.
@@ -35,8 +37,11 @@ def runtime():
 
 
 def main():
-    filt = sys.argv[1] if len(sys.argv) > 1 else ''
-    files = sorted(glob.glob(os.path.join(ROOT, 'tests', 'lua', 'test_*.lua')))
+    args = sys.argv[1:]
+    known = '--known' in args
+    args = [a for a in args if a != '--known']
+    filt = args[0] if args else ''
+    files = sorted(glob.glob(os.path.join(ROOT, 'tests', 'lua', ('known_' if known else 'test_') + '*.lua')))
     files = [f for f in files if filt in os.path.basename(f)]
     failed, passed = 0, 0
     for f in files:
