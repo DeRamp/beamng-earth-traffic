@@ -369,12 +369,16 @@ def _chain_geometry(nodes, seq, simplify_m):
         for r in sg['refs']:
             rc[r] = rc.get(r, 0) + n
     ref = max(rc, key=rc.get) if rc else ''
+    hc = {}
+    for sg in seq:
+        hw = sg['w']['tags'].get('highway', '')
+        hc[hw] = hc.get(hw, 0) + len(sg['nd'])
     names = [sg['w']['tags'].get('name') for sg in seq if sg['w']['tags'].get('name')]
     b = bearing(kp[0], kp[-1]) if dist_m(kp[0], kp[-1]) > 200 else bearing(kp[0], kp[1])
     return dict(points=kp, s=[s_full[i] for i in keep], lanes=kl, speed_kmh=ks, node_s=node_s, length_m=s_full[-1],
                 ref=_pretty_ref(ref), name=max(set(names), key=names.count) if names else '', bearing=round(b),
                 direction=compass(b), first=nids[0], last=nids[-1], osmWays=[sg['w']['id'] for sg in seq], ramps=[],
-                bbox=bbox(kp))
+                bbox=bbox(kp), highway=max(hc, key=hc.get) if hc else '')
 
 
 def _pretty_ref(r):
