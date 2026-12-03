@@ -137,12 +137,13 @@ def parse_raw(text):
     return acc
 
 
-def fetch(stations, days, cache_dir, workers=8):
+def fetch(stations, days, cache_dir, workers=4):
     """Raw days for every station -> {(station id, direction): per-day summaries}, cached per station and day as a small
     JSON summary (the raw files are not kept)."""
     cdir = os.path.join(cache_dir, 'tms_days')
     os.makedirs(cdir, exist_ok=True)
     jobs = [(s['id'], d) for s in stations for d in days]
+    failed = []
 
     def one(job):
         sid, d = job
@@ -154,8 +155,9 @@ def fetch(stations, days, cache_dir, workers=8):
             body = http_get(RAW.format(id=sid, yy=d.year % 100, doy=d.timetuple().tm_yday), tries=2, timeout=120,
                             backoff=(5,))
             res = {str(k): v for k, v in parse_raw(body.decode('latin-1')).items()}
-        except NetError:
-            res = {}
+        except NetError as e:
+            failed.append(str(e))
+            return sid, d, {}       # not cached: a refused or failed request is tried again next run
         with open(path, 'w') as f:
             json.dump(res, f)
         return sid, d, res
@@ -165,7 +167,9 @@ def fetch(stations, days, cache_dir, workers=8):
             for dk, v in res.items():
                 out.setdefault((sid, int(dk)), []).append((d, v))
             if (k + 1) % 1000 == 0:
-                print(f'  Digitraffic: {k + 1}/{len(jobs)} station-days')
+                print(f'  Digitraffic: {k + 1}/{len(jobs)} station-days ({len(failed)} failed)', flush=True)
+    if failed:
+        print(f'  Digitraffic: {len(failed)} station-days failed, e.g. {failed[0]}; run again to retry them')
     return out
 
 

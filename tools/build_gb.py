@@ -194,7 +194,8 @@ def export_stations(path, region, chains, placed, dets):
                 row = dict(region=region, id=p['id'], dir=p['dir'], road=p['road'], lat=p['lat'], lon=p['lon'],
                            year=p['year'], counted=p.get('counted'), dirAadt=p['aadf'] / 2 if p['both'] else p['aadf'],
                            both=p['both'], truckPct=p.get('truck_pct'), semiPct=p.get('semi_pct'),
-                           chainRef=c['ref'], chainName=c['name'], fclass=c.get('fclass'), lanes=c['lanes'][i],
+                           chainRef=c['ref'], chainName=c['name'], fclass=c.get('fclass'), highway=c.get('highway'),
+                           lanes=c['lanes'][i],
                            speedKmh=c['speed_kmh'][i], s=round(s), chainLength=round(c['length_m']),
                            rampsWithin2km=sum(1 for r in c['ramps'] if abs(r.get('s_m', 0) - s) < 2000),
                            profile=near[0]['profile'] if near else None)
@@ -203,12 +204,36 @@ def export_stations(path, region, chains, placed, dets):
     print(f'  wrote {n} station rows to {path}')
 
 
+def drop_ramp_counts(placed, ratio=0.35, window_m=10000, min_median=3000):
+    """Counts far below the other counts on the same carriageway within window_m (less than ratio x their median) are
+    most likely on a slip road or ramp next to the main road, snapped to it: drop them. -> (placed, dropped keys
+    (lat, lon, bearing) for the matching detectors)."""
+    def vol(p):
+        return p['aadf'] / 2 if p['both'] else p['aadf']
+    out, dropped = {}, set()
+    for ci, lst in placed.items():
+        keep = []
+        for s, p in lst:
+            nb = sorted(vol(q) for t, q in lst if q is not p and q['id'] != p['id'] and abs(t - s) <= window_m)
+            med = nb[len(nb) // 2] if nb else 0
+            if med >= min_median and vol(p) < ratio * med:
+                dropped.add((round(p['lat'], 4), round(p['lon'], 4), p.get('bearing')))
+            else:
+                keep.append((s, p))
+        if keep:
+            out[ci] = keep
+    if dropped:
+        print(f'  dropped {len(dropped)} ramp-sized counts (under {ratio:.0%} of their neighbours)')
+    return out, dropped
+
+
 def build_region(a, region, meta, chains, points, dets, groups, attribution, by_ref=True, snap_m=SNAP_M,
                  cls_of=chain_class, src_fmt=None):
     """Count points + detectors onto the chains of one region, conflated and written as <out>/<region>/ with an entry
     in <out>/index.json. points: see place_points; dets: detector dicts (conflate)."""
     built = time.strftime('%Y-%m-%d')
-    placed = place_points(chains, points, by_ref, snap_m)
+    placed, dropped = drop_ramp_counts(place_points(chains, points, by_ref, snap_m))
+    dets = [d for d in dets if (round(d['lat'], 4), round(d['lon'], 4), d.get('bearing')) not in dropped]
     sections = []
     for ci, c in enumerate(chains):
         c['fclass'] = cls_of(c)
@@ -235,10 +260,11 @@ def build_region(a, region, meta, chains, points, dets, groups, attribution, by_
         cid = f'{region}{k + 1:04d}'
         cf = chain_file(c, region, cid, built)
         cf['attribution'] = attribution
+        cf['highway'], cf['fclass'] = c.get('highway', ''), c['fclass']   # OSM main highway tag, 1 motorway class
         write_json(os.path.join(out_dir, cid + '.json'), cf)
         entries.append(dict(id=cid, ref=c['ref'], name=c['name'], direction=c['direction'],
                             bbox=[round(x, 5) for x in c['bbox']], length_m=round(c['length_m']), file=cid + '.json',
-                            gradeKm=c['gradeKm']))
+                            gradeKm=c['gradeKm'], highway=c.get('highway', ''), fclass=c['fclass']))
         for g, km in c['gradeKm'].items():
             grade_km[g] = grade_km.get(g, 0) + km
         if (k + 1) % 200 == 0:
