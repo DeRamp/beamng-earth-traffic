@@ -65,7 +65,8 @@ The animations are drawn straight from the mod's own traffic code run offline, n
 | **Tier 2** | Australia (NSW), New Zealand · *coming:* Australia (QLD, WA), France, Sweden, Canada (BC, Québec) | Yearly counts, patchier coverage |
 | **Tier 3** | Everywhere else | Estimated from road size and nearby population (usually within 20-30 %) |
 
-Tier 3 is built into the mod. Tiers 1 and 2 come as optional country data packs. With debug mode on, the
+Tier 3 is built into the mod. Tiers 1 and 2 come in one optional data pack (all 50 US states and DC plus the
+countries above). With debug mode on, the
 debug window's *Data* tab shows where the road you're on gets its numbers and how good they are (A to E).
 
 ## Install
@@ -79,10 +80,9 @@ You need BeamNG.drive 0.40 or newer and [BeamNG.Earth](https://github.com/TecnaG
 2. Put it in your BeamNG mods folder:
    `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods\`
    (the launcher's *Manage user folder* shows yours if it's elsewhere).
-3. Optional, for real counts: download the data pack for the country you drive in (for example
-   `hwTraffic-data-GB.zip`) and unzip it into
-   `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\settings\hwTraffic\`, so you get `...\settings\hwTraffic\us\index.json`.
-   One country pack at a time for now: a second pack replaces the first one's index.
+3. Optional, for real counts: download the data pack (`hwTraffic-data.zip`, every country in one file) and unzip it
+   into `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\settings\hwTraffic\`, so you get
+   `...\settings\hwTraffic\us\index.json`. If you had an older pack there, replace it rather than mixing files.
 4. Start the game from the **BeamNG.Earth app** as usual (not from Steam), load BeamNG.Earth, and drive onto a highway.
 
 ### Option B: BeamNG.Earth add-on
