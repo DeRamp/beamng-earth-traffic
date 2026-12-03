@@ -54,7 +54,7 @@ local function pass(W, ms, opts)
   local slots = config.v.realSlots
   local now, dt = 0, 1 / 30
   local jumps, maxJump, overlaps, worstOverlap = 0, 0, 0, 0
-  local swaps, maxBubble, waits = 0, 0, 0
+  local swaps, maxBubble = 0, 0
   local lanes = {}
   local before = ms.stats.separated or 0
   local env = { centre = { test = s }, playerS = { test = s }, playerCw = 'test' }
@@ -93,7 +93,7 @@ local function pass(W, ms, opts)
     for _, c in ipairs(Tt.promote) do tiers.onPromoted(Tt, c, now); swaps = swaps + 1 end
     if Tt.nBubble > maxBubble then maxBubble = Tt.nBubble end
   end
-  waits = Tt.stats.bubbleWait
+  local waits = Tt.stats.bubbleWait
   micro.removeCar(ms, player)
   local laneStr = {}
   for l, n in pairs(lanes) do laneStr[#laneStr + 1] = string.format('lane %d: %d', l, n) end
