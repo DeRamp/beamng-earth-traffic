@@ -6,8 +6,8 @@ counts wherever they exist, and on a built-in estimate everywhere else.
 
 ![I-405 through Bellevue at the 17:15 evening peak, in game](docs/media/timelapse-1715.jpg)
 
-**The same spot through the day** (I-405, Bellevue, captured in game). Car counts, speeds and flows come from the
-mod's traffic model for each hour:
+**The same spot through the day** (I-405, Bellevue, captured in game). The GIF below adds each hour's car count,
+speed and flow from the mod's traffic model.
 
 | 03:00 | 07:45 | 12:30 | 17:15 | 21:00 |
 |---|---|---|---|---|
