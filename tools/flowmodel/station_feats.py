@@ -24,7 +24,7 @@ for key,rs in st.items():
     d=[r for r in rs if not r.get('both')]
     aadt=sum(r['dirAadt'] for r in d[:2]) if len(d)>=2 else 2*(d[0] if d else rs[0])['dirAadt']
     r=rs[0]
-    rows.append(dict(region=region,sid=str(r['id']),lon=r['lon'],lat=r['lat'],aadt=aadt,lanes=r.get('lanes') or 2,mw=r.get('fclass')==1,ref=r.get('chainRef') or '',
+    rows.append(dict(region=region,sid=str(r['id']),lon=r['lon'],lat=r['lat'],aadt=aadt,lanes=r.get('lanes') or 2,mw=(r['highway']=='motorway') if r.get('highway') else r.get('fclass')==1,ref=r.get('chainRef') or '',
                      counted=bool(r.get('counted')),semi=r.get('semiPct'),truck=r.get('truckPct'),year=r.get('year')))
 R=pd.DataFrame(rows)
 _,ix=T.query(flowmodel._xyz(R.lon.values,R.lat.values)); hdg=np.array(ch)[ix]

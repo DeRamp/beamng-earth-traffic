@@ -1,7 +1,7 @@
 -- hwTraffic worldflow: daily volume for a road with no data anywhere in the world, from where it is.
 -- /hwTraffic/worldflow.json holds a 0.25 degree world grid of building counts (Overture, log-quantised, one printable
--- character per cell) and a small tree model (LightGBM, trained on FHWA HPMS 2024 and counted stations in GB, NZ and
--- AU-NSW; tools/flowmodel/liteplus.py). Inputs: lanes per direction, divided road or not, and the buildings in boxes of
+-- character per cell) and a small tree model (LightGBM, trained on FHWA HPMS 2024 and counted stations in GB, NZ,
+-- AU-NSW, DE and FI; tools/flowmodel/liteplus.py). Inputs: lanes per direction, divided road or not, and the buildings in boxes of
 -- 1, 3, 5 and 11 cells around the point. Held-out error: docs/FLOW_MODEL.md. Without BeamNG.Earth's position or the
 -- file, callers keep flowdefaults (lanes x class medians).
 local M = {}
