@@ -4,7 +4,16 @@ Highway traffic that behaves like the real road at that hour: rush-hour jams at 
 happen, stop-and-go waves, quiet roads at 3 AM, and traffic all the way to the horizon. It runs on real traffic
 counts wherever they exist, and on a built-in estimate everywhere else.
 
-![In game: a jam on I-405 in Bellevue](docs/media/in-game.jpg)
+![I-405 through Bellevue at the 17:15 evening peak, in game](docs/media/timelapse-1715.jpg)
+
+**The same spot through the day** (I-405, Bellevue, captured in game). Car counts, speeds and flows come from the
+mod's traffic model for each hour:
+
+| 03:00 | 07:45 | 12:30 | 17:15 | 21:00 |
+|---|---|---|---|---|
+| ![03:00](docs/media/timelapse-0300.jpg) | ![07:45](docs/media/timelapse-0745.jpg) | ![12:30](docs/media/timelapse-1230.jpg) | ![17:15](docs/media/timelapse-1715.jpg) | ![21:00](docs/media/timelapse-2100.jpg) |
+
+![Time-of-day comparison, playing side by side](docs/media/timelapse-compare.gif)
 
 > **Status: test build (0.9).** Expect rough edges. Bug reports are very welcome (see [Feedback](#feedback)).
 
