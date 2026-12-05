@@ -10,6 +10,8 @@ local M = {}
 local okConfig, config = pcall(require, 'hwTraffic/config')
 M.MOD_VERSION = (okConfig and type(config) == 'table' and config.VERSION) or "unknown"
 M.REPO = "DeRamp/beamng-earth-traffic"
+M.BRIDGE_FIXES_REPO = "CodeWMLandfill/BeamNG-Earth-Bridge-Rail-Fixes"
+M.BASE_BRIDGE_REPO = "CodeWMLandfill/BeamNG-Earth-Base-Bridge-Reports"
 M.LOG_LINES = 40                              -- tail of the mod log / beamng.log to include
 -- The mod's own log (written by hwTraffic/diag), then the game log as a fallback.
 M.LOG_PATHS = { "/settings/hwTraffic/logs/log.jsonl", "/beamng.log", "beamng.log" }
@@ -33,8 +35,43 @@ local function lastLines(text, n)
 end
 
 -- Pure: builds the URL from a table of fields. Field keys match the `id`s in
--- .github/ISSUE_TEMPLATE/bug.yml, which is how GitHub prefills issue forms.
+-- .github/ISSUE_TEMPLATE/bug.yml for DeRamp/beamng-earth-traffic, or a prefilled
+-- Bridge/Rail/Tunnel spot-report URL when category == "bridge".
 function M.buildIssueUrl(info)
+  if info.category == "bridge" then
+    local repo = info.bridgeFixesInstalled and M.BRIDGE_FIXES_REPO or M.BASE_BRIDGE_REPO
+    local base = "https://github.com/" .. repo .. "/issues/new"
+    local coord = (type(info.lat) == "number" and type(info.lon) == "number")
+      and string.format("%.5f, %.5f", info.lat, info.lon) or (info.map or "?")
+    local title = "[Report][bridge] " .. coord
+    local lines = {
+      "## Summary",
+      "",
+      tostring(info.whatHappened or ""),
+      "",
+      "## Metadata",
+      "",
+      "| Field | Value |",
+      "| --- | --- |",
+      "| Source Mod | `hwTraffic` (`" .. tostring(info.modVersion or "?") .. "`) |",
+      "| Game Version | `" .. tostring(info.gameVersion or "?") .. "` |",
+      "| Map | `" .. tostring(info.map or "?") .. "` |",
+      "| Bridge Fixes Installed | `" .. tostring(info.bridgeFixesInstalled == true) .. "` |",
+      "| Bridge Fixes State | `" .. tostring(info.bridgeFixesState or (info.bridgeFixesInstalled and "active" or "not_installed")) .. "` |",
+    }
+    if info.bridgeFixesVersion then
+      lines[#lines + 1] = "| Bridge Fixes Version | `" .. tostring(info.bridgeFixesVersion) .. "` |"
+    end
+    if type(info.lat) == "number" and type(info.lon) == "number" then
+      lines[#lines + 1] = "| Coordinates | `" .. coord .. "` |"
+    end
+    local body = table.concat(lines, "\n")
+    local url = base .. "?title=" .. urlencode(title) .. "&labels=bridge&body=" .. urlencode(body)
+    if #url > M.MAX_URL then
+      url = base .. "?title=" .. urlencode(title) .. "&labels=bridge"
+    end
+    return url
+  end
   local base = "https://github.com/" .. M.REPO .. "/issues/new?template=bug.yml"
   local function build(logText)
     local parts = {
@@ -105,9 +142,17 @@ end
 
 -- Called by the in-game report window when the helper is not running (report.lua): the same form, with what the
 -- player wrote filled in.
-function M.openIssue(whatHappened)
+function M.openIssue(whatHappened, category, bridgeInfo)
   local info = M.collectInfo()
   info.whatHappened = tostring(whatHappened or ""):sub(1, 1500)
+  info.category = category
+  if type(bridgeInfo) == "table" then
+    info.bridgeFixesInstalled = bridgeInfo.bridgeFixesInstalled
+    info.bridgeFixesState = bridgeInfo.bridgeFixesState
+    info.bridgeFixesVersion = bridgeInfo.bridgeFixesVersion
+    info.lat = bridgeInfo.lat
+    info.lon = bridgeInfo.lon
+  end
   local url = M.buildIssueUrl(info)
   if openWebBrowser then openWebBrowser(url) end
   return url

@@ -21,8 +21,10 @@ M.ISSUE_ERRORS = 20
 M.PAUSE_ID = 'hwTraffic_report'
 M.CATEGORIES = {
   { 'lanes', 'Cars in the wrong lanes' }, { 'popping', 'Cars popping in or out' }, { 'touched', 'I hit a fake car' },
-  { 'stutter', 'Stutter or low FPS' }, { 'crash', 'Crash or error' }, { 'other', 'Something else' },
+  { 'stutter', 'Stutter or low FPS' }, { 'crash', 'Crash or error' }, { 'bridge', 'Bridge, rail or tunnel issue' },
+  { 'other', 'Something else' },
 }
+M.BRIDGE_COLLECTOR_URL = 'https://beamng-earth-bridge-rail-fixes.yourlocalpcgamer.workers.dev/report'
 
 local world, helper, feedback, helperinstall     -- injected (init)
 local getInfo = nil                              -- function() -> situation (main.lua)
@@ -70,6 +72,52 @@ function M.errorLines(diagLog, user)
   return out
 end
 
+local function cleanVersion(v)
+  if type(v) ~= 'string' then return nil end
+  local s = v:match('^v?([0-9]+%.[0-9]+%.[0-9]+[%w%.%-]*)$')
+  return s
+end
+
+-- Deterministic dual-layer Bridge Fixes detection (booleans + version string only; zero local paths).
+function M.detectBridgeFixes()
+  local mod = package.loaded['beamngEarth/bugreport']
+  local ext = rawget(_G, 'extensions')
+  local extMod = type(ext) == 'table' and rawget(ext, 'beamngEarth_bugreport') or nil
+  local gMod = rawget(_G, 'beamngEarth_bugreport')
+  local br = (type(mod) == 'table' and mod)
+    or (type(extMod) == 'table' and extMod)
+    or (type(gMod) == 'table' and gMod)
+    or nil
+
+  local fsObj = rawget(_G, 'FS')
+  local filePresent = false
+  if fsObj and type(fsObj.fileExists) == 'function' then
+    local okF, exists = pcall(fsObj.fileExists, fsObj, '/lua/ge/extensions/beamngEarth/bugreport.lua')
+    filePresent = okF and exists == true
+  end
+
+  local api = (world and world.earth and world.earth()) or rawget(_G, 'beamngEarth_api')
+  local opts = nil
+  if type(api) == 'table' and type(api.addonOptions) == 'function' then
+    local okO, got = pcall(api.addonOptions, 'beamng-earth-bridge-rail-fixes')
+    if okO and type(got) == 'table' then opts = got end
+  end
+
+  local installed = (br ~= nil) or filePresent or (opts ~= nil and opts.installed == true)
+  local state = 'not_installed'
+  if installed then
+    if opts and (opts.applyBridgeRailFixes == false or opts.enabled == false) then
+      state = 'installed_disabled'
+    else
+      state = 'active'
+    end
+  end
+  local brVer = br and (br.VERSION or br.ADDON_VERSION) or nil
+  local optsVer = opts and (opts.version or opts.addonVersion) or nil
+  local version = installed and (cleanVersion(brVer) or cleanVersion(optsVer)) or nil
+  return { installed = installed, state = state, version = version }
+end
+
 -- The report and its private bundle. w: the window's state; info: feedback.collectInfo(); sit: the situation.
 function M.build(w, info, sit, logs, errors, user)
   local rep = {
@@ -80,7 +128,19 @@ function M.build(w, info, sit, logs, errors, user)
     gps = w.gps and w.pose ~= nil, screenshot = w.shot and w.shotFile ~= nil,
   }
   local bundle = { version = 1, at = os.date('!%Y-%m-%dT%H:%M:%SZ'), situation = sit }
-  if w.logs then
+  if w.category == 'bridge' then
+    local bf = M.detectBridgeFixes()
+    rep.addonId = 'hwTraffic'
+    rep.sourceMod = 'hwTraffic'
+    rep.bridgeFixesInstalled = bf.installed
+    rep.bridgeFixesState = bf.state
+    if bf.version then rep.bridgeFixesVersion = bf.version end
+    bundle.bridge = {
+      anchorId = w.anchorId and scrub.clean(tostring(w.anchorId), user) or nil,
+      camera = w.cam,
+      speedMs = sit and sit.speed_kmh and math.floor(sit.speed_kmh / 3.6 * 100 + 0.5) / 100 or nil,
+    }
+  elseif w.logs then
     bundle.logs = {}
     for k, v in pairs(logs or {}) do bundle.logs[k] = scrub.clean(scrub.tail(v, M.LOG_BYTES), user) end
   end
@@ -96,7 +156,7 @@ function M.toggle()
   if win then M.close(); return end
   local id = scrub.hex32()
   win = { id = id, text = '', category = 'other', logs = true, shot = true, gps = true, state = 'edit', frames = 0 }
-  if helper then helper.poke() end
+  if helper and type(helper.poke) == 'function' then helper.poke() end
   if world then
     win.pose = world.pose()
     local api = world.earth()
@@ -104,6 +164,35 @@ function M.toggle()
   end
   win.sit = getInfo and select(2, pcall(getInfo)) or {}
   if type(win.sit) ~= 'table' then win.sit = {} end
+  local cc = rawget(_G, 'core_camera')
+  if cc and type(cc.getPosition) == 'function' then
+    local okC, cp = pcall(cc.getPosition)
+    local okF, cf = false, nil
+    if cc.getForward then okF, cf = pcall(cc.getForward) end
+    if okC and cp then
+      win.cam = {
+        pos = { math.floor((tonumber(cp.x) or 0) * 100 + 0.5) / 100,
+                math.floor((tonumber(cp.y) or 0) * 100 + 0.5) / 100,
+                math.floor((tonumber(cp.z) or 0) * 100 + 0.5) / 100 },
+        forward = (okF and cf) and {
+          math.floor((tonumber(cf.x) or 0) * 10000 + 0.5) / 10000,
+          math.floor((tonumber(cf.y) or 0) * 10000 + 0.5) / 10000,
+          math.floor((tonumber(cf.z) or 0) * 10000 + 0.5) / 10000,
+        } or nil,
+      }
+    end
+  end
+  local core = rawget(_G, 'beamngEarth_core')
+  if core and type(core.status) == 'function' then
+    local okS, raw = pcall(core.status)
+    if okS and type(raw) == 'string' then
+      local fn = loadstring('return ' .. raw)
+      if fn then
+        local okT, st = pcall(fn)
+        if okT and type(st) == 'table' and st.anchorId ~= nil then win.anchorId = tostring(st.anchorId) end
+      end
+    end
+  end
   local shot = rawget(_G, 'createScreenshot2')
   if type(shot) == 'function' then
     pcall(function() if not FS:directoryExists('/settings/hwTraffic/reports') then FS:directoryCreate('/settings/hwTraffic/reports', true) end end)
@@ -142,15 +231,29 @@ function M.send()
   local w = win
   if not w or w.state == 'sending' then return end
   if #(w.text:gsub('%s', '')) < 3 then w.note = 'Say what went wrong first.'; return end
+  local online = helper and helper.connected()
+  if w.category == 'bridge' and online and (not w.gps or not w.pose or type(w.pose.lat) ~= 'number' or type(w.pose.lon) ~= 'number') then
+    w.note = 'Bridge/rail/tunnel spot reports require your location (tick Attach my exact location while on BeamNG.Earth).'
+    return
+  end
   local user = userName()
   local info = feedback and feedback.collectInfo() or {}
   local diag = package.loaded['hwTraffic/diag']
   local errors = M.errorLines(diag and diag.recentLog(400) or {}, user)
-  local rep = M.build(w, info, w.sit or {}, w.logs and collectLogs() or {}, errors, user)
+  local rep = M.build(w, info, w.sit or {}, (w.category ~= 'bridge' and w.logs) and collectLogs() or {}, errors, user)
   saveCopy(rep)
-  if not (helper and helper.connected()) then
+  if not online then
     -- no helper: the browser's prefilled form, as before
-    if feedback then pcall(feedback.openIssue, rep.text) end
+    if feedback then
+      local meta = w.category == 'bridge' and {
+        bridgeFixesInstalled = rep.bridgeFixesInstalled,
+        bridgeFixesState = rep.bridgeFixesState,
+        bridgeFixesVersion = rep.bridgeFixesVersion,
+        lat = rep.gps and w.pose and w.pose.lat or nil,
+        lon = rep.gps and w.pose and w.pose.lon or nil,
+      } or nil
+      pcall(feedback.openIssue, rep.text, w.category, meta)
+    end
     w.state, w.result = 'done', 'Opened GitHub in your browser: press Submit there to send it.'
     return
   end
@@ -161,6 +264,9 @@ function M.send()
       if win ~= w then return end
       if r.ok and r.issue then
         w.state, w.issue = 'done', r.issue
+        if type(r.issueUrl) == 'string' and r.issueUrl:match('^https://github%.com/') then
+          w.issueUrl = r.issueUrl
+        end
         w.result = (r.status == 'comment' and 'Added to issue #' or 'Sent as issue #') .. tostring(r.issue) .. '. Thank you!'
       elseif r.ok then
         w.state = 'done'
@@ -211,7 +317,10 @@ function M.drawBody(w)
     wrapped(w.result or 'Done.')
     if w.issue and im.Button('Open the issue##hwTrafficReport') then
       local web = rawget(_G, 'openWebBrowser')
-      if web then pcall(web, 'https://github.com/DeRamp/beamng-earth-traffic/issues/' .. tostring(w.issue)) end
+      if web then
+        local url = w.issueUrl or ('https://github.com/DeRamp/beamng-earth-traffic/issues/' .. tostring(w.issue))
+        pcall(web, url)
+      end
     end
     im.SameLine()
     if im.Button('Close##hwTrafficReport') then M.close() end
@@ -232,16 +341,27 @@ function M.drawBody(w)
       if hit then w.category = c[1] end
     end
     im.Separator()
-    w.logs = checkbox('Attach the mod\'s logs (recommended)##hwTrafficLogs', w.logs)
+    if w.category ~= 'bridge' then
+      w.logs = checkbox('Attach the mod\'s logs (recommended)##hwTrafficLogs', w.logs)
+    end
     if w.shotFile then w.shot = checkbox('Attach a screenshot##hwTrafficShot', w.shot) end
     if w.pose then
       w.gps = checkbox(string.format('Attach my exact location (%.4f, %.4f)##hwTrafficGps', w.pose.lat, w.pose.lon), w.gps)
     end
     local online = helper and helper.connected()
-    wrapped(online
-      and 'Becomes a public GitHub issue. Logs, location and screenshot are not shown in it: only the developer can '
-        .. 'see them. Your user name and other personal details are removed first.'
-      or 'The Traffic helper is not running, so Send opens the report form in your browser instead.')
+    if w.category == 'bridge' then
+      wrapped(online
+        and 'Sends scrubbed GPS and screenshot (no logs or personal details) to the BeamNG.Earth Bridge Report Collector '
+          .. '(beamng-earth-bridge-rail-fixes.yourlocalpcgamer.workers.dev) so maintainers can compare base-game vs '
+          .. 'Bridge Fixes locations.'
+        or 'The Traffic helper is not running, so Send opens the Bridge Report issue form in your browser instead '
+          .. '(Bridge Fixes repo if installed, else Base Bridge Reports).')
+    else
+      wrapped(online
+        and 'Becomes a public GitHub issue. Logs, location and screenshot are not shown in it: only the developer can '
+          .. 'see them. Your user name and other personal details are removed first.'
+        or 'The Traffic helper is not running, so Send opens the report form in your browser instead.')
+    end
     if not online and helperinstall and helperinstall.available() then
       local st = helperinstall.state()
       if st and st.step ~= 'failed' then wrapped(st.text or '')

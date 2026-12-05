@@ -20,10 +20,11 @@ local function world()
 end
 
 -- one frame of tiers.update with the player at s (x = s on the straight test road), the camera looking away
+-- (c sits behind at 1850, so looking ahead along +x is fx = 1)
 local function frame(Tt, W, player, s, onCorridor, now)
   local ms = W.mic.test
   micro.pin(ms, player, s, 0, 0, 0)
-  tiers.update(Tt, { now = now, cam = { x = s, y = 0, z = 2, fx = -1, fy = 0, fz = 0, cosHalfFov = 0.5 },
+  tiers.update(Tt, { now = now, cam = { x = s, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 },
     player = { car = player, cw = 'test', x = s, y = 0, dx = 1, dy = 0, onCorridor = onCorridor },
     lists = W.mic, freeSlots = 0, posOf = function(c) return micro.pose(ms, c, 1) end })
   local out = {}

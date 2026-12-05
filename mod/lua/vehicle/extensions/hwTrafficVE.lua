@@ -10,6 +10,10 @@ local M = {}
 
 local primeLog = {}
 
+local function finite(n)
+  return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge
+end
+
 local function nodeIds(wid, w)
   local out, seen = {}, {}
   local function add(t)
@@ -23,6 +27,23 @@ local function nodeIds(wid, w)
   local dw = v and v.data and v.data.wheels and v.data.wheels[wid]
   if dw then add(dw.treadNodes); add(dw.nodes) end
   return out
+end
+
+local function syncWheelAngularVelocity(speed)
+  if not (wheels and type(wheels.wheels) == 'table') then return 0 end
+  local synced = 0
+  for _, w in pairs(wheels.wheels) do
+    if type(w) == 'table' then
+      local r = tonumber(w.radius)
+      if finite(r) and r > 0.08 and w.angularVelocity ~= nil then
+        local wdir = tonumber(w.wheelDir)
+        if not finite(wdir) or wdir == 0 then wdir = 1 end
+        local ok = pcall(function() w.angularVelocity = (speed / r) * wdir end)
+        if ok then synced = synced + 1 end
+      end
+    end
+  end
+  return synced
 end
 
 local function spinWheels(speed, flip)
@@ -72,7 +93,279 @@ local function spinWheels(speed, flip)
       end
     end
   end
+  syncWheelAngularVelocity(speed)
   return done
+end
+
+-- Highest forward gear whose engine angular velocity sits in [minAV, maxAV], or the gear
+-- closest to that band when every gear is outside it. Index 0 and non-positive ratios are
+-- neutral / reverse and are ignored.
+function M.pickGear(gearRatios, diffRatio, wheelRadius, speedMps, minAV, maxAV)
+  if type(gearRatios) ~= 'table' then return nil, nil end
+  speedMps = tonumber(speedMps)
+  if not finite(speedMps) or speedMps <= 0 then return nil, nil end
+  diffRatio = tonumber(diffRatio)
+  if not finite(diffRatio) or diffRatio <= 0 then diffRatio = 1 end
+  minAV = tonumber(minAV) or 140
+  maxAV = tonumber(maxAV) or 440
+  if not (finite(minAV) and finite(maxAV)) then return nil, nil end
+  if maxAV < minAV then minAV, maxAV = maxAV, minAV end
+  local radius = math.max(tonumber(wheelRadius) or 0.2, 0.2)
+  local wheelAV = speedMps / radius
+  local bestIdx, bestAV, bestDist, maxI = nil, nil, math.huge, 0
+  for k, ratioVal in pairs(gearRatios) do
+    if type(k) == 'number' and k >= 1 and k > maxI and tonumber(ratioVal) and tonumber(ratioVal) > 0 then
+      maxI = k
+    end
+  end
+  for i = 1, maxI do
+    local ratio = tonumber(gearRatios[i])
+    if ratio and ratio > 0 then
+      local engineAV = wheelAV * ratio * diffRatio
+      local dist
+      if engineAV < minAV then dist = minAV - engineAV
+      elseif engineAV > maxAV then dist = engineAV - maxAV
+      else dist = 0 end
+      if dist < bestDist - 1e-6 or (math.abs(dist - bestDist) <= 1e-6 and (not bestIdx or i > bestIdx)) then
+        bestDist = dist
+        bestIdx = i
+        bestAV = math.max(minAV, math.min(maxAV, engineAV))
+      end
+    end
+  end
+  if not bestIdx then return nil, nil end
+  return bestIdx, bestAV
+end
+
+local function findGearbox()
+  if not powertrain then return nil end
+  if type(powertrain.getDevice) == 'function' then
+    local gb = powertrain.getDevice('gearbox')
+    if type(gb) == 'table' then return gb end
+  end
+  if type(powertrain.getDevicesByType) ~= 'function' then return nil end
+  for _, kind in ipairs({ 'automaticGearbox', 'manualGearbox', 'dctGearbox', 'cvtGearbox' }) do
+    local list = powertrain.getDevicesByType(kind)
+    if type(list) == 'table' then
+      local gb = list[1] or list[0]
+      if type(gb) == 'table' then return gb end
+    end
+  end
+end
+
+local function findEngine()
+  if not powertrain then return nil end
+  if type(powertrain.getDevice) == 'function' then
+    local eng = powertrain.getDevice('mainEngine')
+    if type(eng) == 'table' then return eng end
+  end
+  if type(powertrain.getDevicesByType) ~= 'function' then return nil end
+  for _, kind in ipairs({ 'combustionEngine', 'electricMotor' }) do
+    local list = powertrain.getDevicesByType(kind)
+    if type(list) == 'table' then
+      local eng = list[1] or list[0]
+      if type(eng) == 'table' then return eng end
+    end
+  end
+end
+
+local function downstreamRatio(gb)
+  if type(gb) ~= 'table' then return nil end
+  if type(gb.children) == 'table' then
+    for _, child in pairs(gb.children) do
+      if type(child) == 'table' then
+        local c = tonumber(child.cumulativeGearRatio)
+        if c and c > 0.05 then return c end
+      end
+    end
+  end
+  if powertrain and type(powertrain.getDevicesByType) == 'function' then
+    local diffs = powertrain.getDevicesByType('differential')
+    if type(diffs) == 'table' then
+      local d = diffs[1] or diffs[0]
+      if type(d) == 'table' then
+        local g = tonumber(d.gearRatio)
+        if g and g > 0 then return g end
+      end
+    end
+  end
+  local gr = tonumber(gb.gearRatio)
+  local cum = tonumber(gb.cumulativeGearRatio)
+  if gr and math.abs(gr) > 1e-3 and cum and cum > 0 then return math.abs(cum / gr) end
+  return nil
+end
+
+local function meanWheelRadius()
+  if not (wheels and type(wheels.wheels) == 'table') then return nil end
+  local sum, n = 0, 0
+  for _, w in pairs(wheels.wheels) do
+    local r = type(w) == 'table' and tonumber(w.radius) or nil
+    if r and r > 0.05 then sum, n = sum + r, n + 1 end
+  end
+  if n == 0 then return nil end
+  return sum / n
+end
+
+local function maxForwardGearIndex(gb)
+  local maxIdx = tonumber(gb.maxGearIndex) or 0
+  if maxIdx < 1 and type(gb.gearRatios) == 'table' then
+    for k, ratioVal in pairs(gb.gearRatios) do
+      if type(k) == 'number' and k >= 1 and k > maxIdx and tonumber(ratioVal) and tonumber(ratioVal) > 0 then
+        maxIdx = k
+      end
+    end
+  end
+  return maxIdx
+end
+
+local function syncShiftLogic(gb, modeStr)
+  local mc = controller and controller.mainController or nil
+  if type(mc) ~= 'table' then return false end
+  if type(mc.setFreeze) == 'function' then
+    pcall(mc.setFreeze, 0)
+  end
+  if type(mc.setState) ~= 'function' then return false end
+  local gtype = type(gb) == 'table' and gb.type or nil
+  local hasMode = gtype == 'dctGearbox' or gtype == 'automaticGearbox' or gtype == 'cvtGearbox'
+  if not hasMode and type(mc.getState) == 'function' then
+    local ok, st = pcall(mc.getState)
+    hasMode = ok and type(st) == 'table' and st.grb_mde ~= nil
+  end
+  -- Update automaticHandling.mode directly via setState({ grb_mde = ... }) so arcade
+  -- shiftLogic stays in Drive without switching into realistic mode via shiftToGearIndex.
+  if hasMode and type(modeStr) == 'string' then
+    return pcall(mc.setState, { grb_mde = modeStr })
+  end
+  return false
+end
+
+local function syncElectricMotors()
+  local count = 0
+  if powertrain and type(powertrain.getDevicesByType) == 'function' then
+    local motors = powertrain.getDevicesByType('electricMotor')
+    if type(motors) == 'table' then
+      for _, motor in pairs(motors) do
+        if type(motor) == 'table' and motor.motorDirection ~= nil then
+          local ok = pcall(function() motor.motorDirection = 1 end)
+          if ok then count = count + 1 end
+        end
+      end
+    end
+  end
+  return count
+end
+
+local function shiftGear(gb, idx)
+  idx = tonumber(idx) or 0
+  if type(gb) ~= 'table' then
+    local modeOk = syncShiftLogic(nil, idx <= 0 and 'N' or 'D')
+    local evN = idx > 0 and syncElectricMotors() or 0
+    if modeOk or evN > 0 then return true end
+    local mc = controller and controller.mainController or nil
+    if idx > 0 and type(mc) == 'table' and type(mc.shiftToGearIndex) == 'function' then
+      return pcall(mc.shiftToGearIndex, idx)
+    end
+    return false
+  end
+  local isDct = gb.type == 'dctGearbox'
+  local c1 = type(gb.electricsClutchRatio1Name) == 'string' and gb.electricsClutchRatio1Name or 'clutchRatio1'
+  local c2 = type(gb.electricsClutchRatio2Name) == 'string' and gb.electricsClutchRatio2Name or 'clutchRatio2'
+  local maxIdx = maxForwardGearIndex(gb)
+  if idx <= 0 then
+    syncShiftLogic(gb, 'N')
+    if type(gb.setMode) == 'function' then pcall(gb.setMode, gb, 'neutral') end
+    if isDct then
+      if (tonumber(gb.gearIndex1) or 0) < 1 and type(gb.setGearIndex1) == 'function' then
+        pcall(gb.setGearIndex1, gb, 1)
+      end
+      if (tonumber(gb.gearIndex2) or 0) < 1 and type(gb.setGearIndex2) == 'function' then
+        pcall(gb.setGearIndex2, gb, math.min(2, math.max(1, maxIdx)))
+      end
+      pcall(function() gb.gearIndex = 0 end)
+      if electrics and type(electrics.values) == 'table' then
+        electrics.values[c1] = 0
+        electrics.values[c2] = 0
+      end
+      return true
+    end
+    if type(gb.setGearIndex) == 'function' then return pcall(gb.setGearIndex, gb, 0, 0) end
+    return true
+  end
+
+  syncShiftLogic(gb, 'D')
+  if type(gb.setMode) == 'function' then pcall(gb.setMode, gb, 'drive') end
+  if isDct and type(gb.setGearIndex1) == 'function' then
+    -- BeamNG dctGearbox places odd forward gears on shaft 1 (clutchRatio1) and
+    -- even forward gears on shaft 2 (clutchRatio2). Pre-engage the active shaft's
+    -- clutch and stage a valid adjacent forward gear on the opposite shaft.
+    if idx % 2 == 1 then
+      local evenNeighbor = (idx + 1 <= maxIdx) and (idx + 1) or math.max(2, idx - 1)
+      pcall(gb.setGearIndex1, gb, idx)
+      if type(gb.setGearIndex2) == 'function' and evenNeighbor >= 2 and evenNeighbor % 2 == 0 and evenNeighbor <= maxIdx then
+        pcall(gb.setGearIndex2, gb, evenNeighbor)
+      end
+      if electrics and type(electrics.values) == 'table' then
+        electrics.values[c1] = 1
+        electrics.values[c2] = 0
+      end
+    else
+      local oddNeighbor = math.max(1, idx - 1)
+      pcall(gb.setGearIndex1, gb, oddNeighbor)
+      if type(gb.setGearIndex2) == 'function' then
+        pcall(gb.setGearIndex2, gb, idx)
+      end
+      if electrics and type(electrics.values) == 'table' then
+        electrics.values[c1] = 0
+        electrics.values[c2] = 1
+      end
+    end
+    pcall(function()
+      gb.gearIndex = idx
+      if type(gb.gearRatios) == 'table' and tonumber(gb.gearRatios[idx]) then
+        gb.gearRatio = tonumber(gb.gearRatios[idx])
+      end
+    end)
+    return true
+  end
+  if type(gb.setGearIndex) == 'function' then return pcall(gb.setGearIndex, gb, idx, 0) end
+  if type(gb.setGearIndex1) == 'function' then return pcall(gb.setGearIndex1, gb, idx) end
+  local mc = controller and controller.mainController or nil
+  if type(mc) == 'table' and type(mc.shiftToGearIndex) == 'function' then
+    return pcall(mc.shiftToGearIndex, idx)
+  end
+  return false
+end
+
+local function releaseBrakes()
+  if input and type(input.event) == 'function' then
+    pcall(input.event, 'parkingbrake', 0, FILTER_DIRECT)
+    pcall(input.event, 'brake', 0, FILTER_DIRECT)
+  end
+  if electrics and type(electrics.values) == 'table' then
+    electrics.values.parkingbrake = 0
+    electrics.values.brake = 0
+  end
+  local mc = controller and controller.mainController or nil
+  if type(mc) == 'table' and type(mc.setFreeze) == 'function' then
+    pcall(mc.setFreeze, 0)
+  end
+end
+
+-- Clear residual input/controller/AI locks before rebinding a recycled pool vehicle.
+function M.scrubControls()
+  releaseBrakes()
+  if input and type(input.event) == 'function' then
+    pcall(input.event, 'throttle', 0, FILTER_DIRECT)
+    pcall(input.event, 'steering', 0, FILTER_DIRECT)
+  end
+  if electrics and type(electrics.values) == 'table' then
+    electrics.values.throttle = 0
+  end
+  if ai then
+    if type(ai.setMode) == 'function' then pcall(ai.setMode, 'disabled') end
+    if type(ai.reset) == 'function' then pcall(ai.reset) end
+  end
+  return true
 end
 
 -- Gear for a car that lands rolling at `speed` m/s. v0.3 always asked for gear 1: at motorway speed that is far
@@ -82,14 +375,8 @@ end
 function M.gearFor(speed)
   local n
   local ok = pcall(function()
-    local gb = powertrain and powertrain.getDevice and powertrain.getDevice('gearbox')
-    if gb then
-      n = tonumber(gb.maxGearIndex)
-      if not n and type(gb.gearRatios) == 'table' then
-        n = 0
-        for k in pairs(gb.gearRatios) do if tonumber(k) and k > n then n = k end end
-      end
-    end
+    local gb = findGearbox()
+    if gb then n = maxForwardGearIndex(gb) end
   end)
   if not ok or not n or n < 1 then return nil end
   return M.gearIndexFor(speed, n)
@@ -109,15 +396,29 @@ function M.prime(speed, gear, flip, spin, brake)
     primeLog[#primeLog + 1] = name .. '=' .. (ok and tostring(res) or ('ERR ' .. tostring(res)))
   end
   if brake ~= false then
-    try('parkingbrake', function() input.event('parkingbrake', 0, FILTER_DIRECT); return true end)
-    try('brake', function() input.event('brake', 0, FILTER_DIRECT); return true end)
+    try('parkingbrake', function() releaseBrakes(); return true end)
   end
   if gear then
     try('gear', function()
-      local g = gear
-      if g == 'match' then g = M.gearFor(speed) end
-      if not g then return 'skip' end
-      controller.mainController.shiftToGearIndex(g)
+      local gb = findGearbox()
+      local g, engAV = gear, nil
+      if g == 'match' then
+        g = nil
+        local ds = gb and downstreamRatio(gb) or nil
+        if gb and ds and type(gb.gearRatios) == 'table' and speed > 0 then
+          g, engAV = M.pickGear(gb.gearRatios, ds, meanWheelRadius() or 0.2, speed, 140, 440)
+        end
+        if not g then g = M.gearFor(speed) end
+      end
+      if not g then
+        local dMode = syncShiftLogic(gb, 'D')
+        local evN = syncElectricMotors()
+        if dMode or evN > 0 then return 'D' end
+        return 'skip'
+      end
+      shiftGear(gb, g)
+      local eng = findEngine()
+      if eng and engAV then pcall(function() eng.outputAV1 = engAV end) end
       return g
     end)
   end
