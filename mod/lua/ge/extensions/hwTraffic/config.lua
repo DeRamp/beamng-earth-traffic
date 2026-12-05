@@ -327,6 +327,7 @@ M.t = {
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
   puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)
   puppetLights = true,
+  lampGlow = true,               -- model-car lamps glow (lampglow.lua, BeamNG.Earth's glow plane); off = the old spheres
   semis = false,                 -- semi trucks in the traffic and the pool (owner 2026-12-04: none for now, they broke
                                  -- apart, swapped in late and were driven through); true = as 0.9.2
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models

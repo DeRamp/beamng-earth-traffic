@@ -8,6 +8,7 @@ local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
 local earthlights = require('hwTraffic/earthlights')
+local lampglow = require('hwTraffic/lampglow')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -757,9 +758,11 @@ local function stepPuppets(cam, dt)
   end
   local iso = config.t.isolate
   if capture.running() then guard.clear() else guard.update(dt) end
+  lampglow.begin(cam)
   puppets.update((iso == 'none' or iso == 'puppets') and S.lod1Set or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.update((iso == 'none' or iso == 'near') and S.nearSet or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)
+  pcall(lampglow.finish)
   fade.update(dt)
 end
 
@@ -1062,6 +1065,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     local lu = package.loaded['hwTraffic/lineup']
     if lu and lu.count() > 0 then lu.update(cam) end
   end
+  pcall(lampglow.endFrame)
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
   if S.frame % 60 == 0 then world.flush() end
@@ -1119,6 +1123,7 @@ local function teardown()
   pcall(nearmodels.reset)
   pcall(nearbuild.reset)
   pcall(fade.reset)
+  pcall(lampglow.reset)
   local lu = package.loaded['hwTraffic/lineup']
   if lu then pcall(lu.clear) end
   world.flush()

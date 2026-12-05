@@ -223,11 +223,13 @@ function M.lampsOf(vdata)
   local ymin, ymax = math.huge, -math.huge
   for _, q in ipairs(pts) do ymin, ymax = math.min(ymin, q[2]), math.max(ymax, q[2]) end
   local mid = (ymin + ymax) / 2
-  local rear, braking, head, beams = {}, {}, {}, {}
+  local rear, braking, head, beams, high = {}, {}, {}, {}, {}
   for _, q in ipairs(pts) do
     local f = q.f
     if not f:find('reverse', 1, true) then
       local pt = { q[1], q[2], q[3] }
+      -- (0.11.0: every brake lamp, wherever it is: a pickup's third brake light sits on the cab, ahead of the middle)
+      if f:find('rake', 1, true) then high[#high + 1] = pt end
       if q[2] > mid then
         rear[#rear + 1] = pt
         if f:find('rake', 1, true) then braking[#braking + 1] = pt end
@@ -237,7 +239,7 @@ function M.lampsOf(vdata)
       end
     end
   end
-  return { brake = #braking > 0 and braking or rear, head = #beams > 0 and beams or head }
+  return { brake = #braking > 0 and braking or rear, head = #beams > 0 and beams or head, high = high }
 end
 
 -- cache name: the config plus a hash of the parts (names and placements to the mm)

@@ -296,6 +296,12 @@ function M.drawSphere(x, y, z, r, c)
   local col = setC(c)
   d:drawSphere(setV(nil, x, y, z), r, col)
 end
+-- A car lamp: a glow (lampglow.lua) where it can, else the old sphere of radius r. alpha scales the colour's own.
+function M.drawLamp(x, y, z, r, c, alpha)
+  local lg = package.loaded['hwTraffic/lampglow']
+  if lg and lg.lamp(x, y, z, r, c, alpha) then return end
+  M.drawSphere(x, y, z, r, c)
+end
 function M.drawText(x, y, z, txt, c, bg)
   local d = drawer(); if not d then return end
   d:drawTextAdvanced(vec3(x, y, z), String(txt), colF(c), true, false, colI(bg or { 0, 0, 0, 0.6 }))

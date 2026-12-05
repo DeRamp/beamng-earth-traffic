@@ -72,6 +72,7 @@ FILE_AREAS = [
     (EXT + 'paints.lua', ['looks']),
     (EXT + 'impostors.lua', ['looks', 'perf']),
     (EXT + 'lineup.lua', ['looks']),
+    (EXT + 'lampglow.lua', ['looks']),          # model-car lamps as glows (0.11.0, issue #40)
     # capture: in the per-frame draw path (main: not capture.running() and nearmodels.canDraw), moves the player,
     # and takes the lod0 / lod1 / materials screenshots
     (EXT + 'capture.lua', ['looks', 'core']),
