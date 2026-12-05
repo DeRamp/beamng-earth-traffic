@@ -145,7 +145,8 @@ EARTH_START = earth_start()
 
 # A busy I-405 spot for swap counts: southbound s 21800 m (47.6499, -122.1872, by NE 40th St), 4 lanes, 1.6 km
 # from the nearest ramps either side, HPMS AADT 106k (the NB pack is 6 km of 2 lanes at 27k), weekday 17:00 peak
-I405_BUSY = {'lat': 47.6499, 'lon': -122.1872, 's': 21800, 'cw': 'SB', 'hour': 17.0}
+# (the US data names its carriageways A/B, so park at the player's own spot: 'SB' failed on 2026-12-05)
+I405_BUSY = {'lat': 47.6499, 'lon': -122.1872, 's': 'here', 'cw': None, 'hour': 17.0, 'us': True}
 
 _LOD0_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod0_check.lua'), encoding='utf-8').read()
 _LOD1_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod1_check.lua'), encoding='utf-8').read()

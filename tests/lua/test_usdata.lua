@@ -376,6 +376,17 @@ function S.ramp_sections_in_the_data_are_cleaned_out()
   T.eq(r[4][3], 3, 'a real drop with no mainline after it stays (the road ends or changes)')
 end
 
+-- the 0.11 data merges equal neighbouring sections (US pack shrink stage 1): a ramp section between two long merged
+-- mainline runs (midpoints 3 km away) is still cleaned out
+function S.ramp_section_between_long_merged_runs_is_cleaned_out()
+  local usdata = setup()
+  local ch = { data = { infos = { { dirAadt = 84000 }, { dirAadt = 5600 }, { dirAadt = 90000 } },
+    runs = { { 0, 6000, 0 }, { 6000, 6200, 1 }, { 6200, 12000, 2 } } } }
+  local r = usdata.cleanRuns(ch)
+  T.eq(r[2][3], 0, 'the ramp section takes its nearer long neighbour')
+  T.eq(r[1][3], 0, 'mainline kept'); T.eq(r[3][3], 2, 'mainline kept')
+end
+
 -- the road's semi share (DfT / WebTRIS / BASt / HPMS combination trucks) goes into the demand and the micro sim
 function S.semi_share_from_data()
   local usdata = require('hwTraffic/usdata')
