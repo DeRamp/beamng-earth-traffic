@@ -641,14 +641,14 @@ end
 function M.highCentre(pts, box, pair)
   local cx = box.cx or 0
   local zPair = math.max(pair[1] and pair[1][3] or -math.huge, pair[2] and pair[2][3] or -math.huge)
-  local best
+  local top
   for _, p in ipairs(pts) do
     if p[1] and p[3] and math.abs(p[1] - cx) < M.LAMP_CENTRE and p[3] > zPair + 0.25
-        and p[3] <= (box.minZ or 0) + box.height + 0.1 and (not best or p[3] > best[3]) then
-      best = p
+        and p[3] <= (box.minZ or 0) + box.height + 0.1 and (not top or p[3] > top[3]) then
+      top = p
     end
   end
-  return best
+  return top
 end
 
 -- Lamp layout of a model in its own frame (faces -Y, +X its left, Z up): { rear = { L, R }, front = { L, R } }. Pure.
