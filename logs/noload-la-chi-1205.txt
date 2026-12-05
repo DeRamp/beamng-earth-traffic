@@ -1,0 +1,43 @@
+# LA I-110 / Chicago: no corridor (overnight 2026-12-05, Earth 1.11.0-beta, test folder C:\BeamNGTest)
+
+## (1) test-folder index entries
+CA bbox [32.53142, -124.21657, 42.06392, -114.44886] chains 412 built 2026-12-03 file CA/index.json exists True files 413
+IL bbox [37.00856, -91.36256, 42.52955, -87.5147] chains 136 built 2026-12-05 file IL/index.json exists True files 137
+NM bbox [31.79374, -109.05538, 37.02015, -103.02878] chains 17 built 2026-12-03 file NM/index.json exists True files 18
+NZ bbox [-46.42697, 167.71798, -35.69197, 176.89565] chains 188 built 2026-12-05 file NZ/index.json exists True files 189
+UT bbox [36.97227, -114.05324, 42.05717, -108.95946] chains 28 built 2026-12-03 file UT/index.json exists True files 29
+WA bbox [45.58196, -123.03263, 49.00027, -117.00213] chains 93 built 2026-12-02 file WA/index.json exists True files 119
+
+## (2) 20261205_010450_chicagoload: log.jsonl / events.jsonl lines (corridorLoad, usdata, stream, pick, nearest, cover, corridor, W/E)
+{"t":31.806,"lvl":"W","mod":"fleet","msg":"spawn of simple_traffic switched the player car; switched back"}
+{"t":50.424,"lvl":"I","mod":"main","msg":"corridor \"I 405 northbound (WA)\": 2 carriageways, 40.6 km, model clock 16:59, warmed 14.0 h in 4003 ms"}
+{"t":50.424,"lvl":"I","mod":"corridor","msg":"soft load: 249 ms over 74 frames (11.9 s)"}
+{"t":50.425,"lvl":"I","mod":"corridor","msg":"heights calibrated on the ground (0.7 m)"}
+{"t":52.149,"lvl":"I","mod":"corridor","msg":"rebased: 2 carriageways re-placed"}
+{"t":52.168,"lvl":"W","mod":"real","msg":"car 22295 slewed 29 deg off the road 1.49 s after the swap (rescue 1)"}
+{"t":57.516,"lvl":"I","mod":"main","msg":"corridor unloaded"}
+{"config":"pickup_d15","kind":"fleetSpawn","model":"simple_traffic","t":46.74081,"variant":"pickup","vid":22614}
+{"config":"pickup_d25","kind":"fleetSpawn","model":"simple_traffic","t":47.240162,"variant":"pickup","vid":22660}
+{"config":"pickup_d35","kind":"fleetSpawn","model":"simple_traffic","t":47.579462,"variant":"pickup_crew","vid":22702}
+{"config":"pickup_d35","kind":"fleetSpawn","model":"simple_traffic","t":48.059085,"variant":"pickup_crew","vid":22745}
+{"carriageways":2,"kind":"corridor","km":40.555932,"name":"I 405 northbound (WA)","source":"pack","t":50.424275,"warm_h":14,"warm_ms":4002.8221}
+{"ended":"pool ready","kind":"poolCover","s":24.919999,"spawned":24,"t":54.444307,"why":"level start"}
+-- runner.log steps 8-12
+01:05:53   step 8: {"every": 1, "max_s": 120, "save": "earth_here"} (1.1 s) -> {"cmd": "lua", "ok": true, "result": {"done": true, "here": true, "hit": 3.3088799, "ready": true}, "results": [{"done": true, "here": true, "hit": 3.3088799, "ready": true}], "seq": 7, "waited_s": 1.
+01:05:58   step 9: {"sleep": 5} (5.0 s)
+01:05:58   step 10: {"do": "lua", "timeout": 10} (0.1 s) -> {"cmd": "lua", "ok": true, "result": true, "results": [true], "seq": 8}
+01:10:58   step 11: {"wait": "corridor", "timeout": 300} (300.0 s)
+
+## (2) 20261205_014651_unbuiltlai110: log.jsonl / events.jsonl lines (corridorLoad, usdata, stream, pick, nearest, cover, corridor, W/E)
+{"t":30.567,"lvl":"W","mod":"fleet","msg":"spawn of simple_traffic switched the player car; switched back"}
+{"t":53.969,"lvl":"I","mod":"main","msg":"corridor unloaded"}
+{"config":"pickup_d15","kind":"fleetSpawn","model":"simple_traffic","t":45.148394,"variant":"pickup","vid":22903}
+{"config":"pickup_d25","kind":"fleetSpawn","model":"simple_traffic","t":45.485529,"variant":"pickup","vid":22955}
+{"config":"pickup_d35","kind":"fleetSpawn","model":"simple_traffic","t":45.902451,"variant":"pickup_crew","vid":23009}
+{"config":"pickup_d35","kind":"fleetSpawn","model":"simple_traffic","t":46.2521,"variant":"pickup_crew","vid":23067}
+{"ended":"pool ready","kind":"poolCover","s":26.696408,"spawned":24,"t":55.03485,"why":"level start"}
+-- runner.log steps 8-12
+01:47:50   step 8: {"every": 1, "max_s": 120, "save": "earth_here"} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"done": true, "here": true, "hit": 3.3226719, "ready": true}, "results": [{"done": true, "here": true, "hit": 3.3226719, "ready": true}], "seq": 6, "waited_s": 0.
+01:47:55   step 9: {"sleep": 5} (5.0 s)
+01:47:55   step 10: {"do": "lua", "timeout": 10} (0.2 s) -> {"cmd": "lua", "ok": true, "result": true, "results": [true], "seq": 7}
+01:52:55   step 11: {"wait": "corridor", "timeout": 300} (300.0 s)
