@@ -80,7 +80,7 @@ FILE_AREAS = [
     # where the road and its lanes are
     (EXT + 'corridor.lua', ['road', 'sim']),
     (EXT + 'ground.lua', ['road']),
-    (EXT + 'lanefix.lua', ['road']),
+    (EXT + 'lanefix.lua', ['road', 'unbuilt']),
     (EXT + 'navgap.lua', ['road']),
     # loading traffic data and moving it with the player
     (EXT + 'corridorLoad.lua', ['data']),
@@ -160,6 +160,7 @@ AREA_SUITES = {
     'data': ['load-i405', 'first-load', 'teleport-sweep', 'beside-road', 'drive-i90', 'long-i405', 'i405-reload',
              'drive-ut-i80', 'i405-nightly'],
     'world': ['world-traffic', 'beside-road'],
+    'unbuilt': ['unbuilt-la-i110', 'unbuilt-i405-control'],
     'earthlights': ['earthlights-night-i405'],
     'drive': ['drive-i405', 'drive-i90', 'swap-stress', 'perf-drive', 'perf-i405-drive', 'contact-i405'],
     'perf': ['perf-parked', 'perf-drive', 'perf-i405', 'perf-i405-drive', 'perf-pool', 'perf-parts', 'perf-probe',

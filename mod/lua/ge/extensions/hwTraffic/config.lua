@@ -166,6 +166,8 @@ M.v = {
   -- LOD 1 from LOD 0 (0.9): each LOD 0 model simplified on the player's PC (meshlod.lua) to this many triangles,
   -- this many ms of each frame while it works (once per config: the files are kept)
   lod1Tris = 2500,
+  unbuiltNear_m = 150,            -- on a stretch BeamNG.Earth did not build: no car drawn nearer the camera than this
+  unbuiltFade_m = 100,            -- (far lights fade in over this much farther out; lanefix.unbuilt, impostors.lua)
   lod1MinDist_m = 40,             -- LOD 1 made from LOD 0 only this far from the camera or more; nearer (a LOD 0 slot
                                   -- missing in a jam) the hand-built lookalike holds up better (run 20261203_054930)
   lod1BuildMs = 3,

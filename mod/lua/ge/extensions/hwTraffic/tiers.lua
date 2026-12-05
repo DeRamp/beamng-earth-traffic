@@ -647,7 +647,8 @@ function M.update(T, ctx)
     local wanted = want[c] or urgent
     -- (a soft body handed back hidden against him is not promoted again while it is hidden: contrarian on the round 4
     -- code #3, it came straight back stalled against him)
-    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and (c.handedBackHidden or inside[c]
+    -- (not on a stretch BeamNG.Earth did not build: no road for a soft body there, lanefix.unbuilt)
+    if wanted and c.tier ~= 'real' and not c.promoting and not c.unbuilt and not (c.gaveWay and (c.handedBackHidden or inside[c]
       or c.bindFailAt and now - c.bindFailAt < 1.0)) then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame. A must car about to be reached tries again

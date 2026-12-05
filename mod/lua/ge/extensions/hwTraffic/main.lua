@@ -691,22 +691,29 @@ local function stepPuppets(cam, dt)
   if S.puppetT >= 0.2 then
     S.puppetT = 0
     local list = {}
+    local nUnbuilt = 0
     for _, id in ipairs(S.cor.order) do
       local ms = S.W.mic[id]
+      local cwU = S.cor.cways[id]
       for _, c in ipairs(ms.cars) do
-        if not c.pinned and not c.gaveWay then
+        -- on a stretch BeamNG.Earth did not build (lanefix.unbuilt): far lights only (LOD 2, impostors.lua), never a
+        -- model (LOD 0 / 1) or a soft body (tiers.lua)
+        c.unbuilt = c.tier ~= 'real' and c.tier ~= 'player' and lanefix.unbuilt(cwU, c.s) or nil
+        if c.unbuilt then nUnbuilt = nUnbuilt + 1 end
+        if not c.pinned and not c.gaveWay and not c.unbuilt then
           local x, y, z = micro.pose(ms, c, S.W.alpha)
           list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = c.zDraw or z }
         end
       end
     end
+    S.T.stats.unbuilt = nUnbuilt          -- cars on stretches BeamNG.Earth did not build (far lights only)
     local set = tiers.updatePuppets(S.T, { all = list, cam = cam, player = { cw = S.playerCw } })
     -- recently demoted cars stay drawn for at least 2 s, in the LOD they had (no blink at the swap); those that were
     -- LOD 0 keep it and count against its cap first
     local now = world.now()
     local keepNear = {}
     for c in pairs(S.puppetSet) do
-      if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' then
+      if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' and not c.unbuilt then
         set[c] = true
         if S.nearSet[c] then keepNear[#keepNear + 1] = c end
       end
@@ -715,7 +722,9 @@ local function stepPuppets(cam, dt)
     -- set). A car stays in LOD 1 at least nearHold_s after it got there, and does not come back sooner after leaving.
     local holdP = config.v.nearHold_s or 1.0
     for c in pairs(S.puppetSet) do
-      if not set[c] and c.lod1At and now - c.lod1At < holdP and not c.removed and c.tier ~= 'real' then set[c] = true end
+      if not set[c] and c.lod1At and now - c.lod1At < holdP and not c.removed and c.tier ~= 'real' and not c.unbuilt then
+        set[c] = true
+      end
     end
     for c in pairs(set) do
       if not S.puppetSet[c] and c.lod2At and now - c.lod2At < holdP then set[c] = nil end

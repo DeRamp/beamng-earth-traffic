@@ -662,6 +662,34 @@ SUITES['earthlights-night-i405'] = {
         + _earth_lights_phase('leave'),
 }
 
+# Aidan 2026-12-05: on freeways BeamNG.Earth did not build, our cars are far lights only (lanefix.unbuilt). Downtown LA
+# I-110 (the plan's no-surface roads), with I-405 as the control where Earth builds every lane: how many cars count as
+# unbuilt, how many models are near the player, and a screenshot each at night.
+_UNBUILT_STATUS = ("local m = rawget(_G, 'hwTraffic_main'); local S = m and m.S; local lf = package.loaded['hwTraffic/lanefix']; "
+                   "local near, lod1 = 0, 0; for _ in pairs(S and S.nearSet or {}) do near = near + 1 end "
+                   "for _ in pairs(S and S.lod1Set or {}) do lod1 = lod1 + 1 end "
+                   "return { unbuilt = S and S.T and S.T.stats.unbuilt, near = near, lod1 = lod1, "
+                   "checks = lf and lf.stats.checks, far = lf and lf.stats.far, none = lf and lf.stats.none, "
+                   "used = lf and lf.stats.used }")
+LA_I110_US = {'lat': 34.0407, 'lon': -118.2668, 's': 'here', 'cw': None, 'hour': 22.0, 'us': True}
+
+
+def _unbuilt_phase(name):
+    return [{'sleep': 30}, {'do': 'lua', 'code': _UNBUILT_STATUS, 'timeout': 10, 'save': f'unbuilt_{name}'},
+            {'do': 'screenshot', 'name': f'unbuilt_{name}'}, {'sleep': 30},
+            {'do': 'lua', 'code': _UNBUILT_STATUS, 'timeout': 10, 'save': f'unbuilt_{name}_2'}]
+
+
+SUITES['unbuilt-la-i110'] = {
+    'earth': True,
+    'steps': earth_start(**LA_I110_US) + [{'do': 'config', **_PLAYER}] + _WARM + _unbuilt_phase('la_i110'),
+}
+SUITES['unbuilt-i405-control'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=22.0)) + [{'do': 'config', **_PLAYER}] + _WARM
+    + _unbuilt_phase('i405'),
+}
+
 # Owner 2026-12-03: "I went up an on ramp and it slowed the game way down for a few seconds while it loaded in the
 # traffic data". Frame times while the road is loaded afresh with the data files not cached (as on a new motorway),
 # twice, then the I-405 drive with the swap watch.
