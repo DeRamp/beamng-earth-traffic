@@ -2,7 +2,8 @@
 
 The country builders write the same files as the US builder (see [US_DATA.md](US_DATA.md)), so the mod loads them by
 location the same way and shows source and quality grade in the Data tab. Each country is a *region* next to the US
-states in `hwTraffic/us/`: `GB`, `AU-NSW`, `DEU` (not `DE`, which is Delaware), `NZ`, `FI`. Profile groups are keyed like the US ones (`GB|1|U` = motorway,
+states in `hwTraffic/us/`: `GB`, `AU-NSW`, `DEU` (not `DE`, which is Delaware), `NZ`, `FI`, `CAN-QC` (not `CA-QC`: the
+builder falls back to the profiles of the country before the dash, and `CA` is California). Profile groups are keyed like the US ones (`GB|1|U` = motorway,
 `GB|2|U` = A road / trunk road; urban and rural share a profile).
 
 | Region | Builder | Volumes | Hourly profile | Trucks / semis | Licence |
@@ -12,8 +13,9 @@ states in `hwTraffic/us/`: `GB`, `AU-NSW`, `DEU` (not `DE`, which is Delaware), 
 | `DEU` Germany | `tools/build_de.py` | BASt permanent stations, a whole year (2025) of hourly counts per direction; Autobahn, and with `--b-roads` dual-carriageway Bundesstrassen | Each station-direction's own | Lkw share everywhere; Sattelzug (semi) share at 8+1 classifier stations | dl-de/by-2-0 |
 | `NZ` New Zealand | `tools/build_nz.py` | NZTA state highway monitoring sites: AADT one year back (else 2-3), both directions or one carriageway | None open: the built-in typical profile (grade C at best) | Heavy vehicle share (no semi share) | CC BY 4.0 |
 | `FI` Finland | `tools/build_fi.py` | Fintraffic Digitraffic TMS stations: every vehicle, 34 days sampled across last year | Each station-direction's own | Per-vehicle class: trucks = classes 2, 4, 5; semis = 4 (semi-trailer) and 5 (full trailer) | CC BY 4.0 |
+| `CAN-QC` Quebec, Canada | `tools/build_ca.py` | MTMD "Débit de circulation": estimated AADT (DJMA) on every traffic section of the provincial network, newest year within 4 (2025), both directions together (half each way) | The ministry's permanent counting stations (yearly report, average hour by working day / Saturday / Sunday), both directions' shape; elsewhere the Quebec autoroute / highway average | % trucks per section (no semi share) | CC BY 4.0 |
 
-Roads: OSM motorways; with `--trunk` (GB), `--b-roads` (DE) or by default (AU, NZ, FI) also one-way (dual
+Roads: OSM motorways; with `--trunk` (GB), `--b-roads` (DE) or by default (AU, NZ, FI, CAN-QC) also one-way (dual
 carriageway) trunk roads. Geometry,
 lanes, speeds and ramps come from OSM exactly as for the US.
 
@@ -49,12 +51,25 @@ python tools/build_au.py --region NSW --osm-pbf new_south_wales-latest.osm.pbf  
 python tools/build_de.py --osm-pbf germany-latest.osm.pbf --b-roads             # ~20 min, 420 MB hourly zips
 python tools/build_nz.py --osm-json nz_overpass.json                            # ~1 min (query in the script)
 python tools/build_fi.py --osm-pbf finland-latest.osm.pbf                       # ~1 h first time, days cached
+python tools/build_ca.py --province QC --osm-pbf quebec-latest.osm.pbf           # ~5 min, 54 MB sections + 200 reports
 ```
 
 Caches go to `dist/<country>_cache/`. Not available from the cloud on 2026-12-03: Victoria's open data downloads
 (error page), WebTRIS 2026 data (not yet published; the builder uses last year's autumn), any Canadian open data
 host (not on the environment's allow list; Ontario's open AADT stops at 2016 and has no coordinates anyway), and an
 NZ OSM extract (openstreetmap.fr has none: the NZ builder takes an Overpass answer from maps.mail.ru instead).
+
+## Canada
+
+Quebec's sections are lines, not points: each section with an AADT gets a count point every ~4 km, one per direction
+(the section's heading and its reverse, half the AADT each), placed on the carriageway of the same route number within
+80 m. Sections under 35 % of the median of their route's other sections within 10 km are dropped (ramps and collector
+lanes filed under the main route's number). OSM chains from the extract that took no count and carry no Quebec route
+number (Ontario's 417, New Brunswick's 2) are left out.
+
+Other provinces, checked 2026-12-05: Alberta publishes yearly AADT with vehicle classes (open.alberta.ca, OGL-Alberta)
+but only by highway, control section and km, with no coordinates, and its map service with the geometry says internal
+use only. Ontario's open AADT ends in 2016. British Columbia's Traffic Data Program has no open bulk download.
 
 ## Station rows for the fallback model
 
