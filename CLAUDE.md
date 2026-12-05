@@ -66,7 +66,7 @@ To try it, copy `dist/hwTraffic.zip` into the BeamNG user folder's `mods/`
 Before every PR, run the checks the change needs (CI runs them too, `.github/workflows/lint.yml`):
 
 ```sh
-pip install lupa                 # once
+pip install lupa openpyxl        # once (openpyxl: Quebec builder test)
 python tools/check.py            # luacheck, the Lua + Python tests whose inputs changed, and the list of
                                  # in-game suites the change needs (tools/harness/pick.py); exit 1 on failure
 python tools/check.py --release  # before a version release: every test, and every in-game suite listed

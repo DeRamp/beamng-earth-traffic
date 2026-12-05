@@ -54,11 +54,12 @@ jobs:
           key: testcache-${{ runner.os }}-${{ github.sha }}
           restore-keys: testcache-${{ runner.os }}-
       # Python first: some rebuild golden files the Lua tests read
+      - name: Test dependencies
+        run: pip install lupa openpyxl
       - name: Python tests
         run: python tools/run_pytests.py ${{ steps.mode.outputs.flag }}
       - name: Lua tests (LuaJIT via lupa)
         run: |
-          pip install lupa
           python tools/run_tests.py ${{ steps.mode.outputs.flag }}
       - name: Save test records
         if: success()
