@@ -215,22 +215,22 @@ function M.drawLights(car, x, y, z, dx, dy, len, width, tailZ, headZ, night, fra
   local braking = (car.acc or 0) < -1.0
   if braking or night then
     local c = braking and LAMP_BRAKE or LAMP_TAIL
-    world.drawSphere(bx + rx * half, by + ry * half, h, 0.09, c)
-    world.drawSphere(bx - rx * half, by - ry * half, h, 0.09, c)
+    world.drawLamp(bx + rx * half, by + ry * half, h, 0.09, c)
+    world.drawLamp(bx - rx * half, by - ry * half, h, 0.09, c)
   end
   -- blink by the clock, not the frame count (40 frames was 0.3 s at 120 fps, 1.3 s at 30); M.BLINK_S a cycle
   if car.lcT and (world.now() % M.BLINK_S) < M.BLINK_S / 2 then
     local side = car.lcDir or 1
     local fx2, fy2 = x + dx * back, y + dy * back
     local amber = LAMP_AMBER
-    world.drawSphere(bx + rx * half * side * 1.1, by + ry * half * side * 1.1, h, 0.08, amber)
-    world.drawSphere(fx2 + rx * half * side * 1.1, fy2 + ry * half * side * 1.1, z + headZ + 0.06, 0.08, amber)
+    world.drawLamp(bx + rx * half * side * 1.1, by + ry * half * side * 1.1, h, 0.08, amber)
+    world.drawLamp(fx2 + rx * half * side * 1.1, fy2 + ry * half * side * 1.1, z + headZ + 0.06, 0.08, amber)
   end
   if night then
     local fx2, fy2 = x + dx * back, y + dy * back
     local wc = LAMP_HEAD
-    world.drawSphere(fx2 + rx * half, fy2 + ry * half, z + headZ + 0.06, 0.1, wc)
-    world.drawSphere(fx2 - rx * half, fy2 - ry * half, z + headZ + 0.06, 0.1, wc)
+    world.drawLamp(fx2 + rx * half, fy2 + ry * half, z + headZ + 0.06, 0.1, wc)
+    world.drawLamp(fx2 - rx * half, fy2 - ry * half, z + headZ + 0.06, 0.1, wc)
   end
 end
 

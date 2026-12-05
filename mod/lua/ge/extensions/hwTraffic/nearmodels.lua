@@ -635,6 +635,22 @@ local function pairOf(pts, cx, rear)
   return { l, r }
 end
 
+-- The third brake light (0.11.0, issue #40): a brake lamp on the centre line, at least 0.25 m above the pair and
+-- inside the box. Drawn by us on every model that has one in its vehicle data (a TSStatic's lamp glass never lights);
+-- the pickups' own third light mesh in the game files is broken (~1.7 mm), so on a pickup model this is the only one.
+function M.highCentre(pts, box, pair)
+  local cx = box.cx or 0
+  local zPair = math.max(pair[1] and pair[1][3] or -math.huge, pair[2] and pair[2][3] or -math.huge)
+  local top
+  for _, p in ipairs(pts) do
+    if p[1] and p[3] and math.abs(p[1] - cx) < M.LAMP_CENTRE and p[3] > zPair + 0.25
+        and p[3] <= (box.minZ or 0) + box.height + 0.1 and (not top or p[3] > top[3]) then
+      top = p
+    end
+  end
+  return top
+end
+
 -- Lamp layout of a model in its own frame (faces -Y, +X its left, Z up): { rear = { L, R }, front = { L, R } }. Pure.
 function M.lampLayout(box, lamps, vr)
   vr = vr or {}
@@ -645,7 +661,10 @@ function M.lampLayout(box, lamps, vr)
   local zT, zH = z0 + (vr.tailZ or 0.9) * hk + 0.06, z0 + (vr.headZ or 0.8) * hk + 0.06
   local lay = { rear = { { cx + side, yR, zT }, { cx - side, yR, zT } }, front = { { cx + side, yF, zH }, { cx - side, yF, zH } } }
   if lamps then
-    if lampsFit(lamps.brake, box, true) then lay.rear = pairOf(lamps.brake, cx, true); lay.ownRear = true end
+    if lampsFit(lamps.brake, box, true) then
+      lay.rear = pairOf(lamps.brake, cx, true); lay.ownRear = true
+      lay.chmsl = M.highCentre(lamps.high or lamps.brake, box, lay.rear)
+    end
     if lampsFit(lamps.head, box, false) then lay.front = pairOf(lamps.head, cx, false); lay.ownFront = true end
   end
   return lay
@@ -689,20 +708,24 @@ function M.drawLamps(car, it, box, look, night)
     local c = braking and LAMP_BRAKE or LAMP_TAIL
     for i = 1, 2 do
       local x, y, z = M.lampAt(it, lay.rear[i])
-      world.drawSphere(x, y, z, 0.09, c)
+      world.drawLamp(x, y, z, 0.09, c)
+    end
+    if braking and lay.chmsl then
+      local x, y, z = M.lampAt(it, lay.chmsl)
+      world.drawLamp(x, y, z, 0.06, c)
     end
   end
   if car.lcT and (world.now() % puppets.BLINK_S) < puppets.BLINK_S / 2 then
     local i = (car.lcDir or 1) > 0 and 2 or 1          -- lcDir 1 = to the right (the model's -X side)
     local x, y, z = M.lampAt(it, lay.rear[i], 1.1)
-    world.drawSphere(x, y, z, 0.08, LAMP_AMBER)
+    world.drawLamp(x, y, z, 0.08, LAMP_AMBER)
     x, y, z = M.lampAt(it, lay.front[i], 1.1)
-    world.drawSphere(x, y, z, 0.08, LAMP_AMBER)
+    world.drawLamp(x, y, z, 0.08, LAMP_AMBER)
   end
   if night then
     for i = 1, 2 do
       local x, y, z = M.lampAt(it, lay.front[i])
-      world.drawSphere(x, y, z, 0.1, LAMP_HEAD)
+      world.drawLamp(x, y, z, 0.1, LAMP_HEAD)
     end
   end
 end

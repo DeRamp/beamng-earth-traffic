@@ -24,6 +24,12 @@
           elsewhere when you can't see them.
         </p>
         <p v-if="worldLine">{{ worldLine }}</p>
+        <p>BeamNG.Earth's distant traffic lights</p>
+        <div class="hw-row">
+          <BngButton v-for="o in EARTH_LIGHTS" :key="o.value" :label="o.label + (state.values.earthLights === o.value ? ' (current)' : '')"
+            :accent="state.values.earthLights === o.value ? ACCENTS.primary : undefined" @click="set('earthLights', o.value)" />
+        </div>
+        <p class="hw-note">{{ earthLightsNote }}</p>
         <BngCardHeading>Traffic pool</BngCardHeading>
         <p>{{ poolLine }}</p>
         <table class="hw-table" v-if="state.pool.kinds.length">
@@ -71,11 +77,26 @@
 
 <script setup>
 import { computed } from "vue"
-import { BngButton, BngCard, BngCardHeading, BngSwitch } from "@/common/components/base"
+import { ACCENTS, BngButton, BngCard, BngCardHeading, BngSwitch } from "@/common/components/base"
 import { useTraffic, KIND_LABEL } from "./useTraffic.js"
 
 const { state, loaded, set } = useTraffic()
 const label = n => KIND_LABEL[n] || n
+const EARTH_LIGHTS = [
+  { value: "leave", label: "Leave as they are" },
+  { value: "ours", label: "Off on our highways" },
+  { value: "all", label: "Off everywhere" },
+]
+const earthLightsNote = computed(() => {
+  const v = state.value && state.value.values.earthLights
+  const e = state.value && state.value.earthLights
+  if (v === "ours") {
+    if (e && e.state === "missing") return "This BeamNG.Earth version has no distant lights this mod can change."
+    return "Earth's lights stay on side streets. On highways with traffic data you see this mod's lights only."
+  }
+  if (v === "all") return "Earth's distant lights are off on every road."
+  return "Earth's setting decides (Graphics > Distant traffic lights). With it on, highways can show two sets of lights."
+})
 const worldLine = computed(() => {
   const w = state.value && state.value.world
   if (!w || !state.value.values.worldTraffic) return ""

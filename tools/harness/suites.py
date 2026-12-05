@@ -145,10 +145,13 @@ EARTH_START = earth_start()
 
 # A busy I-405 spot for swap counts: southbound s 21800 m (47.6499, -122.1872, by NE 40th St), 4 lanes, 1.6 km
 # from the nearest ramps either side, HPMS AADT 106k (the NB pack is 6 km of 2 lanes at 27k), weekday 17:00 peak
-I405_BUSY = {'lat': 47.6499, 'lon': -122.1872, 's': 21800, 'cw': 'SB', 'hour': 17.0}
+# (the US data names its carriageways A/B, so park at the player's own spot: 'SB' failed on 2026-12-05)
+I405_BUSY = {'lat': 47.6499, 'lon': -122.1872, 's': 'here', 'cw': None, 'hour': 17.0, 'us': True}
 
 _LOD0_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod0_check.lua'), encoding='utf-8').read()
 _LOD1_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod1_check.lua'), encoding='utf-8').read()
+
+_MIRROR = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mirror_probe.lua'), encoding='utf-8').read()
 
 SUITES = {
     # only the setup (level, freeway, corridor, shoulder, freeze): use with --keep-game to look around by hand
@@ -164,6 +167,34 @@ SUITES = {
             {'mark': 'hold'},
             {'sleep': 180},
             {'do': 'record', 'on': False},
+        ],
+    },
+    # first boot (owner 2026-12-05: the stats question on first boot): run.py moves the test folder's privacy.json
+    # aside for this suite (fresh_privacy) and puts it back after; the welcome window must open on its own a few
+    # seconds into the first drive, and nothing is saved as an answer while it is open
+    'welcome': {
+        'fresh_privacy': True,
+        'steps': stock_start() + [
+            {'poll': "local w = package.loaded['hwTraffic/welcome']; "
+                     "return { done = w and w.isOpen() or false, pending = w and w.pending(), step = w and w.step() }",
+             'every': 1, 'max_s': 60, 'save': 'welcome_open'},
+            {'sleep': 1},
+            {'do': 'screenshot', 'name': 'welcome'},
+            {'do': 'lua', 'code': "local w = package.loaded['hwTraffic/welcome']; local s = package.loaded['hwTraffic/stats']; "
+                                  "return { open = w.isOpen(), pending = w.pending(), consent = s.consent() }",
+             'timeout': 10, 'save': 'welcome_state'},
+        ],
+    },
+    # PROP_MIRROR (nearbuild.lua, in-game check pending): one LOD 0 model, wheels from both sides, mirror off and on
+    'mirror': {
+        'steps': stock_start() + [{'sleep': 30}] + [
+            {'do': 'lua', 'code': _MIRROR % ('place', 0), 'timeout': 20, 'save': 'mirror_place'}, {'sleep': 3},
+            {'do': 'lua', 'code': _MIRROR % ('cam', 1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_off_pos'},
+            {'do': 'lua', 'code': _MIRROR % ('cam', -1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_off_neg'},
+            {'poll': _MIRROR % ('mirror', 0), 'every': 2, 'max_s': 180, 'save': 'mirror_on'}, {'sleep': 3},
+            {'do': 'lua', 'code': _MIRROR % ('cam', 1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_on_pos'},
+            {'do': 'lua', 'code': _MIRROR % ('cam', -1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_on_neg'},
+            {'do': 'lua', 'code': _MIRROR % ('restore', 0), 'timeout': 10, 'save': 'mirror_restore'},
         ],
     },
     # code reload in the running game: the pool and puppets are rebuilt with nothing left behind
@@ -632,6 +663,63 @@ SUITES['drive-i405-night'] = {
     'steps': earth_start(**dict(I405_BUSY_US, hour=21.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
 }
 
+
+# 0.11.0 earthlights.lua (Aidan 2026-12-05): BeamNG.Earth's distant traffic lights off on our highways only. Night on
+# I-405 with Earth's lights forced on (its trafficvisuals module, as the graphics setting does), then each mode for
+# 40 s: Earth's visible count must drop with 'ours' but not to 0 (side streets keep theirs), 'all' must reach ~0,
+# and 'leave' must give them back. Contrarian notes: Earth's lights also need gameplay traffic 'on' (worldtraffic
+# starts it) and its own 2 s fades, hence the long holds; a count from status() is lights admitted, not pixels, so
+# screenshots go with each phase.
+_EARTH_LIGHTS_ON = ("local c = rawget(_G, 'beamngEarth_core'); local tv = c and c._trafficvisuals; "
+                    "if not tv then return 'no trafficvisuals' end tv.setEnabled(true); tv.setQuality('high'); return true")
+_EARTH_LIGHTS_STATUS = ("local c = rawget(_G, 'beamngEarth_core'); local tv = c and c._trafficvisuals; "
+                        "local el = package.loaded['hwTraffic/earthlights']; "
+                        "local gt = rawget(_G, 'gameplay_traffic'); "
+                        "return { earth = tv and tv.status() or 'none', ours = el and el.summary() or 'none', "
+                        "traffic = gt and gt.getState() or 'none' }")
+
+
+def _earth_lights_phase(mode):
+    return [{'do': 'config', 't': {'earthLights': mode}}, {'sleep': 40},
+            {'do': 'lua', 'code': _EARTH_LIGHTS_STATUS, 'timeout': 10, 'save': f'lights_{mode}'},
+            {'do': 'screenshot', 'name': f'lights_{mode}'}]
+
+
+SUITES['earthlights-night-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=22.0)) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'lua', 'code': _EARTH_LIGHTS_ON, 'timeout': 10, 'save': 'lights_on'}]
+        + _earth_lights_phase('leave') + _earth_lights_phase('ours') + _earth_lights_phase('all')
+        + _earth_lights_phase('leave'),
+}
+
+# Aidan 2026-12-05: on freeways BeamNG.Earth did not build, our cars are far lights only (lanefix.unbuilt). Downtown LA
+# I-110 (the plan's no-surface roads), with I-405 as the control where Earth builds every lane: how many cars count as
+# unbuilt, how many models are near the player, and a screenshot each at night.
+_UNBUILT_STATUS = ("local m = rawget(_G, 'hwTraffic_main'); local S = m and m.S; local lf = package.loaded['hwTraffic/lanefix']; "
+                   "local near, lod1 = 0, 0; for _ in pairs(S and S.nearSet or {}) do near = near + 1 end "
+                   "for _ in pairs(S and S.lod1Set or {}) do lod1 = lod1 + 1 end "
+                   "return { unbuilt = S and S.T and S.T.stats.unbuilt, near = near, lod1 = lod1, "
+                   "checks = lf and lf.stats.checks, far = lf and lf.stats.far, none = lf and lf.stats.none, "
+                   "used = lf and lf.stats.used }")
+LA_I110_US = {'lat': 34.04315, 'lon': -118.27255, 's': 'here', 'cw': None, 'hour': 22.0, 'us': True}
+
+
+def _unbuilt_phase(name):
+    return [{'sleep': 30}, {'do': 'lua', 'code': _UNBUILT_STATUS, 'timeout': 10, 'save': f'unbuilt_{name}'},
+            {'do': 'screenshot', 'name': f'unbuilt_{name}'}, {'sleep': 30},
+            {'do': 'lua', 'code': _UNBUILT_STATUS, 'timeout': 10, 'save': f'unbuilt_{name}_2'}]
+
+
+SUITES['unbuilt-la-i110'] = {
+    'earth': True,
+    'steps': earth_start(**LA_I110_US) + [{'do': 'config', **_PLAYER}] + _WARM + _unbuilt_phase('la_i110'),
+}
+SUITES['unbuilt-i405-control'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=22.0)) + [{'do': 'config', **_PLAYER}] + _WARM
+    + _unbuilt_phase('i405'),
+}
 
 # Owner 2026-12-03: "I went up an on ramp and it slowed the game way down for a few seconds while it loaded in the
 # traffic data". Frame times while the road is loaded afresh with the data files not cached (as on a new motorway),
@@ -1238,6 +1326,14 @@ I90_VANTAGE_R = dict(I90_VANTAGE, hour=16.5)
 I40_ABQ_R = dict(I40_ABQ, hour=17.0)
 
 
+# after a teleport: the player's height above the surface under him (a landing under the world has none, or a big one)
+_TP_CHECK = ("local v = be:getPlayerVehicle(0); local p = v:getPosition(); "
+             "local h = be:getSurfaceHeightBelow(vec3(p.x, p.y, p.z + 2)); "
+             "local ok = h and h > -1e5 and math.abs(p.z - h) < 3 or false; "
+             "if not ok then error('player not on the ground after the teleport: z ' .. p.z .. ' surface ' .. tostring(h)) end; "
+             "return { onGround = ok, z = p.z, surface = h }")
+
+
 def contact2_steps(tag, phase_s=25):
     if QUICK:
         phase_s = 20
@@ -1260,10 +1356,14 @@ def contact2_steps(tag, phase_s=25):
     s += ph('swerve140hitch') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'chaos': 'swerve'},
                                       {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30},
                                       {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30}, {'sleep': 8}]
-    for lane, kmh in ((1, 120.0), (0, 160.0)):
-        s += ph(f'wrongway{lane}') + reset() + [{'do': 'lua', 'code': _PHASE % ('launch', lane, kmh / 3.6, 0.0), 'timeout': 30,
+    # the two wrong-way launches go onto different carriageways (the second avoids the first's: phase_probe launch)
+    for k, (lane, kmh) in enumerate(((1, 120.0), (0, 160.0))):
+        avoid = [{'do': 'lua', 'code': "rawset(_G, '__hwtLaunchAvoid', true); return true", 'timeout': 10}] if k else []
+        s += ph(f'wrongway{lane}') + reset() + avoid + [{'do': 'lua', 'code': _PHASE % ('launch', lane, kmh / 3.6, 0.0), 'timeout': 30,
                          'save': f'c2_{tag}_wrongway_{lane}'}, {'sleep': 8}]
-    s += ph('teleport700') + reset() + [{'do': 'teleport', 's': 'here', 'ahead': 700, 'lane': 1, 'save': f'c2_{tag}_tp'}, {'sleep': 0.5},
+    # teleport700: may fail (no ground loaded there yet: no landing under the world); _TP_CHECK: on the ground 2 s later
+    s += ph('teleport700') + reset() + [{'do': 'teleport', 's': 'here', 'ahead': 700, 'lane': 1, 'save': f'c2_{tag}_tp', 'may_fail': True},
+                    {'sleep': 2}, {'do': 'lua', 'code': _TP_CHECK, 'timeout': 30, 'save': f'c2_{tag}_tp_check', 'may_fail': True},
                     {'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'launch': False, 'chaos': 'swerve'}, {'sleep': 15}]
     return s + [{'do': 'autopilot', 'on': False},
                 {'do': 'lua', 'code': _CONTACT % 'reset', 'timeout': 30, 'save': f'c2_{tag}'}, {'mark': f'end_{tag}'}]

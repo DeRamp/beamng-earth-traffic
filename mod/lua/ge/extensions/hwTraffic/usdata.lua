@@ -257,7 +257,9 @@ function M.cleanRuns(ch)
       local top = 0
       for j = math.max(1, k - 60), math.min(#runs, k + 60) do
         local rj = runs[j]
-        if math.abs((rj[1] + rj[2]) / 2 - mid) < M.OUTLIER_M then top = math.max(top, vol(rj) or 0) end
+        -- distance to the nearest end of run j, not its midpoint: the 0.11 data merges equal neighbouring sections,
+        -- so a mainline run beside a ramp section can be many km long with its midpoint far away
+        if math.max(0, rj[1] - mid, mid - rj[2]) < M.OUTLIER_M then top = math.max(top, vol(rj) or 0) end
       end
       if v < M.OUTLIER * top then
         local before, after

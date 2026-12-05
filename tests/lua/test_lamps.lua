@@ -40,7 +40,10 @@ local function capture() spheres = {}; world.drawSphere = function(x, y, z, r, c
 local function release() world.drawSphere = realSphere end
 
 local BRAKE = { 1, 0.05, 0.02, 1 }
-local function isBrake(s) return s[5] and math.abs(s[5][1] - BRAKE[1]) < 1e-6 and math.abs(s[5][2] - BRAKE[2]) < 1e-6 end
+local function isRed(s) return s[5] and math.abs(s[5][1] - BRAKE[1]) < 1e-6 and math.abs(s[5][2] - BRAKE[2]) < 1e-6 end
+-- one of the pair (the third brake light, 0.11.0, is drawn smaller: r 0.06)
+local function isBrake(s) return isRed(s) and s[4] >= 0.085 end
+local function isThird(s) return isRed(s) and s[4] < 0.085 end
 
 -- the game's simplified models as the mod measures them (getObjBox: X = width, Y = length, the car faces -Y), with
 -- box centres off the origin as real files have; car.len = the micro model's length (the lookalike's), which the mesh
@@ -221,8 +224,22 @@ function S.brake_lamps_use_the_models_own_lamp_positions()
     end
   end
   T.eq(n, 2, 'two brake lamps')
+  -- 0.11.0 (issue #40): the third brake light from the vehicle data, on the centre line up high, only when braking
+  local third = {}
+  for _, s in ipairs(spheres) do if isThird(s) then third[#third + 1] = s end end
+  T.eq(#third, 1, 'the third brake light drawn')
+  local xm, ym, zm = toModel(o, third[1][1], third[1][2], third[1][3])
+  T.near(xm, 0, 0.03, 'third light on the centre line')
+  T.near(ym, 2.70, 0.03, 'third light along: at its bulb')
+  T.near(zm, 1.75, 0.03, 'third light: at its bulb height')
+  car.acc = 0
+  frame(car, poseOf, true)
+  local n3 = 0
+  for _, s in ipairs(spheres) do if isThird(s) then n3 = n3 + 1 end end
+  T.eq(n3, 0, 'not braking (tail lamps at night): no third brake light')
   nearbuild.lamps[cfg] = nil
 end
+
 
 -- Every LOD 0 config of the pool on Station68 (0.9.5-test+allfixes1205 log: measured boxes len, width, height, cx, cy,
 -- minZ) with its body's real bulbs (game jbeam, left side; vehicle space): the model's own lamps are taken (they fit
@@ -292,6 +309,22 @@ function S.every_pool_config_gets_its_own_bulbs()
     T.eq(nh, 2, c[1] .. ': two head lamps')
     nearbuild.lamps[c[1] .. '_a'] = nil
   end
+end
+
+-- 0.11.0 (issue #40): a pickup's third brake light sits on the cab roof, ahead of the middle of the car; it is read as a
+-- brake lamp all the same (lampsOf high), never as a head lamp, and it does not spoil the rear pair.
+function S.pickup_third_brake_light_on_the_cab()
+  local props = {
+    spot('lowhighBrake', 0.913, 3.9057, 0.953), spot('lowhighBrake', -0.913, 3.9057, 0.953),
+    spot('lowhighbeam', 0.705, -2.046, 0.983), spot('lowhighbeam', -0.705, -2.046, 0.983),
+    spot('brakelights', 0.0, 0.62, 1.86),                      -- the cab's rear roof edge
+  }
+  local lamps = nearbuild.lampsOf({ props = props, nodes = {} })
+  T.eq(#lamps.head, 2, 'the cab light is not a head lamp')
+  local box = { len = 6.37, width = 2.54, height = 1.79, cx = 0.0, cy = 0.91, minZ = -0.01 }
+  local lay = nearmodels.lampLayout(box, lamps, {})
+  T.ok(lay.ownRear, 'rear pair from the data')
+  T.ok(lay.chmsl and math.abs(lay.chmsl[2] - 0.62) < 1e-6, 'third light on the cab')
 end
 
 return S

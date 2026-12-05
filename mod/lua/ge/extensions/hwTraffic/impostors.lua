@@ -213,11 +213,16 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
         if not budgetLeft() then break end
         local x, y, z, dx, dy = micro.pose(ms, c, W.alpha)
         local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
+        -- on a stretch BeamNG.Earth did not build (main.lua, lanefix.unbuilt): far lights only, faded out towards the
+        -- camera over unbuiltFade_m and gone inside unbuiltNear_m
+        if c.unbuilt then
+          a = a * math.max(0, math.min(1, (d - config.v.unbuiltNear_m) / config.v.unbuiltFade_m))
+        end
         cur.vr, cur.col, cur.alpha = c.variant, c.color, a
         local l1 = nearbuild and c.near and nearbuild.lod1[c.near.config]
         cur.prof = l1 and l1.prof or nil
         local zg = d > 30 and d < range and ground.zShown(ms.cw, c.s - c.len / 2, z)
-        if zg then draw(x, y, zg + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
+        if zg and a > 0 then draw(x, y, zg + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
       end
     end
   end

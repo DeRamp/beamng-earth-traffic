@@ -693,4 +693,93 @@ function S.gradual_taper_with_no_node_stays_linear()
   end)
 end
 
+-- Unbuilt (Aidan 2026-12-05, "far only"): a long stretch of our road missing from the game's graph is unbuilt once it
+-- has failed several measures over UNBUILT_S; a short hole (a bridge left out, navgap.lua) and a graph that streams in
+-- late are not
+local function clockAt(fn)
+  local world = require('hwTraffic/world')
+  local savedNow = world.now
+  local clk = { t = 1000 }
+  world.now = function() return clk.t end
+  local ok, err = pcall(fn, clk)
+  world.now = savedNow
+  if not ok then error(err, 0) end
+end
+
+local function measureFor(cw, s, clk, secs)
+  for _ = 1, math.ceil(secs / 1.6) do
+    clk.t = clk.t + 1.6
+    settle(cw, s)
+  end
+end
+
+function S.long_missing_stretch_is_unbuilt_after_a_while()
+  local cw = ourCw(3)
+  -- ours from 0 to 800 m and from 1200 m on: 400 m Earth did not build
+  local m = graph({ { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true, y0 = 0, y1 = 800 },
+    { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true, y0 = 1200, y1 = 2000 } })
+  withStubs(m, function()
+    clockAt(function(clk)
+      settle(cw, 1000)
+      T.eq(lanefix.unbuilt(cw, 1000), false, 'one miss is no proof (the graph streams in)')
+      measureFor(cw, 1000, clk, 3.5)
+      T.eq(lanefix.unbuilt(cw, 1000), false, 'not before UNBUILT_S')
+      measureFor(cw, 1000, clk, 4)
+      T.eq(lanefix.unbuilt(cw, 1000), true, 'unbuilt in the middle of the stretch')
+      T.eq(lanefix.unbuilt(cw, 600), false, 'built before it')
+      T.eq(lanefix.unbuilt(cw, 1400), false, 'built after it')
+      T.eq(lanefix.unbuilt(cw, 1900), false, 'never measured (out of range): built')
+    end)
+  end)
+end
+
+function S.short_hole_in_the_graph_is_not_unbuilt()
+  local cw = ourCw(3)
+  -- a 100 m bridge left out of the graph (I-90 Vantage): the models carry on across it
+  local m = graph({ { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true, y0 = 0, y1 = 950 },
+    { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true, y0 = 1050, y1 = 2000 } })
+  withStubs(m, function()
+    clockAt(function(clk)
+      measureFor(cw, 1000, clk, 10)
+      T.eq(lanefix.unbuilt(cw, 1000), false)
+    end)
+  end)
+end
+
+function S.graph_that_arrives_late_is_no_longer_unbuilt()
+  local cw = ourCw(3)
+  local late = { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true }
+  withStubs(graph({ late }), function()
+    clockAt(function(clk)
+      measureFor(cw, 1000, clk, 10)
+      T.eq(lanefix.unbuilt(cw, 1000), true, 'nothing there for 10 s')
+      late.hidden = false
+      measureFor(cw, 1000, clk, 2)
+      T.eq(lanefix.unbuilt(cw, 1000), false, 'built once the game has it')
+    end)
+  end)
+end
+
+function S.road_beside_ours_far_off_still_counts_as_unbuilt()
+  local cw = ourCw(3)
+  -- the nearest game road is a frontage road 60 m off: not ours ('far')
+  withStubs(graph({ { x = 60, r = 3.6, lanes = '++', oneWay = true, north = true } }), function()
+    clockAt(function(clk)
+      measureFor(cw, 1000, clk, 10)
+      T.eq(lanefix.unbuilt(cw, 1000), true)
+    end)
+  end)
+end
+
+function S.our_road_drawn_off_our_line_is_not_unbuilt()
+  local cw = ourCw(3)
+  -- the game's road 8 m right of our line (past MAX_M: every sample 'far'): our road all the same, the models stay
+  withStubs(graph({ { x = 8, r = 5.4, lanes = '+++', oneWay = true, north = true } }), function()
+    clockAt(function(clk)
+      measureFor(cw, 1000, clk, 10)
+      T.eq(lanefix.unbuilt(cw, 1000), false)
+    end)
+  end)
+end
+
 return S

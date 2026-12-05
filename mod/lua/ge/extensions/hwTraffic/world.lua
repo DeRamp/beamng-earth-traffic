@@ -174,6 +174,27 @@ function M.isNight(hour)
   return hour < 6.3 or hour > 19.7
 end
 
+-- Is it dark in the sky the player sees? (0.11.0: lights followed the traffic model's clock, which a harness run or a
+-- warm start can set apart from the sun, so cars drove dark at dusk or lit by day.) The game's own light state first
+-- (what BeamNG.Earth's night lights use), then the clock fixed hours. Hysteresis: once on, it stays on until the
+-- game says day twice in a row (a flicker at dusk switched every car's lights).
+local nightSeen, dayCount = nil, 0
+function M.skyNight()
+  local env = rawget(_G, 'core_environment')
+  local said = nil
+  if env and type(env.getLightState) == 'function' then
+    local ok, st = pcall(env.getLightState)
+    if ok and type(st) == 'table' and type(st.isNight) == 'boolean' then said = st.isNight end
+  end
+  if said == nil then said = M.isNight(M.todHour()) end
+  if said then nightSeen, dayCount = true, 0
+  elseif nightSeen then
+    dayCount = dayCount + 1
+    if dayCount >= 2 then nightSeen = false end
+  else nightSeen = false end
+  return nightSeen
+end
+
 function M.dayType()
   local corridor = require('hwTraffic/corridor')
   return corridor.dayType(os.date('*t').wday, false)
@@ -274,6 +295,12 @@ function M.drawSphere(x, y, z, r, c)
   local d = drawer(); if not d then return end
   local col = setC(c)
   d:drawSphere(setV(nil, x, y, z), r, col)
+end
+-- A car lamp: a glow (lampglow.lua) where it can, else the old sphere of radius r. alpha scales the colour's own.
+function M.drawLamp(x, y, z, r, c, alpha)
+  local lg = package.loaded['hwTraffic/lampglow']
+  if lg and lg.lamp(x, y, z, r, c, alpha) then return end
+  M.drawSphere(x, y, z, r, c)
 end
 function M.drawText(x, y, z, txt, c, bg)
   local d = drawer(); if not d then return end

@@ -143,6 +143,36 @@ local function laneDrops(nodes)
     n.radius = (y < 1500 and 7.3) or (y < 2600 and 3.7) or (y < 3500 and 5.5) or 9.1
   end
 end
+-- 0.11.0: tight curves (worldReach was a straight line: on a bend a car's straight path leaves the road, so its time to
+-- reach him was misjudged). From y = 2000 the road bends right on a radius of R m for 120 degrees (an interchange-like
+-- curve at R = 350), then runs straight again; both carriageways keep 25 m apart.
+local function bend(R)
+  return function(nodes)
+    local y0, turn = 2000, math.rad(120)
+    for i = -50, 150 do
+      for _, side in ipairs({ { 'nb', 0 }, { 'sb', -25 } }) do
+        local n = nodes[side[1] .. i]
+        local y = i * 100
+        if y > y0 then
+          local r = R - side[2]                -- the sb line (25 m left of nb) runs on the outside of a right bend
+          local d = y - y0                     -- distance along the bend (nb's)
+          local a = math.min(turn, d / R)
+          local cx = side[2] + r                -- centre of the bend to the right (+x)
+          local x, yy = cx - r * math.cos(a), y0 + r * math.sin(a)
+          if d / R > turn then                -- past the bend: straight on along its end heading
+            local rest = d - turn * R
+            x, yy = x + math.sin(turn) * rest, yy + math.cos(turn) * rest
+          end
+          n.pos = vec3(x, yy, 0)
+        end
+      end
+    end
+  end
+end
+Sc.curve_lane_fast = { player = lane(55, 0), graph = bend(350), seconds = 50 }
+Sc.curve_weave = { player = Sc.weave.player, graph = bend(350), seconds = 50 }
+Sc.curve_shoulder = { player = shoulder(45, 1), graph = bend(250), seconds = 50 }
+Sc.curve_wrongway = { player = Sc.wrongway_lane.player, graph = bend(350), seconds = 50 }
 Sc.lanedrop_weave = { player = Sc.weave.player, graph = laneDrops, seconds = 60 }
 Sc.lanedrop_shoulder = { player = shoulder(45, 1), graph = laneDrops, seconds = 60 }
 Sc.lanedrop_swerve = { player = swerver(40, 1), graph = laneDrops, seconds = 60 }
@@ -254,7 +284,8 @@ Sc.ORDER = {
   'slots2_parked', 'slots1_reverse', 'lanedrop_shoulder', 'lanedrop_swerve', 'ramp_merge',
   'offramp_dive', 'parked_under_bridge', 'teleport_onto_model', 'teleport_onto_model_noreset', 'boxed_in_slots1',
   'boxed_in_slots2', 'pull_out', 'straddle_crawl', 'bus_swerve', 'farcam_weave', 'messy_binds_swerve',
-  'messy_binds_wrongway', 'fade_distance_weave',
+  'messy_binds_wrongway', 'fade_distance_weave', 'curve_lane_fast', 'curve_weave', 'curve_shoulder',
+  'curve_wrongway',
 }
 Sc.QUICK = 12
 Sc.CONTROLS = { 'control_noreal_weave', 'control_noreal_wrongway' }

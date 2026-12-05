@@ -96,6 +96,46 @@ function S.ramps_merge_and_exit()
   T.ok(math.abs(model.balance(W, 'test')) < 3, 'balance ' .. model.balance(W, 'test'))
 end
 
+-- ramp zones grown onto the game's ramp (lanefix.rampZone, BeamNG.Earth I-80): on-ramp cars come in 200 m before our
+-- merge node on the game's ramp and must not merge across the grass before it; exiting cars ride the game's ramp off
+-- 200 m past the diverge and must not cut over to it after our own zone's end (contrarian on the ramp code 2 #1 #2)
+function S.grown_ramp_zones_merge_and_exit_at_our_nodes()
+  local lanefix = require('hwTraffic/lanefix')
+  local saved = lanefix.rampZone
+  lanefix.rampZone = function(_, j)
+    if j == 1 then return 2800, 3300 end
+    if j == 2 then return 3450, 3900 end
+    return nil
+  end
+  local ok, err = pcall(function()
+    local W = setup({ aadt = 120000, ramps = {
+      { s_m = 3000, kind = 'on', lanes = 1, length_m = 300 },
+      { s_m = 3700, kind = 'off', lanes = 1, length_m = 250, split = 0.15 } } })
+    model.warmStart(W, 0.5)
+    local env = { centre = { test = 3200 }, playerS = {} }
+    local ms = W.mic.test
+    local last = {}
+    local early, late = 0, 0
+    for _ = 1, 10 * 60 * 5 do
+      model.update(W, 0.2, env)
+      for _, c in ipairs(ms.cars) do
+        local l0 = last[c]
+        if l0 == -1 and c.lane >= 0 and c.s < 3000 - 20 - 5 and c.s > 2800 then early = early + 1 end
+        if l0 and l0 >= 0 and c.lane == -1 and c.s > 3700 + 40 + 5 then late = late + 1 end
+        last[c] = c.lane
+      end
+    end
+    T.ok(ms.stats.rampIn > 20, 'on-ramp cars entered: ' .. ms.stats.rampIn)
+    T.ok(ms.stats.exited > 20, 'off-ramp cars left: ' .. ms.stats.exited)
+    T.ok(early == 0, 'no merge across the grass before our merge node: ' .. early)
+    T.ok(late == 0, 'no cut over to the game ramp past our zone: ' .. late)
+    T.ok(ms.stats.forcedMerge <= ms.stats.rampIn * 0.2, 'most ramp cars merge on their own: forced ' .. ms.stats.forcedMerge)
+    T.ok(math.abs(model.balance(W, 'test')) < 3, 'balance ' .. model.balance(W, 'test'))
+  end)
+  lanefix.rampZone = saved
+  if not ok then error(err, 0) end
+end
+
 function S.blocked_lane_queues_and_zips()
   local W = setup({ ramps = {}, aadt = 140000 })
   model.warmStart(W, 0.5)

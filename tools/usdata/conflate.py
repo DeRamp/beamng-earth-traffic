@@ -10,6 +10,7 @@
 
 Runs of equal data are stored as [s0, s1, info index]; infos carry source, resolution, year, AADT and the grade.
 """
+import json
 import math
 
 from .common import STATES, Grid, angle_diff, bearing, dist_m, seg_project, to_xy
@@ -207,7 +208,9 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year, fl
             runs[-1][1] = round(s1, 1)
         else:
             runs.append([round(s0, 1), round(s1, 1), per[i]])
-    # drop unused infos (all are used) and record a summary
+    # US pack shrink stage 1 (Aidan 2026-12-05): identical infos (neighbouring 0.1-mile HPMS sections carry the same
+    # data) become one, and the runs they split are merged; ~4.8x fewer runs, the Lua side unchanged
+    runs, infos = dedupe(runs, infos)
     chain['data'] = dict(runs=runs, infos=infos)
     km = {}
     for s0, s1, k in runs:
@@ -215,6 +218,34 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year, fl
         km[g] = km.get(g, 0) + (s1 - s0) / 1000
     chain['gradeKm'] = {g: round(v, 1) for g, v in sorted(km.items())}
     return chain
+
+
+def dedupe(runs, infos):
+    """Runs [s0, s1, info index] and infos with equal infos made one (first seen order) and the runs between them
+    merged. Pure; the meaning of every metre is unchanged."""
+    out_infos, keyof, remap = [], {}, {}
+    for k, info in enumerate(infos):
+        key = json.dumps(info, sort_keys=True)
+        if key not in keyof:
+            keyof[key] = len(out_infos)
+            out_infos.append(info)
+        remap[k] = keyof[key]
+    used, order = {}, []
+    out_runs = []
+    for s0, s1, k in runs:
+        k = remap[k]
+        if out_runs and out_runs[-1][2] == k and abs(out_runs[-1][1] - s0) < 1e-6:
+            out_runs[-1][1] = s1
+        else:
+            out_runs.append([s0, s1, k])
+    # infos no run uses any more are dropped
+    for r in out_runs:
+        if r[2] not in used:
+            used[r[2]] = len(order)
+            order.append(out_infos[r[2]])
+    for r in out_runs:
+        r[2] = used[r[2]]
+    return out_runs, order
 
 
 MODEL_STEP = 0.04   # predicted AADT is rounded to 4 % steps, so neighbouring samples share one info

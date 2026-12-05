@@ -7,6 +7,8 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
+local earthlights = require('hwTraffic/earthlights')
+local lampglow = require('hwTraffic/lampglow')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -171,6 +173,13 @@ local function stepUSSoft()
     return
   end
   S.usWhy = job.err
+  -- (LA I-110 / Chicago runs 2026-12-05: no corridor for 300 s and not a line in the log about why; each new reason
+  -- is logged once)
+  if job.err and job.err ~= S.usWhyLogged then
+    S.usWhyLogged = job.err
+    diag.log('I', 'corridor', 'no corridor here: %s', tostring(job.err))
+  end
+  if job.cor then S.usWhyLogged = nil end
   if not job.cor then S.easeNext = nil; return end
   if S.W then M.unloadCorridor() end
   startModel(job.cor, job.W, job.wm)
@@ -473,7 +482,10 @@ local function windowCentres(cam)
   end
   -- spawning: never pop a ramp car into view within 150 m of the camera
   env.canSpawnAt = function(cw2, s, lane)
-    local x, y, z = geo.sample(cw2.line, s, 0)
+    -- (where the car is drawn: an on-ramp car may come in on the game's ramp, up to 12 m aside, contrarian on the ramp
+    -- code #9)
+    local lat = lane and lanefix.map(cw2, s, micro.laneLat(cw2, lane, s)) or 0
+    local x, y, z = geo.sample(cw2.line, s, lat)
     local inView, d = tiers.view(cam, x, y, z + 1)
     return not (inView and d < 150)
   end
@@ -689,22 +701,29 @@ local function stepPuppets(cam, dt)
   if S.puppetT >= 0.2 then
     S.puppetT = 0
     local list = {}
+    local nUnbuilt = 0
     for _, id in ipairs(S.cor.order) do
       local ms = S.W.mic[id]
+      local cwU = S.cor.cways[id]
       for _, c in ipairs(ms.cars) do
-        if not c.pinned and not c.gaveWay then
+        -- on a stretch BeamNG.Earth did not build (lanefix.unbuilt): far lights only (LOD 2, impostors.lua), never a
+        -- model (LOD 0 / 1) or a soft body (tiers.lua)
+        c.unbuilt = c.tier ~= 'real' and c.tier ~= 'player' and lanefix.unbuilt(cwU, c.s) or nil
+        if c.unbuilt then nUnbuilt = nUnbuilt + 1 end
+        if not c.pinned and not c.gaveWay and not c.unbuilt then
           local x, y, z = micro.pose(ms, c, S.W.alpha)
           list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = c.zDraw or z }
         end
       end
     end
+    S.T.stats.unbuilt = nUnbuilt          -- cars on stretches BeamNG.Earth did not build (far lights only)
     local set = tiers.updatePuppets(S.T, { all = list, cam = cam, player = { cw = S.playerCw } })
     -- recently demoted cars stay drawn for at least 2 s, in the LOD they had (no blink at the swap); those that were
     -- LOD 0 keep it and count against its cap first
     local now = world.now()
     local keepNear = {}
     for c in pairs(S.puppetSet) do
-      if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' then
+      if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' and not c.unbuilt then
         set[c] = true
         if S.nearSet[c] then keepNear[#keepNear + 1] = c end
       end
@@ -713,7 +732,9 @@ local function stepPuppets(cam, dt)
     -- set). A car stays in LOD 1 at least nearHold_s after it got there, and does not come back sooner after leaving.
     local holdP = config.v.nearHold_s or 1.0
     for c in pairs(S.puppetSet) do
-      if not set[c] and c.lod1At and now - c.lod1At < holdP and not c.removed and c.tier ~= 'real' then set[c] = true end
+      if not set[c] and c.lod1At and now - c.lod1At < holdP and not c.removed and c.tier ~= 'real' and not c.unbuilt then
+        set[c] = true
+      end
     end
     for c in pairs(set) do
       if not S.puppetSet[c] and c.lod2At and now - c.lod2At < holdP then set[c] = nil end
@@ -756,9 +777,11 @@ local function stepPuppets(cam, dt)
   end
   local iso = config.t.isolate
   if capture.running() then guard.clear() else guard.update(dt) end
+  lampglow.begin(cam)
   puppets.update((iso == 'none' or iso == 'puppets') and S.lod1Set or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.update((iso == 'none' or iso == 'near') and S.nearSet or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)
+  pcall(lampglow.finish)
   fade.update(dt)
 end
 
@@ -779,8 +802,11 @@ local function update(dtReal, dtSim)
   if not S.W then return cam end
   if world.rebasing() then return cam end
   local tg = config.t
-  S.night = world.isNight(model.hour(S.W))
-  real.setNight(S.night)
+  if not S.nightT or now - S.nightT > 1 then          -- the sky the player sees (world.skyNight), once a second
+    S.nightT = now
+    S.night = world.skyNight()
+    real.setNight(S.night)
+  end
   diag.run('player', locatePlayer)
   -- a teleport (the player moved much further than his speed allows): the windows may fill at once (windowCentres)
   local pv = S.playerVeh
@@ -1031,6 +1057,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   S.lastFrameT = t
   tryAutoLoad()
   pcall(earthcompat.update)
+  pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
   diag.run('usdata', followUS, t)
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
@@ -1057,6 +1084,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     local lu = package.loaded['hwTraffic/lineup']
     if lu and lu.count() > 0 then lu.update(cam) end
   end
+  pcall(lampglow.endFrame)
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
   if S.frame % 60 == 0 then world.flush() end
@@ -1074,6 +1102,7 @@ function M.onBeamNGEarthRebased(info)
   -- 25 m of a line to calibrate again; teleported 150 m beside the road, nothing was drawn at all, the owner's "near a
   -- highway but not on it, I can't see any traffic"). It is checked again on the next calibration.
   if S.cor then corridorLoad.replace(S.cor) end
+  earthlights.rebased()
   ground.reset()
   navgap.reset(); lanefix.reset()
   S.groundSeed = {}
@@ -1113,6 +1142,7 @@ local function teardown()
   pcall(nearmodels.reset)
   pcall(nearbuild.reset)
   pcall(fade.reset)
+  pcall(lampglow.reset)
   local lu = package.loaded['hwTraffic/lineup']
   if lu then pcall(lu.clear) end
   world.flush()
@@ -1240,6 +1270,7 @@ local UI_SETTINGS = {
   ownPool = { 't', 'ownPool', 'bool' },
   autoTakeover = { 't', 'autoTakeover', 'bool' },
   worldTraffic = { 't', 'worldTraffic', 'bool' },
+  earthLights = { 't', 'earthLights', 'choice', { leave = true, ours = true, all = true } },
   worldMax = { 'v', 'worldMax', 'int', 0, 10 },
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10 },
 }
@@ -1290,6 +1321,7 @@ function M.uiState()
       avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },
     pauseTab = pausetab.lastErr,
     world = worldtraffic.summary(),
+    earthLights = earthlights.summary(),
     privacy = M.privacyState(),
   }
 end
@@ -1316,6 +1348,8 @@ function M.uiSet(key, value)
   local d = UI_SETTINGS[key]
   if not d then return M.uiState() end
   if d[3] == 'bool' then value = value and true or false
+  elseif d[3] == 'choice' then
+    if not d[4][value] then return M.uiState() end
   else
     value = tonumber(value)
     if not value then return M.uiState() end

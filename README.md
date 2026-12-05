@@ -65,7 +65,7 @@ The animations are drawn straight from the mod's own traffic code run offline, n
 | | Countries | What the data gives |
 |---|---|---|
 | **Tier 1** | USA, Great Britain, Germany, Finland · *coming soon:* Norway, Switzerland, Austria | Hourly counts with truck share |
-| **Tier 2** | Australia (NSW), New Zealand · *coming soon:* Australia (QLD, WA), France, Sweden, Canada (BC, Québec) | Yearly counts, patchier coverage |
+| **Tier 2** | Australia (NSW), New Zealand, Canada (Québec) · *coming soon:* Australia (QLD, WA), France, Sweden, Canada (BC) | Yearly counts, patchier coverage |
 | **Tier 3** | Everywhere else | Estimated from road size and nearby population (usually within 20-30 %) |
 
 With debug mode on, the debug window's *Data* tab shows where the road you're on gets its numbers and how good they are (A to E).
@@ -147,6 +147,8 @@ The mod ships **no BeamNG game assets**. The lookalike car models are built from
 - **Australia (NSW)**: Transport for NSW traffic volume counts, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **New Zealand**: NZ Transport Agency Waka Kotahi, state highway traffic monitoring sites,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Canada (Québec)**: Ministère des Transports et de la Mobilité durable du Québec, "Débit de circulation"
+  ([Données Québec](https://www.donneesquebec.ca/)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 **Flow model** (Tier 3)
 - Building counts per 0.25° cell: [Overture Maps Foundation](https://overturemaps.org/) buildings, which include
