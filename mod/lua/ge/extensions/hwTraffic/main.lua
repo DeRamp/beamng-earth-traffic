@@ -7,6 +7,7 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
+local earthlights = require('hwTraffic/earthlights')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -779,8 +780,11 @@ local function update(dtReal, dtSim)
   if not S.W then return cam end
   if world.rebasing() then return cam end
   local tg = config.t
-  S.night = world.isNight(model.hour(S.W))
-  real.setNight(S.night)
+  if not S.nightT or now - S.nightT > 1 then          -- the sky the player sees (world.skyNight), once a second
+    S.nightT = now
+    S.night = world.skyNight()
+    real.setNight(S.night)
+  end
   diag.run('player', locatePlayer)
   -- a teleport (the player moved much further than his speed allows): the windows may fill at once (windowCentres)
   local pv = S.playerVeh
@@ -1031,6 +1035,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   S.lastFrameT = t
   tryAutoLoad()
   pcall(earthcompat.update)
+  pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
   diag.run('usdata', followUS, t)
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
@@ -1074,6 +1079,7 @@ function M.onBeamNGEarthRebased(info)
   -- 25 m of a line to calibrate again; teleported 150 m beside the road, nothing was drawn at all, the owner's "near a
   -- highway but not on it, I can't see any traffic"). It is checked again on the next calibration.
   if S.cor then corridorLoad.replace(S.cor) end
+  earthlights.rebased()
   ground.reset()
   navgap.reset(); lanefix.reset()
   S.groundSeed = {}
@@ -1240,6 +1246,7 @@ local UI_SETTINGS = {
   ownPool = { 't', 'ownPool', 'bool' },
   autoTakeover = { 't', 'autoTakeover', 'bool' },
   worldTraffic = { 't', 'worldTraffic', 'bool' },
+  earthLights = { 't', 'earthLights', 'choice', { leave = true, ours = true, all = true } },
   worldMax = { 'v', 'worldMax', 'int', 0, 10 },
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10 },
 }
@@ -1290,6 +1297,7 @@ function M.uiState()
       avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },
     pauseTab = pausetab.lastErr,
     world = worldtraffic.summary(),
+    earthLights = earthlights.summary(),
     privacy = M.privacyState(),
   }
 end
@@ -1316,6 +1324,8 @@ function M.uiSet(key, value)
   local d = UI_SETTINGS[key]
   if not d then return M.uiState() end
   if d[3] == 'bool' then value = value and true or false
+  elseif d[3] == 'choice' then
+    if not d[4][value] then return M.uiState() end
   else
     value = tonumber(value)
     if not value then return M.uiState() end

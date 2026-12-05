@@ -157,6 +157,26 @@ function M.lights(on)
   pcall(function() electrics.setLightsState(on and 1 or 0) end)
 end
 
+-- keepLights(state): the headlight state this car must keep (0 off, 1 low beams) until told otherwise (0.11.0,
+-- Aidan 2026-12-05: "headlights seem to be unreliable at night" on soft bodies). One set at the bind was lost to a
+-- physics reset after it, and the game's AI can switch them itself, so it is checked again every second here.
+local wantLights, lightsT = nil, 0
+local function lightsNow()
+  local ev = electrics and electrics.values
+  return ev and (ev.lights_state or ev.lightsState)
+end
+function M.keepLights(state)
+  wantLights, lightsT = state, 0
+  pcall(function() if lightsNow() ~= state then electrics.setLightsState(state) end end)
+end
+local function holdLights(dt)
+  if not wantLights then return end
+  lightsT = lightsT + dt
+  if lightsT < 1 then return end
+  lightsT = 0
+  pcall(function() if lightsNow() ~= wantLights then electrics.setLightsState(wantLights) end end)
+end
+
 -- couple(on): hitch (true) or unhitch (false) a semi's trailer (our own pool, fleet.lua). UNVERIFIED function names,
 -- each tried if it exists; what ran goes back to GE (hwTraffic_main.onCouple) for the swap log.
 -- 0.9.3 (owner, again: "Semis still aren't attached"): the game's auto coupling catches only within the coupler's
@@ -181,6 +201,7 @@ local function attachWide()
 end
 
 function M.updateGFX(dt)
+  holdLights(dt)
   if catchT > 0 then
     catchT = catchT - dt
     if math.floor((catchT + dt) / 0.5) ~= math.floor(catchT / 0.5) then attachWide() end
