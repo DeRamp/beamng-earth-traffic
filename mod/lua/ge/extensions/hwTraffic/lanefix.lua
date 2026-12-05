@@ -105,7 +105,10 @@ local function st(cw)
         g.r, g.rz = {}, {}
         for j, R in pairs(old.r) do
           local sRef = R.z0 and (R.z0 + R.z1) / 2
-          if not sRef then for k in pairs(R.pts) do sRef = k * M.RAMP_STEP; break end end
+          if not sRef then
+            local k = next(R.pts)
+            sRef = k and k * M.RAMP_STEP
+          end
           local ramp = cw.ramps and cw.ramps[j]
           if sRef and ramp and R.rs then
             local x, y = geo.sample(old.line, sRef, 0)
