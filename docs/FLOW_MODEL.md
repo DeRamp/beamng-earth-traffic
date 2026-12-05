@@ -84,35 +84,37 @@ builder: drop facility types 4-6 before matching.
 
 ### Outside the US (station files from the country builder)
 
-Counting stations from the country packs: GB (DfT counted points; DfT's own estimates left out), NZ (NZTA sites)
-and AU-NSW (TfNSW permanent counters). Network features come from each pack's OSM chains. A chain counts as
-motorway by its data's road class (1), else a motorway-style ref (M1, A1(M)), so trunk roads don't inflate the
-motorway-km features. Getting that wrong had cost British A roads 15 points (45 % vs 30 %).
+Counting stations from the country packs (station files rebuilt 2026-12-03 with ramp-sized counts dropped):
+GB (DfT counted points; DfT's own estimates left out), NZ (NZTA sites), AU-NSW (TfNSW permanent counters),
+DE (BASt 2025 Autobahn and B-road counters) and FI (Fintraffic LAM). Motorway or not comes from the station's OSM
+`highway` tag; network features from each pack's OSM chains, a chain counting as motorway by its `highway` tag,
+else its data's road class, else a motorway-style ref (M1, A1(M)). Getting that wrong had cost British A roads 15
+points (45 % vs 30 %).
 
 Median error by station:
 
-| | trained on the US only | on the US + the other two countries | on the US + all three, this country's counts in other 1° blocks |
-|---|---|---|---|
-| GB motorways (n 606) | 23.6 % | 20.1 % | **18.8 %** |
-| GB other dual carriageways (1,314) | 30.0 % | 32.1 % | **29.1 %** |
-| NZ motorways (626) | 31.8 % | 34.1 % | **24.8 %** |
-| NZ other (359) | 59.2 % | 57.1 % | **31.9 %** |
-| AU-NSW motorways (62) | 45.5 % | 42.6 % | **44.4 %** |
-| AU-NSW other (92) | 38.7 % | 37.9 % | **33.6 %** |
-
-Old defaults on the same stations: GB motorways 52 % (x 22,000) and 30 % (x 40,000), NZ motorways 49 % and 44 %,
-NSW motorways 134 % and 325 %, GB other 38 % (x 22,000), NZ other 40 %, NSW other 66 %.
+| | trained on the US only | US + the other four countries (no own counts) | US + all five, this country's counts in other 1° blocks | lanes table |
+|---|---|---|---|---|
+| GB motorways (n 573) | 22.0 % | 19.3 % | **17.0 %** | 36 % |
+| GB other dual carriageways (1,296) | 29.3 % | 32.9 % | **28.2 %** | 153 % |
+| NZ motorways (696) | 28.4 % | 40.7 % | **27.7 %** | 54 % |
+| NZ other (268) | 59.7 % | 59.3 % | **30.9 %** | 137 % |
+| AU-NSW motorways (51) | 35.4 % | 30.7 % | **32.7 %** | 46 % |
+| AU-NSW other (87) | 38.9 % | 32.4 % | **30.8 %** | 36 % |
+| DE motorways (812) | 31.3 % | 20.9 % | **20.5 %** | 53 % |
+| DE other (69) | 40.2 % | 34.5 % | **31.8 %** | 106 % |
+| FI motorways (152) | 34.5 % | 37.0 % | **31.2 %** | 59 % |
+| FI other (51) | 29.0 % | 31.4 % | **31.2 %** | 42 % |
 
 What this means:
-- For a new country with no counts at all (the middle column), expect 20-45 % on motorways. Other roads range from
-  30 % to 57 %. The error there is mostly one bias per country and road class: New Zealand's state highways carry
-  about 1.5x what the US model expects.
-- With some of the country's own counts in training (the right column, the normal case for a country pack), it's
-  19-44 %. Shifting the US model by one offset per road class does almost as well on motorways (GB 20 %, NZ 29 %).
-- The shipped model (`flowmodel.json`) is trained on the US plus every counted station in GB, NZ and AU-NSW
-  (weight 5 miles of HPMS road each). Add Germany and others with `station_feats.py` and `export.py FOREIGN=...`.
-- Some NSW and GB stations carry ramp-sized counts on a motorway (1,200-5,500 next to 25,000). The medians are
-  robust to that; the biases are not.
+- For a new country with no counts at all, expect 20-40 % on motorways. Other roads range from 30 % to 60 %. The
+  error there is mostly one bias per country and road class: New Zealand's state highways carry about 1.5x what the
+  US model expects, German Autobahns about 0.75x.
+- With some of the country's own counts in training (the normal case for a country pack), it's 17-33 %. Shifting
+  the US model by one offset per road class does almost as well on motorways (GB 19 %, NZ 28 %, DE 22 %).
+- The shipped model (`flowmodel.json`) is trained on the US plus every counted station in GB, NZ, AU-NSW, DE and FI
+  (weight 5 miles of HPMS road each). Add more countries with `station_feats.py` and `export.py FOREIGN=...`.
+  US held-out-state error with all five countries in training: 30.9 % (29.6 % US only).
 
 ### Trucks
 
@@ -126,8 +128,9 @@ model is no better than a constant 5 %. In Britain, where HGVs are 4.5 % of traf
 - Share of the day's traffic put in the wrong hour: national class profile (road class x urban/rural) 7.3 %. Adding a
   volume band gives 7.2 %. The state's own TMAS group (what grade B packs use) gives 6.8 %. A class profile plus an
   inbound/outbound asymmetry term gives **6.4 %** when the inbound direction is known (toward the city in the
-  morning). The game could take the inbound direction from the heading relative to the nearest dense core; this is
-  not wired yet. Tables: `tools/usdata/flowprofiles.json`.
+  morning). Guessing the inbound direction from population ahead vs behind (10-40 km) gets it right on 67 % of
+  German and 60 % of Finnish station pairs, and that cuts the misallocated share only from 4.0 % to 3.9 % in
+  Germany and makes Finland worse (6.5 % to 7.0 %). Not worth wiring (`tools/flowmodel/peakdir.py`). Tables: `tools/usdata/flowprofiles.json`.
 - Daily direction split: 50/50. The median of the morning-heavy direction's share is 0.500 (10th-90th percentile
   0.486-0.515), so a per-road split model isn't worth having. Direction matters within the day (the profile).
 - Weekends relative to a weekday: rural motorways barely drop (Sat 0.98, Sun 0.97). Urban motorways do (0.88, 0.75).
@@ -142,14 +145,19 @@ The in-game model can't carry the population and network grids the builder uses,
 
 | | world model | lanes table (`flowdefaults`) |
 |---|---|---|
-| US freeways | 39 % | 54 % |
-| GB motorways | 21 % | 39 % |
-| NZ motorways | 39 % | 52 % |
-| AU-NSW motorways | 49 % | 92 % |
-| GB other dual carriageways | 89 % | 154 % |
-| NZ other | 85 % | 138 % |
-| AU-NSW other | 36 % | 38 % |
+| US freeways | 40 % | 54 % |
+| GB motorways | 22 % | 36 % |
+| NZ motorways | 36 % | 54 % |
+| AU-NSW motorways | 33 % | 46 % |
+| DE motorways | 30 % | 53 % |
+| FI motorways | 40 % | 59 % |
+| GB other dual carriageways | 76 % | 153 % |
+| NZ other | 84 % | 137 % |
+| AU-NSW other | 34 % | 36 % |
+| DE other | 32 % | 106 % |
+| FI other | 45 % | 42 % |
 
+The shipped file is trained on the US and all five countries.
 Motorways land within the builder model's range. Other roads abroad stay poor: the model is mostly US arterials, and
 the station files' roads are a different mix. A country pack with counts beats both by far.
 

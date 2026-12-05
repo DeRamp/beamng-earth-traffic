@@ -357,7 +357,10 @@ class Context:
 
 def chain_is_motorway(c):
     """A built chain is motorway (vs trunk): its data runs' class (1) by length, else a motorway-style ref
-    (M1, A1(M), I 5), else what the build said (fclass <= 2 means motorway-only build)."""
+    (M1, A1(M), I 5), else what the build said (fclass <= 2 means motorway-only build). A chain's own OSM
+    `highway` tag (country packs since PR 23) wins."""
+    if c.get('highway') in ('motorway', 'trunk'):
+        return c['highway'] == 'motorway'
     runs = (c.get('data') or {}).get('runs') or []
     infos = (c.get('data') or {}).get('infos') or []
     w = {}
