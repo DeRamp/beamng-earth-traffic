@@ -97,8 +97,8 @@ FILE_AREAS = [
     (EXT + 'pausetab.lua', ['ui']),
     (EXT + 'report.lua', ['ui']),
     (EXT + 'feedback.lua', ['ui']),
-    (EXT + 'stats.lua', ['ui']),
-    (EXT + 'welcome.lua', ['ui']),
+    (EXT + 'stats.lua', ['ui', 'welcome']),
+    (EXT + 'welcome.lua', ['ui', 'welcome']),
     (EXT + 'scrub.lua', ['ui']),
     (EXT + 'helper.lua', ['ui']),
     (EXT + 'helperinstall.lua', ['ui']),
@@ -161,7 +161,9 @@ AREA_SUITES = {
     'perf': ['perf-parked', 'perf-drive', 'perf-i405', 'perf-i405-drive', 'perf-pool', 'perf-parts', 'perf-probe',
              'first-load', 'first-load-old'],
     'probes': ['probes'],
+    'mirror': ['mirror'],
     'ui': [],
+    'welcome': ['welcome'],
 }
 # never picked by a change, and left out of --release: setup-only suites to look round by hand
 MANUAL = {'setup', 'i405-setup'}

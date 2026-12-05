@@ -202,6 +202,47 @@ def install(cfg, sha, log, mod_src=None, overlay=()):
     return mods
 
 
+def force_mod_enabled(cfg, log):
+    """The TEST folder's settings/hwTraffic/config.json with "modEnabled": true (a saved false stalls every run on
+    'corridor': overnight 2026-12-05). Only under user_root; other keys untouched; a missing file is left missing
+    (the mod's defaults have it on)."""
+    path = os.path.join(cfg['user_root'], 'current', 'settings', 'hwTraffic', 'config.json')
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding='utf-8-sig') as f:      # the game writes a BOM
+        data = json.load(f)
+    if data.get('modEnabled') is True:
+        return False
+    was = data.get('modEnabled')
+    data['modEnabled'] = True
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2)
+    log(f'config.json: modEnabled was {was!r} -> true ({path})')
+    return True
+
+
+def fresh_privacy(cfg, log):
+    """First-boot suites: the TEST folder's settings/hwTraffic/privacy.json (stats answer) moved aside, never
+    deleted. Returns (moved, original) for restore_privacy, or None."""
+    path = os.path.join(cfg['user_root'], 'current', 'settings', 'hwTraffic', 'privacy.json')
+    if not os.path.isfile(path):
+        return None
+    aside = path + '.harness-aside'
+    if os.path.exists(aside):
+        raise HarnessError(f'{aside} exists (an earlier run did not put it back): restore it by hand first')
+    os.replace(path, aside)
+    log(f'privacy.json moved aside -> {aside}')
+    return aside, path
+
+
+def restore_privacy(moved, log):
+    aside, path = moved
+    if os.path.isfile(path):          # what the first boot wrote: kept beside it for the report
+        os.replace(path, path + '.firstboot')
+    os.replace(aside, path)
+    log(f'privacy.json restored ({path})')
+
+
 def launch_cmd(cfg, earth):
     """(command, environment changes) for the game or BeamNG.Earth; {user_root} is substituted in both."""
     def sub(s):
@@ -396,6 +437,7 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
     r = Runner(cfg, suite_name, out_dir, log)
     crashed = None
     offsets = {}
+    privacy_moved = None
     try:
         mod_src = None
         if mod_from:
@@ -403,6 +445,9 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
         if not skip_install:
             install(cfg, meta['sha'], log, mod_src=mod_src, overlay=overlay)
         if not attach:
+            meta['mod_enabled_forced'] = force_mod_enabled(cfg, log)
+            if suite.get('fresh_privacy'):
+                privacy_moved = fresh_privacy(cfg, log)
             # a hello.json left by the last game would pass for this one's (the harness rewrites it at load)
             old = find_harness_dir(cfg['user_root'])
             if old:
@@ -439,6 +484,8 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
             r.mb.close()
         if not keep_game and not attach:
             kill_game(cfg, r.proc, log)
+        if privacy_moved:
+            restore_privacy(privacy_moved, log)
         logf.close()
     meta['crashed'] = crashed
     checks = None

@@ -150,6 +150,8 @@ I405_BUSY = {'lat': 47.6499, 'lon': -122.1872, 's': 21800, 'cw': 'SB', 'hour': 1
 _LOD0_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod0_check.lua'), encoding='utf-8').read()
 _LOD1_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod1_check.lua'), encoding='utf-8').read()
 
+_MIRROR = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mirror_probe.lua'), encoding='utf-8').read()
+
 SUITES = {
     # only the setup (level, freeway, corridor, shoulder, freeze): use with --keep-game to look around by hand
     'setup': {'steps': stock_start()},
@@ -164,6 +166,34 @@ SUITES = {
             {'mark': 'hold'},
             {'sleep': 180},
             {'do': 'record', 'on': False},
+        ],
+    },
+    # first boot (owner 2026-12-05: the stats question on first boot): run.py moves the test folder's privacy.json
+    # aside for this suite (fresh_privacy) and puts it back after; the welcome window must open on its own a few
+    # seconds into the first drive, and nothing is saved as an answer while it is open
+    'welcome': {
+        'fresh_privacy': True,
+        'steps': stock_start() + [
+            {'poll': "local w = package.loaded['hwTraffic/welcome']; "
+                     "return { done = w and w.isOpen() or false, pending = w and w.pending(), step = w and w.step() }",
+             'every': 1, 'max_s': 60, 'save': 'welcome_open'},
+            {'sleep': 1},
+            {'do': 'screenshot', 'name': 'welcome'},
+            {'do': 'lua', 'code': "local w = package.loaded['hwTraffic/welcome']; local s = package.loaded['hwTraffic/stats']; "
+                                  "return { open = w.isOpen(), pending = w.pending(), consent = s.consent() }",
+             'timeout': 10, 'save': 'welcome_state'},
+        ],
+    },
+    # PROP_MIRROR (nearbuild.lua, in-game check pending): one LOD 0 model, wheels from both sides, mirror off and on
+    'mirror': {
+        'steps': stock_start() + [{'sleep': 30}] + [
+            {'do': 'lua', 'code': _MIRROR % ('place', 0), 'timeout': 20, 'save': 'mirror_place'}, {'sleep': 3},
+            {'do': 'lua', 'code': _MIRROR % ('cam', 1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_off_pos'},
+            {'do': 'lua', 'code': _MIRROR % ('cam', -1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_off_neg'},
+            {'poll': _MIRROR % ('mirror', 0), 'every': 2, 'max_s': 180, 'save': 'mirror_on'}, {'sleep': 3},
+            {'do': 'lua', 'code': _MIRROR % ('cam', 1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_on_pos'},
+            {'do': 'lua', 'code': _MIRROR % ('cam', -1), 'timeout': 10}, {'sleep': 2}, {'do': 'screenshot', 'name': 'mirror_on_neg'},
+            {'do': 'lua', 'code': _MIRROR % ('restore', 0), 'timeout': 10, 'save': 'mirror_restore'},
         ],
     },
     # code reload in the running game: the pool and puppets are rebuilt with nothing left behind
@@ -1238,6 +1268,14 @@ I90_VANTAGE_R = dict(I90_VANTAGE, hour=16.5)
 I40_ABQ_R = dict(I40_ABQ, hour=17.0)
 
 
+# after a teleport: the player's height above the surface under him (a landing under the world has none, or a big one)
+_TP_CHECK = ("local v = be:getPlayerVehicle(0); local p = v:getPosition(); "
+             "local h = be:getSurfaceHeightBelow(vec3(p.x, p.y, p.z + 2)); "
+             "local ok = h and h > -1e5 and math.abs(p.z - h) < 3 or false; "
+             "if not ok then error('player not on the ground after the teleport: z ' .. p.z .. ' surface ' .. tostring(h)) end; "
+             "return { onGround = ok, z = p.z, surface = h }")
+
+
 def contact2_steps(tag, phase_s=25):
     if QUICK:
         phase_s = 20
@@ -1260,10 +1298,14 @@ def contact2_steps(tag, phase_s=25):
     s += ph('swerve140hitch') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'chaos': 'swerve'},
                                       {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30},
                                       {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30}, {'sleep': 8}]
-    for lane, kmh in ((1, 120.0), (0, 160.0)):
-        s += ph(f'wrongway{lane}') + reset() + [{'do': 'lua', 'code': _PHASE % ('launch', lane, kmh / 3.6, 0.0), 'timeout': 30,
+    # the two wrong-way launches go onto different carriageways (the second avoids the first's: phase_probe launch)
+    for k, (lane, kmh) in enumerate(((1, 120.0), (0, 160.0))):
+        avoid = [{'do': 'lua', 'code': "rawset(_G, '__hwtLaunchAvoid', true); return true", 'timeout': 10}] if k else []
+        s += ph(f'wrongway{lane}') + reset() + avoid + [{'do': 'lua', 'code': _PHASE % ('launch', lane, kmh / 3.6, 0.0), 'timeout': 30,
                          'save': f'c2_{tag}_wrongway_{lane}'}, {'sleep': 8}]
-    s += ph('teleport700') + reset() + [{'do': 'teleport', 's': 'here', 'ahead': 700, 'lane': 1, 'save': f'c2_{tag}_tp'}, {'sleep': 0.5},
+    # teleport700: may fail (no ground loaded there yet: no landing under the world); _TP_CHECK: on the ground 2 s later
+    s += ph('teleport700') + reset() + [{'do': 'teleport', 's': 'here', 'ahead': 700, 'lane': 1, 'save': f'c2_{tag}_tp', 'may_fail': True},
+                    {'sleep': 2}, {'do': 'lua', 'code': _TP_CHECK, 'timeout': 30, 'save': f'c2_{tag}_tp_check', 'may_fail': True},
                     {'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'launch': False, 'chaos': 'swerve'}, {'sleep': 15}]
     return s + [{'do': 'autopilot', 'on': False},
                 {'do': 'lua', 'code': _CONTACT % 'reset', 'timeout': 30, 'save': f'c2_{tag}'}, {'mark': f'end_{tag}'}]

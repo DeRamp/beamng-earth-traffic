@@ -296,12 +296,29 @@ function C.probe(a)
   return { running = probes.running and probes.running.id, result = plain(probes.results[a.id], 4, {}) }
 end
 
+-- Surfaces under (x, y), top down from 150 m above the player (up to 6), and the one nearest the player's height:
+-- the road ahead rather than a bridge over it or a deck under it. nil when nothing is there (ground not loaded).
+local function nearestSurface(world, x, y, veh)
+  local pz = veh:getPosition().z
+  local top, best, hits = pz + 150, nil, 0
+  for _ = 1, 6 do
+    local h = world.groundZ(x, y, top - 4)
+    if not h then break end
+    hits = hits + 1
+    -- within 40 m of the player's height only (not a valley floor under a bridge)
+    if math.abs(h - pz) < 40 and (not best or math.abs(h - pz) < math.abs(best - pz)) then best = h end
+    top = h - 0.5
+  end
+  return best, best and 'ray' or 'none', hits
+end
+
 -- Teleport the player: { x, y, z, dx, dy } in world space, or { s, lane } on the player's (or `cw`) carriageway.
 function C.teleport(a)
   local world, corridor = loaded('world'), loaded('corridor')
   local veh = world and world.playerVehicle()
   if not veh then return { ok = false, err = 'no player vehicle' } end
   local x, y, z, dx, dy = a.x, a.y, a.z, a.dx or 0, a.dy or 1
+  local zFrom, hits = a.z and 'given' or nil, nil
   if a.s then
     local S = mainS()
     local cwId = a.cw or (S and S.playerCw) or (S and S.cor and S.cor.order[1])
@@ -318,15 +335,24 @@ function C.teleport(a)
       x, y, z, dx, dy = corridor.pose(cw, s, a.lane or 1)
     end
     local g = loaded('ground') and loaded('ground').at(cw, s)
-    z = world.groundZ(x, y, g or z) or g or z
+    if g then
+      z = world.groundZ(x, y, g) or g
+      zFrom = 'profile'
+    else
+      -- off the ground profile (a teleport far ahead): the corridor line's z is the pack's height, 0 where the pack
+      -- has none (overnight 2026-12-05: contact2 teleport700 landed at z = 0, under the world). Ray down from above
+      -- the player and take the surface nearest the player's height (the road ahead, not an overpass over it)
+      z, zFrom, hits = nearestSurface(world, x, y, veh)
+    end
   end
   if not x then return { ok = false, err = 'no position' } end
-  z = z or world.groundZ(x, y, 1000) or 0
+  if not z and not a.s then z, zFrom, hits = nearestSurface(world, x, y, veh) end
+  if not z then return { ok = false, err = 'no ground under the target (not loaded?)', x = x, y = y } end
   local ok, err = pcall(function()
     local q = quatFromDir(vec3(dx, dy, 0), vec3(0, 0, 1))
     veh:setPositionRotation(x, y, z + (a.clear or 0.5), q.x, q.y, q.z, q.w)
   end)
-  return { ok = ok, err = not ok and tostring(err) or nil, x = x, y = y, z = z }
+  return { ok = ok, err = not ok and tostring(err) or nil, x = x, y = y, z = z, zFrom = zFrom, hits = hits }
 end
 
 function C.freeze(a)

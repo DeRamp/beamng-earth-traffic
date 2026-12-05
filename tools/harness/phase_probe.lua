@@ -75,7 +75,21 @@ elseif MODE == 'launch' then
   local cw = S.cor and S.playerCw and S.cor.cways[S.playerCw]
   local opp = cw and cw.opposite and S.cor.cways[cw.opposite]
   if not opp then for _, id in ipairs(S.cor.order) do if id ~= S.playerCw then opp = S.cor.cways[id] end end end
+  -- __hwtLaunchAvoid (set by the suite, used once): not the carriageway of the last launch. contact2 resets the player
+  -- to his own carriageway between its two wrong-way launches, so both went onto the same one (overnight 2026-12-05:
+  -- I-80 SLC, A twice); the second now goes against the traffic of the player's own carriageway
+  local last = rawget(_G, '__hwtLaunchLast')
+  if rawget(_G, '__hwtLaunchAvoid') then
+    rawset(_G, '__hwtLaunchAvoid', nil)
+    if opp and opp.id == last then
+      opp = nil
+      if cw and cw.id ~= last then opp = cw end
+      if not opp then for _, id in ipairs(S.cor.order) do if id ~= last then opp = S.cor.cways[id] end end end
+      if not opp then return { err = 'no carriageway other than the last launch', last = last } end
+    end
+  end
   if not opp then return { err = 'no other carriageway', cw = S.playerCw } end
+  rawset(_G, '__hwtLaunchLast', opp.id)
   local pv = be:getPlayerVehicle(0)
   local pp = pv:getPosition()
   local s0 = geo.project(opp.line, pp.x, pp.y)
