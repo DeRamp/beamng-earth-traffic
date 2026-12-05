@@ -173,6 +173,13 @@ local function stepUSSoft()
     return
   end
   S.usWhy = job.err
+  -- (LA I-110 / Chicago runs 2026-12-05: no corridor for 300 s and not a line in the log about why; each new reason
+  -- is logged once)
+  if job.err and job.err ~= S.usWhyLogged then
+    S.usWhyLogged = job.err
+    diag.log('I', 'corridor', 'no corridor here: %s', tostring(job.err))
+  end
+  if job.cor then S.usWhyLogged = nil end
   if not job.cor then S.easeNext = nil; return end
   if S.W then M.unloadCorridor() end
   startModel(job.cor, job.W, job.wm)
