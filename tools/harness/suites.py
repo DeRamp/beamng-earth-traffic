@@ -633,6 +633,35 @@ SUITES['drive-i405-night'] = {
 }
 
 
+# 0.11.0 earthlights.lua (Aidan 2026-12-05): BeamNG.Earth's distant traffic lights off on our highways only. Night on
+# I-405 with Earth's lights forced on (its trafficvisuals module, as the graphics setting does), then each mode for
+# 40 s: Earth's visible count must drop with 'ours' but not to 0 (side streets keep theirs), 'all' must reach ~0,
+# and 'leave' must give them back. Contrarian notes: Earth's lights also need gameplay traffic 'on' (worldtraffic
+# starts it) and its own 2 s fades, hence the long holds; a count from status() is lights admitted, not pixels, so
+# screenshots go with each phase.
+_EARTH_LIGHTS_ON = ("local c = rawget(_G, 'beamngEarth_core'); local tv = c and c._trafficvisuals; "
+                    "if not tv then return 'no trafficvisuals' end tv.setEnabled(true); tv.setQuality('high'); return true")
+_EARTH_LIGHTS_STATUS = ("local c = rawget(_G, 'beamngEarth_core'); local tv = c and c._trafficvisuals; "
+                        "local el = package.loaded['hwTraffic/earthlights']; "
+                        "local gt = rawget(_G, 'gameplay_traffic'); "
+                        "return { earth = tv and tv.status() or 'none', ours = el and el.summary() or 'none', "
+                        "traffic = gt and gt.getState() or 'none' }")
+
+
+def _earth_lights_phase(mode):
+    return [{'do': 'config', 't': {'earthLights': mode}}, {'sleep': 40},
+            {'do': 'lua', 'code': _EARTH_LIGHTS_STATUS, 'timeout': 10, 'save': f'lights_{mode}'},
+            {'do': 'screenshot', 'name': f'lights_{mode}'}]
+
+
+SUITES['earthlights-night-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=22.0)) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'lua', 'code': _EARTH_LIGHTS_ON, 'timeout': 10, 'save': 'lights_on'}]
+        + _earth_lights_phase('leave') + _earth_lights_phase('ours') + _earth_lights_phase('all')
+        + _earth_lights_phase('leave'),
+}
+
 # Owner 2026-12-03: "I went up an on ramp and it slowed the game way down for a few seconds while it loaded in the
 # traffic data". Frame times while the road is loaded afresh with the data files not cached (as on a new motorway),
 # twice, then the I-405 drive with the swap watch.

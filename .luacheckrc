@@ -1,5 +1,6 @@
 -- luacheck config for the mod's Lua (BeamNG globals). Run: luacheck mod/lua tests/lua
 std = 'luajit'
+exclude_files = { 'tests/lua/beamngEarth/*' }   -- BeamNG.Earth's own files, copied unchanged as test fixtures
 max_line_length = 150
 ignore = { '212', '213', '611', '612', '613', '614' }   -- unused arguments / loop vars, whitespace
 read_globals = {

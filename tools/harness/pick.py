@@ -90,6 +90,8 @@ FILE_AREAS = [
     ('mod/hwTraffic/*', ['data']),
     # the game's own traffic off our highways
     (EXT + 'worldtraffic.lua', ['world']),
+    # BeamNG.Earth's distant traffic lights off on our highways (0.11.0)
+    (EXT + 'earthlights.lua', ['earthlights']),
     # menus, windows, reports, stats: smoke loads them; the report button is checked by hand (CLAUDE.md)
     (EXT + 'debugui.lua', ['ui']),
     (EXT + 'debugmap.lua', ['ui']),
@@ -157,6 +159,7 @@ AREA_SUITES = {
     'data': ['load-i405', 'first-load', 'teleport-sweep', 'beside-road', 'drive-i90', 'long-i405', 'i405-reload',
              'drive-ut-i80', 'i405-nightly'],
     'world': ['world-traffic', 'beside-road'],
+    'earthlights': ['earthlights-night-i405'],
     'drive': ['drive-i405', 'drive-i90', 'swap-stress', 'perf-drive', 'perf-i405-drive', 'contact-i405'],
     'perf': ['perf-parked', 'perf-drive', 'perf-i405', 'perf-i405-drive', 'perf-pool', 'perf-parts', 'perf-probe',
              'first-load', 'first-load-old'],
