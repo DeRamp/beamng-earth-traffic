@@ -671,7 +671,7 @@ _UNBUILT_STATUS = ("local m = rawget(_G, 'hwTraffic_main'); local S = m and m.S;
                    "return { unbuilt = S and S.T and S.T.stats.unbuilt, near = near, lod1 = lod1, "
                    "checks = lf and lf.stats.checks, far = lf and lf.stats.far, none = lf and lf.stats.none, "
                    "used = lf and lf.stats.used }")
-LA_I110_US = {'lat': 34.0407, 'lon': -118.2668, 's': 'here', 'cw': None, 'hour': 22.0, 'us': True}
+LA_I110_US = {'lat': 34.04315, 'lon': -118.27255, 's': 'here', 'cw': None, 'hour': 22.0, 'us': True}
 
 
 def _unbuilt_phase(name):
