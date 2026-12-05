@@ -23,6 +23,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -51,6 +52,10 @@ UA = {'User-Agent': 'hwTraffic-corridor-builder/1.0'}
 
 class NetError(Exception):
     """A download that failed after all retries; main() prints it without a traceback."""
+
+
+# Same as tools/usdata/osm.py: "Express Lanes" is a managed roadway, "...Expressway" is the main road.
+EXPRESS_LANES = re.compile(r'\bexpress\b(?!\s*way)', re.IGNORECASE)
 
 
 def short_err(e):
@@ -122,7 +127,7 @@ def parse_speed(tags):
 def managed(tags):
     """Express toll / HOV-only ways run beside the general lanes: the model ignores them in v1."""
     return tags.get('hov') == 'designated' or tags.get('toll') == 'yes' and tags.get('hov') in ('designated', 'lane') \
-        or 'express' in str(tags.get('name', '')).lower()
+        or bool(EXPRESS_LANES.search(str(tags.get('name', ''))))
 
 
 # ------------------------------------------------------------------ OSM
