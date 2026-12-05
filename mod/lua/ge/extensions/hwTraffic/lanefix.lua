@@ -49,7 +49,7 @@ local floor, abs, sqrt, max, min = math.floor, math.abs, math.sqrt, math.max, ma
 
 function M.reset() M.state = {} end
 
-local sampleAB, mapG, choose, joints
+local sampleAB, mapG, choose, joints, rampUpdate, rampEase
 
 -- A streamed reload replaces cw.line (stream.lua): the samples move to the new line where it runs over the old one,
 -- so drawn cars do not all jump back to the pack's lanes at once (contrarian review 2026-12-04). Every new grid point
@@ -95,6 +95,36 @@ local function st(cw)
               -- (its own pick too, so the next re-measure keeps it: contrarian on the stickiness plan #3)
               g.k[j] = { a = a - lO, b = b, ta = a - lO, tb = b, ok = true, t = smp and smp.t or 0, k = smp and smp.k,
                 free = smp and smp.free and smp.free - lO, cands = smp and smp.cands and shifted(smp.cands, lO) }
+            end
+          end
+        end
+      end
+      -- the ramps' places and grown zones too, moved by the line's shift there (a reload dropped a grown zone under
+      -- the cars on the game's ramp: forced merges, 12 m jumps, contrarian on the ramp code 2 #3)
+      if old.r then
+        g.r, g.rz = {}, {}
+        for j, R in pairs(old.r) do
+          local sRef = R.z0 and (R.z0 + R.z1) / 2
+          if not sRef then
+            local k = next(R.pts)
+            sRef = k and k * M.RAMP_STEP
+          end
+          local ramp = cw.ramps and cw.ramps[j]
+          if sRef and ramp and R.rs then
+            local x, y = geo.sample(old.line, sRef, 0)
+            local sN, lN = geo.project(cw.line, x, y, nil, 400)
+            if sN and lN and abs(lN) < 2 then
+              local dk = floor((sN - sRef) / M.RAMP_STEP + 0.5)
+              -- (the same ramp: its node moved with the line)
+              if abs(ramp.s - (R.rs + dk * M.RAMP_STEP)) < 2 * M.RAMP_STEP then
+                local NR = { pts = {}, f = R.f, rs = ramp.s }
+                for k, p in pairs(R.pts) do NR.pts[k + dk] = { t = p.t, D = p.D, aux = p.aux } end
+                if R.z0 then
+                  NR.z0, NR.z1 = R.z0 + dk * M.RAMP_STEP, R.z1 + dk * M.RAMP_STEP
+                  g.rz[#g.rz + 1] = NR
+                end
+                g.r[j] = NR
+              end
             end
           end
         end
@@ -538,6 +568,9 @@ function M.update(cw, sCentre, budget, zAt, dt)
   end
   if #measured > 0 then choose(g, measured) end
   joints(cw, g, i0, K, now)
+  -- (one budget: the ramp places take what the lane samples left, contrarian on the ramp code #7)
+  used = used + rampUpdate(cw, g, sCentre, budget - used, zAt, now)
+  rampEase(g, dt)
   return used
 end
 
@@ -589,6 +622,270 @@ function mapG(g, s)
   return a0 + (a1 - a0) * f, b0 + (b1 - b0) * f
 end
 
+-- Ramp lanes (owner 2026-12-04: "cars on on- and off-ramps aren't snapped to Earth's lanes"; ramp probe runs
+-- diag-ramps-i405 / diag-ramps-ut-i80 2026-12-04). Our lane -1 (the ramp lane, right of lane 0 in a ramp zone) is
+-- drawn one lane right of lane 0 through the map. On I-405 the game's mainline edge has that lane (its rightmost
+-- strip) and that stays. On I-80 (SLC) the game has no such lane: its ramp is a separate one-way edge that leaves a
+-- mainline node and runs out ~1 m per 15 m, and our exiting cars vanished on the shoulder at the diverge (on-ramp
+-- cars appeared there) while the game's ramp ran off beside them.
+-- Every RAMP_STEP m round each ramp (on-ramps up to RAMP_SEARCH m before the merge, off-ramps to RAMP_SEARCH m after
+-- the diverge) the game's lane for lane -1 is looked up from lane 0's drawn place outwards: the nearest strip of our
+-- direction (the mainline's extra lane or a ramp edge running our way, on our level) at least RAMP_MIN_U game lanes
+-- and at most RAMP_MAX m right of lane 0. Lane -1 is drawn on it, never closer than one game lane to lane 0 (map /
+-- unmap are piecewise between lane 0 and lane -1 only). Our zone grows onto the game's ramp where it carries on from
+-- our zone (exiting cars ride the game's ramp off before they go, on-ramp cars come in on it), and only grows: it
+-- never shrinks under cars in lane -1 (contrarian on the ramp code #1). A run is the game's ramp only if it runs
+-- out from the mainline (off) or in to it (on), joins our zone, and stops short of the next ramp (#2: a diamond's other
+-- ramp, a C-D or frontage road). Where nothing is known, or the game has no such lane, the zone stays ours.
+M.RAMP_STEP = 10
+M.RAMP_SEARCH = 300
+M.RAMP_MAX = 12
+M.RAMP_MIN_U = 0.75
+M.RAMP_COS = 0.8      -- ramp edges ran at cos 0.96-1.00 to our line where they were within 12 m (probe data)
+M.RAMP_DZ = 1.0       -- drawn at our road's height (ground.at): a ramp further above or below is not drawn on
+M.RAMP_JOIN_M = 120   -- the game's run must start (off) / end (on) within this of our zone's end / start (a ramp
+                      -- 1 m out per 15 m is 0.75 lanes out ~95 m from its node)
+M.RAMP_GAP_M = 40     -- ... and stop this short of the next (off) / previous (on) ramp
+M.RAMP_PROBES = { 1, 1.6, 2.5, 3.5 }
+M.stats.rampChecks, M.stats.rampFound = 0, 0
+
+local function ourZone(r)
+  if r.kind == 'on' then return r.s, r.s + r.length end
+  return r.s - r.length, r.s + 40
+end
+
+-- where the game's ramp is looked for: our zone and RAMP_SEARCH m on its far side (before an on-ramp, after an
+-- off-ramp), short of the neighbouring ramp
+local function rampRange(cw, j)
+  local r = cw.ramps[j]
+  local o0, o1 = ourZone(r)
+  -- (short of the neighbour's own zone, not only its node: zones that overlap give a car the other ramp's zone,
+  -- contrarian on the ramp code 2 #6)
+  if r.kind == 'on' then
+    local lo = o0 - M.RAMP_SEARCH
+    for k = j - 1, 1, -1 do
+      local _, q1 = ourZone(cw.ramps[k])
+      if q1 < o0 then lo = max(lo, q1 + M.RAMP_GAP_M); break end
+    end
+    return lo, o1
+  end
+  local hi = o1 + M.RAMP_SEARCH
+  for k = j + 1, #cw.ramps do
+    local q0 = ourZone(cw.ramps[k])
+    if q0 > o1 then hi = min(hi, q0 - M.RAMP_GAP_M); break end
+  end
+  return o0, hi
+end
+M.rampRange = rampRange
+
+-- the game's distance from lane 0 to the lane for lane -1 at s (m, drawn), false where the game has none, nil where
+-- nothing is known (no graph, our road not mapped here, no height)
+local function rampAt(cw, s, zAt)
+  local mp = rawget(_G, 'map')
+  if not (mp and mp.findClosestRoad and mp.getMap) then return nil end
+  local okm, m = pcall(mp.getMap)
+  if not (okm and m and m.nodes) then return nil end
+  local g = M.state[cw.id]
+  local a, b
+  if g and g.line == cw.line then a, b = mapG(g, s) end
+  if not a then return nil end
+  local x, y, z, dx, dy = geo.sample(cw.line, s, 0)
+  if zAt then
+    z = zAt(cw, s)
+    if not z then return nil end
+  end
+  local n, w = ours(cw, s)
+  local g0 = a + b * (n - 1) / 2 * w                 -- lane 0 drawn, m right of our line
+  local lo, hi = g0 + M.RAMP_MIN_U * b * w, g0 + M.RAMP_MAX
+  for _, f in ipairs(M.RAMP_PROBES) do
+    local q = g0 + b * w * f
+    local px, py = x + dy * q, y - dx * q
+    local ok, n1, n2 = pcall(mp.findClosestRoad, vec3(px, py, z + 1))
+    if ok and n1 and n2 then
+      local pa, pb, ra, rb, lanes, oneWay = edgeOf(m, n1, n2)
+      if pa and pb and lanes and #lanes > 0 then
+        local ex, ey = pb.x - pa.x, pb.y - pa.y
+        local l2 = ex * ex + ey * ey
+        local cosA = l2 > 0 and (ex * dx + ey * dy) / sqrt(l2) or 0
+        local fwd = cosA > 0
+        if abs(cosA) >= M.RAMP_COS and not (oneWay and not fwd) then
+          local t = max(0, min(1, ((px - pa.x) * ex + (py - pa.y) * ey) / l2))
+          local zE = (pa.z and pb.z) and pa.z + (pb.z - pa.z) * t or z
+          local r = (ra or 0) + ((rb or ra or 0) - (ra or 0)) * t
+          if abs(zE - z) <= M.RAMP_DZ and r > 0.5 then
+            local c = (pa.x + ex * t - x) * dy - (pa.y + ey * t - y) * dx     -- edge centre, m right of our line
+            local seq = fwd and lanes or lanes:reverse()
+            local mine = fwd and '+' or '-'
+            local N = #seq
+            local wE = 2 * r / N
+            local best, nMine = nil, 0
+            for k = 1, N do
+              if seq:sub(k, k) == mine then
+                nMine = nMine + 1
+                local sl = c - r + (k - 0.5) * wE
+                if sl >= lo and sl <= hi and (not best or sl < best) then best = sl end
+              end
+            end
+            -- (aux: a strip of a road with more lanes our way than ours, the mainline's own extra lane)
+            if best then return best - g0, nMine > floor(n + 0.5) end
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+M._rampAt = rampAt
+
+-- how far the game's ramp carries our zone on: the far end of the run of places where the game has a lane for lane
+-- -1 (one gap filled) that joins our zone on its far side and runs out from (off) / in to (on) the mainline; nil
+-- where there is none. Only when every place of the range is known (no zone from half a range, #1).
+local function rampExt(R, cw, j)
+  local r = cw.ramps[j]
+  local lo, hi = rampRange(cw, j)
+  local o0, o1 = ourZone(r)
+  local k0, k1 = math.ceil(lo / M.RAMP_STEP), floor(hi / M.RAMP_STEP)
+  local function good(k)
+    local p = R.pts[k]
+    local sk = k * M.RAMP_STEP
+    return p and p.D and (not p.aux or (sk >= o0 and sk <= o1))
+  end
+  for k = k0, k1 do
+    local p = R.pts[k]
+    if not p or p.D == nil then return nil end
+  end
+  local function ok(k) return good(k) or (good(k - 1) and good(k + 1)) end
+  if r.kind == 'off' then
+    -- the run starting nearest our zone's end, within RAMP_JOIN_M of it
+    local kS
+    for k = math.ceil((o1 - M.RAMP_JOIN_M) / M.RAMP_STEP), floor((o1 + M.RAMP_JOIN_M) / M.RAMP_STEP) do
+      if k >= k0 and k <= k1 and good(k) then kS = k; break end
+    end
+    if not kS then return nil end
+    local kE = kS
+    while kE + 1 <= k1 and ok(kE + 1) do kE = kE + 1 end
+    if kE * M.RAMP_STEP <= o1 then return nil end
+    -- it runs out: wider at its far end than where it joins (a parallel road keeps its distance)
+    local pS, pE = R.pts[kS], R.pts[kE]
+    if not (pE.D and pS.D and pE.D > pS.D + 1.5) then return nil end
+    -- it ends inside the range: a run to the range's end is a road beside ours, not a ramp peeling off
+    if kE >= k1 then return nil end
+    return kE * M.RAMP_STEP
+  end
+  local kE
+  for k = floor((o0 + M.RAMP_JOIN_M) / M.RAMP_STEP), math.ceil((o0 - M.RAMP_JOIN_M) / M.RAMP_STEP), -1 do
+    if k >= k0 and k <= k1 and good(k) then kE = k; break end
+  end
+  if not kE then return nil end
+  local kS = kE
+  while kS - 1 >= k0 and ok(kS - 1) do kS = kS - 1 end
+  if kS * M.RAMP_STEP >= o0 then return nil end
+  local pS, pE = R.pts[kS], R.pts[kE]
+  if not (pE.D and pS.D and pS.D > pE.D + 1.5) then return nil end
+  if kS <= k0 then return nil end
+  return kS * M.RAMP_STEP
+end
+
+-- measures up to budget places round the ramps near sCentre, nearest first; returns how many
+function rampUpdate(cw, g, sCentre, budget, zAt, now)
+  g.r = g.r or {}
+  g.rz = g.rz or {}
+  if not cw.ramps or budget <= 0 then return 0 end
+  local used = 0
+  local todo = g.rTodo or {}
+  g.rTodo = todo
+  for k in pairs(todo) do todo[k] = nil end
+  for j = 1, #cw.ramps do
+    local lo, hi = rampRange(cw, j)
+    if hi >= sCentre - M.RANGE_M and lo <= sCentre + M.RANGE_M then
+      local R = g.r[j]
+      if not R then R = { pts = {}, rs = cw.ramps[j].s }; g.r[j] = R end
+      for k = math.ceil(max(lo, sCentre - M.RANGE_M) / M.RAMP_STEP), floor(min(hi, sCentre + M.RANGE_M) / M.RAMP_STEP) do
+        local p = R.pts[k]
+        if not p or now - p.t >= (p.D == nil and M.RETRY_S or M.REMEASURE_S) then
+          todo[#todo + 1] = { j = j, k = k, d = abs(k * M.RAMP_STEP - sCentre) }
+        end
+      end
+    end
+  end
+  table.sort(todo, function(p, q) return p.d < q.d end)
+  local changed = {}
+  for _, it in ipairs(todo) do
+    if used >= budget then break end
+    used = used + 1
+    M.stats.rampChecks = M.stats.rampChecks + 1
+    local R = g.r[it.j]
+    local p = R.pts[it.k]
+    local sk = it.k * M.RAMP_STEP
+    local D, aux = rampAt(cw, sk, zAt)
+    if D then M.stats.rampFound = M.stats.rampFound + 1 end
+    if R.z0 and p and p.D and not D and sk >= R.z0 and sk <= R.z1 then
+      -- (inside a grown zone a place the game no longer shows, or not yet again, keeps its lane: no dip of the drawn
+      -- ramp lane back to one game lane under the cars on it, contrarian on the ramp code 2 #4)
+      p.t = now
+    else
+      if not p or p.D ~= D or p.aux ~= aux then changed[it.j] = true end
+      R.pts[it.k] = { t = now, D = D, aux = aux }
+    end
+  end
+  for j in pairs(changed) do
+    local R = g.r[j]
+    local e = rampExt(R, cw, j)
+    -- (only grows: a zone never shrinks under cars in lane -1, #1)
+    if e then
+      local r = cw.ramps[j]
+      local o0, o1 = ourZone(r)
+      if not R.z0 then
+        R.f = 0
+        g.rz[#g.rz + 1] = R
+      end
+      if r.kind == 'off' then R.z0, R.z1 = o0, max(e, R.z1 or o1)
+      else R.z0, R.z1 = min(e, R.z0 or o0), o1 end
+    end
+  end
+  return used
+end
+
+-- a grown zone's drawing eases in over RAMP_EASE_S (cars already in lane -1 slide over to the game's ramp lane, no
+-- jump when it first shows, contrarian on the ramp code 2 #4)
+M.RAMP_EASE_S = 2
+function rampEase(g, dt)
+  for _, R in ipairs(g.rz) do
+    if R.f < 1 then R.f = min(1, R.f + (dt or 0) / M.RAMP_EASE_S) end
+  end
+end
+
+-- micro's ramp zone j grown onto the game's ramp: z0, z1, or nil (micro keeps its own)
+function M.rampZone(cw, j)
+  if not M.ON or not cw then return nil end
+  local g = M.state[cw.id]
+  local R = g and g.line == cw.line and g.r and g.r[j]
+  if R and R.z0 then return R.z0, R.z1 end
+  return nil
+end
+
+-- the drawn distance from lane 0 to lane -1 at s (at least one game lane, gw), from the game's ramp lane where it
+-- has one, else nil (one game lane: the affine map)
+local function ptD(R, i, gw)
+  local p = R.pts[i]
+  if p and p.D then return gw + (max(gw, p.D) - gw) * R.f end
+  return gw
+end
+-- (only the grown zones are looked at, contrarian on the ramp code 2 #8: this runs a few times per car per frame)
+local function rampD(cw, s, gw)
+  local g = M.state[cw.id]
+  if not (g and g.line == cw.line and g.rz) then return nil end
+  local u = s / M.RAMP_STEP
+  local k = floor(u)
+  for _, R in ipairs(g.rz) do
+    if s >= R.z0 - M.RAMP_STEP and s <= R.z1 + M.RAMP_STEP then
+      local d0, d1 = ptD(R, k, gw), ptD(R, k + 1, gw)
+      if d0 ~= gw or d1 ~= gw then return d0 + (d1 - d0) * (u - k) end
+    end
+  end
+  return nil
+end
+
 -- the map at s: (a, b) with latGame = a + b lat; (0, 1) where nothing is known
 function M.mapAB(cw, s)
   if not M.ON or not cw or s ~= s then return 0, 1 end
@@ -601,14 +898,54 @@ end
 
 -- our lateral offset (m right of our line, micro's lat) -> the game's (m right of our line, where it is drawn)
 function M.map(cw, s, lat)
+  return (M.mapK(cw, s, lat))
+end
+
+-- the drawn place and its rate per m of our lateral: b, but between lane 0 and lane -1 in a zone grown onto the
+-- game's ramp D / w (lane -1 on the game's ramp lane), and past lane -1 b again from there (the shoulder or gore
+-- beyond is not squeezed into lane -1: contrarian on the ramp code #6)
+function M.mapK(cw, s, lat)
   local a, b = M.mapAB(cw, s)
-  return a + b * (lat or 0)
+  lat = lat or 0
+  if M.ON and cw and cw.ramps and #cw.ramps > 0 then
+    local n, w = ours(cw, s)
+    local L0 = (n - 1) / 2 * w
+    if lat > L0 then
+      local gw = b * w
+      local D = rampD(cw, s, gw)
+      if D then
+        -- lane 0's outer half as ever, lane -1's inner half over the gap to the game's ramp lane, so the gore between
+        -- them unmaps to lane -1, never into lane 0 (contrarian on the ramp code 2 #5)
+        local h = w / 2
+        if lat <= L0 + h then return a + b * lat, b end
+        if lat <= L0 + w then return a + b * L0 + gw / 2 + (lat - L0 - h) / h * (D - gw / 2), (D - gw / 2) / h end
+        return a + b * L0 + D + (lat - L0 - w) * b, b
+      end
+    end
+  end
+  return a + b * lat, b
 end
 
 -- the inverse: where the game's lateral offset (e.g. the player's) falls in our lanes
 function M.unmap(cw, s, latGame)
   local a, b = M.mapAB(cw, s)
-  return ((latGame or 0) - a) / b
+  latGame = latGame or 0
+  if M.ON and cw and cw.ramps and #cw.ramps > 0 then
+    local n, w = ours(cw, s)
+    local L0 = (n - 1) / 2 * w
+    local g0 = a + b * L0
+    if latGame > g0 then
+      local gw = b * w
+      local D = rampD(cw, s, gw)
+      if D then
+        local h = w / 2
+        if latGame <= g0 + gw / 2 then return (latGame - a) / b end
+        if latGame <= g0 + D then return L0 + h + (latGame - g0 - gw / 2) / (D - gw / 2) * h end
+        return L0 + w + (latGame - g0 - D) / b
+      end
+    end
+  end
+  return (latGame - a) / b
 end
 
 -- 0.9.3 API: the shift at our centre line

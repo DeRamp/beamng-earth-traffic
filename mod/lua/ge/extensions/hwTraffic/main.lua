@@ -473,7 +473,10 @@ local function windowCentres(cam)
   end
   -- spawning: never pop a ramp car into view within 150 m of the camera
   env.canSpawnAt = function(cw2, s, lane)
-    local x, y, z = geo.sample(cw2.line, s, 0)
+    -- (where the car is drawn: an on-ramp car may come in on the game's ramp, up to 12 m aside, contrarian on the ramp
+    -- code #9)
+    local lat = lane and lanefix.map(cw2, s, micro.laneLat(cw2, lane, s)) or 0
+    local x, y, z = geo.sample(cw2.line, s, lat)
     local inView, d = tiers.view(cam, x, y, z + 1)
     return not (inView and d < 150)
   end
