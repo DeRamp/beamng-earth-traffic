@@ -31,18 +31,35 @@ end
 
 local function lanesAt(cw, s) return cw.cells.lanes[cellOf(cw, s)] end
 
--- ramp zone holding s for lane -1: returns ramp, index
+-- the stretch of ramp j where lane -1 exists: the game's ramp lane where Earth draws one (lanefix.rampZone), else
+-- ours (on-ramps: the acceleration lane after the merge; off-ramps: the deceleration lane up to 40 m past the diverge)
+local function zoneOf(cw, r, j)
+  local z0, z1 = lanefix.rampZone(cw, j)
+  if z0 then return z0, z1 end
+  if r.kind == 'on' then return r.s, r.s + r.length end
+  return r.s - r.length, r.s + 40
+end
+M.zoneOf = zoneOf
+
+-- ramp zone holding s for lane -1: returns ramp, index, zone start, zone end
 local function rampZone(cw, s)
   for j, r in ipairs(cw.ramps) do
-    if r.kind == 'on' then
-      if s >= r.s and s <= r.s + r.length then return r, j end
-    else
-      if s >= r.s - r.length and s <= r.s + 40 then return r, j end
-    end
+    local z0, z1 = zoneOf(cw, r, j)
+    if s >= z0 and s <= z1 then return r, j, z0, z1 end
   end
   return nil
 end
 M.rampZone = rampZone
+M.MERGE_EARLY_M = 20
+
+-- where an exiting car must be off lane 0 by (the diverge), and where it is gone: 30 m past the diverge, or where the
+-- game's ramp it rode off on ends (lanefix.rampZone)
+local function exitS(cw, j)
+  local r = cw.ramps[j]
+  local _, z1 = lanefix.rampZone(cw, j)
+  return r.s, z1 or r.s + 30
+end
+M.exitS = exitS
 
 -- Lane count blended over 120 m around a cell boundary where it changes, for lateral positions only: with the
 -- integer count every car jumped half a lane sideways at each change of the OSM lanes tag (seen as weaving).
@@ -186,9 +203,9 @@ local function accIn(ms, d, lane, s, v, by, anticipate)
   local le = laneEndAhead(ms, lane, s, 400)
   if le then local so = max(le, s + 0.5) - s; if not gap or so < gap then gap, vl = so, 0 end end
   if lane == -1 then
-    local r = rampZone(ms.cw, s)
-    if r and r.kind == 'on' and s > r.s + r.length - 120 then
-      local so = r.s + r.length - s
+    local r, _, _, z1 = rampZone(ms.cw, s)
+    if r and r.kind == 'on' and s > z1 - 120 then
+      local so = z1 - s
       if not gap or so < gap then gap, vl = max(so, 0.5), 0 end
     end
   end
@@ -211,7 +228,8 @@ local function accIn(ms, d, lane, s, v, by, anticipate)
     if rl then
       local g = rl.s - rl.len - s
       local r = rampZone(ms.cw, rl.s)
-      if r and r.kind == 'on' and g > 0 and g < 60 and (not gap or g < gap) and rl.wantsIn and rl.v > 5 then
+      if r and r.kind == 'on' and g > 0 and g < 60 and (not gap or g < gap) and rl.wantsIn and rl.v > 5
+        and rl.s >= r.s - M.MERGE_EARLY_M then                -- (not one still on the game's ramp, ramp code 2 #1)
         local c = idm({ a = d.a, b = d.b, T = d.T * 0.5, s0 = d.s0 * 0.5 }, v, g, rl.v, v0)
         acc = min(acc, max(c, -1.5))
       end
@@ -254,24 +272,31 @@ end
 local function mobil(ms, d, by)
   local v = config.v
   if d.slowV or d.pinned or d.lcT then return end
-  local ex0 = d.exitJ and ms.cw.ramps[d.exitJ]
-  local urgent0 = (d.wantsMerge or 0) > 0 or d.lane == -1 or (ex0 and ex0.s - d.s < 1500 and ex0.s > d.s)
+  local exS0 = d.exitJ and ms.cw.ramps[d.exitJ] and exitS(ms.cw, d.exitJ)
+  local urgent0 = (d.wantsMerge or 0) > 0 or d.lane == -1 or (exS0 and exS0 - d.s < 1500 and exS0 > d.s)
   if d.lcCool > 0 and not urgent0 then return end
   local cur = d.lane
   local aCur = accIn(ms, d, cur, d.s, d.v, by)
   local ex = exitRamp(ms, d)
   local best, bestGain = nil, 0
   local opts = cur == -1 and { 0 } or { cur - 1, cur + 1 }
-  local urgent = (d.wantsMerge or 0) > 0 or cur == -1 or (ex and ex.s - d.s < 1500 and ex.s > d.s)
+  local exS = ex and exitS(ms.cw, d.exitJ)
+  local urgent = (d.wantsMerge or 0) > 0 or cur == -1 or (exS and exS - d.s < 1500 and exS > d.s)
   for _, nl in ipairs(opts) do
     local ok = laneOK(ms, nl, d.s)
     -- no going back to the lane just left (discretionary changes only): stops the left-right-left weave
     if ok and not urgent and d.lcPrevLane == nl and ms.t - (d.lcAt or -1e9) < v.lcNoReturn_s then ok = false end
     local rz = nl == -1 and rampZone(ms.cw, d.s)
     if nl == -1 and (not rz or rz.kind ~= 'off' or not ex or rz ~= ex) then ok = false end
+    -- (not past our own zone's end, 40 m past the diverge: where a zone grew onto the game's ramp, that runs off over
+    -- the gore, contrarian on the ramp code 2 #2)
+    if nl == -1 and ok and d.s > rz.s + 40 then ok = false end
     if cur == -1 and nl == 0 then
       local r = rampZone(ms.cw, d.s)
       if r and r.kind == 'off' then ok = false end      -- an exiting car stays out
+      -- (an on-ramp car on the game's ramp before our merge node is on a road of its own: no merge across the grass,
+      -- contrarian on the ramp code 2 #1)
+      if r and r.kind == 'on' and d.s < r.s - M.MERGE_EARLY_M then ok = false end
     end
     if ok then
       local nlead, nfoll = neigh(by[nl], d.s, d)
@@ -302,8 +327,9 @@ local function mobil(ms, d, by)
           local blk = blockAhead(ms, cur, d.s, 400)
           local le = laneEndAhead(ms, cur, d.s, 600)
           if cur == -1 then
-            local r = rampZone(ms.cw, d.s)
-            bias = 2 + 4 * max(0, (d.s - r.s) / r.length)                      -- must merge
+            local r, _, z0, z1 = rampZone(ms.cw, d.s)
+            local m0 = max(z0, r.s)                                             -- (our merge node, ramp code 2 #1)
+            bias = 2 + 4 * max(0, (d.s - m0) / max(1, z1 - m0))               -- must merge
           elseif nl == -1 then
             bias = 5                                                            -- take the exit
           elseif blk then
@@ -312,8 +338,8 @@ local function mobil(ms, d, by)
             bias = (nl < cur) and (3 + 3 * max(0, 1 - (le - d.s) / 600)) or -5  -- leave a dropped lane
           elseif blockAhead(ms, nl, d.s, 400) or laneEndAhead(ms, nl, d.s, 600) then
             bias = -5
-          elseif ex and ex.s - d.s < 1500 and ex.s > d.s then
-            bias = nl < cur and (1.5 + 3 * (1 - (ex.s - d.s) / 1500)) or -3     -- get right for the exit
+          elseif exS and exS - d.s < 1500 and exS > d.s then
+            bias = nl < cur and (1.5 + 3 * (1 - (exS - d.s) / 1500)) or -3      -- get right for the exit
           else
             local rz0 = rampZone(ms.cw, d.s + 100)
             if rz0 and rz0.kind == 'on' and cur == 0 and nl == 1 and by[-1] and #by[-1] > 0 then
@@ -414,9 +440,12 @@ local function insertArrivals(ms, st, by, env)
   -- on-ramps inside the window: whole cars from the macro ramp queue
   if st then
     for j, r in ipairs(cw.ramps) do
+      -- (the ramp's node in the window, as the macro leaves it to us; the car comes in where the zone starts, on the
+      -- game's ramp where the zone grew onto it, or at the window's back edge: contrarian on the ramp code #3)
       if r.kind == 'on' and ms.sA and r.s >= ms.sA and r.s < ms.sB and (st.rampQ[j] or 0) >= 1 then
-        if not env or not env.canSpawnAt or env.canSpawnAt(cw, r.s, -1) then
-          local d = tryInsert(ms, -1, r.s + 1, 0.75 * v.v0_ms, false, by)
+        local z0 = max(zoneOf(cw, r, j), ms.sA)
+        if not env or not env.canSpawnAt or env.canSpawnAt(cw, z0 + 1, -1) then
+          local d = tryInsert(ms, -1, z0 + 1, 0.75 * v.v0_ms, false, by)
           if d then
             d.wantsIn = true
             st.rampQ[j] = st.rampQ[j] - 1
@@ -583,8 +612,8 @@ function M.step(ms, st, dt, env)
         local x0 = b and b.s0 or le
         if x0 then d.wantsMerge = max(0.05, min(1, 1 - (x0 - d.s) / v.zipperRange_m)) end
       end
-      local ex = d.exitJ and cw.ramps[d.exitJ]
-      local urgentExit = ex and d.lane >= 0 and ex.s - d.s < 600 and ex.s > d.s
+      local exS = d.exitJ and cw.ramps[d.exitJ] and exitS(cw, d.exitJ)
+      local urgentExit = exS and d.lane >= 0 and exS - d.s < 600 and exS > d.s
       if d.lane == -1 or d.wantsMerge > 0 or urgentExit or ((ms.t + d.lcPhase) % 1) < dt then
         if mobil(ms, d, by) then by = M.sortLanes(ms) end
       end
@@ -641,15 +670,21 @@ function M.step(ms, st, dt, env)
       -- leaving: off-ramp done, past the window end, or past the corridor end
       if d.lane == -1 then
         local r = rampZone(cw, d.s)
-        local ex = d.exitJ and cw.ramps[d.exitJ]
-        if ex and d.s > ex.s + 30 then remove = 'exit' end
+        local gone
+        if d.exitJ and cw.ramps[d.exitJ] then gone = select(2, exitS(cw, d.exitJ)) end
+        if gone and d.s > gone then remove = 'exit' end
         if not r and not remove then
           -- an on-ramp car that ran out of lane: force it in (it waited at the end; conservation first)
           d.lane = 0; d.lcFrom = d.lat; d.lcT = 0; d.wantsIn = nil
           ms.stats.forcedMerge = ms.stats.forcedMerge + 1
         end
       elseif d.wantsIn then d.wantsIn = nil end
-      if not remove and ms.sB and d.s >= ms.sB then remove = 'window' end
+      -- (an exiting car on the game's ramp past the window's end, its diverge inside the window, has left by the
+      -- exit: the macro serves only ramps outside the window, contrarian on the ramp code #10)
+      if not remove and ms.sB and d.s >= ms.sB then
+        local ex = d.lane == -1 and d.exitJ and cw.ramps[d.exitJ]
+        remove = (ex and ex.s < ms.sB) and 'exit' or 'window'
+      end
     end
     -- pinned cars: the engine wrote s, v, lat this frame (micro.pin). A real car that ran ahead of the window
     -- stays tracked; the tier logic demotes it.
@@ -772,8 +807,8 @@ function M.pose(ms, d, alpha)
   local s = d.sPrev + (d.s - d.sPrev) * alpha - d.len / 2
   local lat = d.latPrev + (d.lat - d.latPrev) * alpha
   local cw = ms.cw
-  local a, b = lanefix.mapAB(cw, s)
-  local x, y, z, dx, dy = geo.sample(cw.line, s, a + b * lat)
+  local gl, kl = lanefix.mapK(cw, s, lat)
+  local x, y, z, dx, dy = geo.sample(cw.line, s, gl)
   -- yaw from the drawn lateral slope: the model's lateral rate d(lat)/ds, blended from the last step's to this one's
   -- by alpha, scaled by the lane map, plus the lane map's own slope where it changes along the road (contrarian
   -- review 2 #6: the 5 Hz rate alone snapped every step, and cars crabbed where the map moves)
@@ -784,9 +819,8 @@ function M.pose(ms, d, alpha)
     local kPrev = d.kPrev or kNow
     k = kPrev + (kNow - kPrev) * alpha
   end
-  local aP, bP = lanefix.mapAB(cw, s + 1)
-  local aM, bM = lanefix.mapAB(cw, s - 1)
-  k = b * k + (aP - aM) / 2 + lat * (bP - bM) / 2
+  -- (right of lane 0 in a game ramp zone the map is steeper, lanefix.mapK)
+  k = kl * k + (lanefix.map(cw, s + 1, lat) - lanefix.map(cw, s - 1, lat)) / 2
   if k ~= 0 then
     -- rotate (dx, dy) toward the right (dy, -dx) by atan(k)
     local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
