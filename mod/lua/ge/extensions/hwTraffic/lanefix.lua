@@ -207,7 +207,7 @@ local function measure(cw, s, zAt)
     if not z then return false end          -- no road height here yet: another level could not be told apart
   end
   local n, w = ours(cw, s)
-  local best, bestB, why
+  local best, bestB, why, nearAlong
   local cands = {}
   -- each candidate's edge (n1, n2 per candidate, in the candidates' order): where the game's lane layout changes (joints)
   local edges, sEdges = {}, {}
@@ -228,6 +228,17 @@ local function measure(cw, s, zAt)
         level = abs(pa.z + (pb.z - pa.z) * t - z) < M.LEVEL_M
       end
       if pa and pb and not level then why = 'level' end
+      -- the nearest game road along ours (either way, same level): one within UNBUILT_D is our road drawn off our
+      -- line (a 'far' shift), not a stretch the game did not build (lanefix.unbuilt)
+      if pa and pb and level then
+        local ex, ey = pb.x - pa.x, pb.y - pa.y
+        local l2 = ex * ex + ey * ey
+        if l2 > 1 and abs(ex * dx + ey * dy) / math.sqrt(l2) >= M.ALONG then
+          local t = max(0, min(1, ((x - pa.x) * ex + (y - pa.y) * ey) / l2))
+          local d = math.sqrt((pa.x + ex * t - x) ^ 2 + (pa.y + ey * t - y) ^ 2)
+          if not nearAlong or d < nearAlong then nearAlong = d end
+        end
+      end
       if pa and pb and level then
         local a, b, all, short = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
         if a and short then
@@ -248,7 +259,7 @@ local function measure(cw, s, zAt)
   if sBest then M.stats.used = M.stats.used + 1; M.stats.short = (M.stats.short or 0) + 1; return sBest, sB, sCands, sEdges end
   if why == 'wrong way' then M.stats.wrongWay = M.stats.wrongWay + 1
   elseif why == 'far' then M.stats.far = M.stats.far + 1 else M.stats.none = M.stats.none + 1 end
-  return false, why or 'no road'
+  return false, why or 'no road', nearAlong
 end
 
 -- Which candidate each sample takes (contrarian reviews 2 #5 and on the round 2 code #4): the one nearest the value most
@@ -522,9 +533,13 @@ function M.update(cw, sCentre, budget, zAt, dt)
           elseif missed then
             smp.why = nil                -- kept as it is (smp.miss / smp.pend set above)
           elseif not smp then
-            g.k[i] = { ok = false, t = now, why = b }
+            g.k[i] = { ok = false, t = now, why = b, fails = 1, fail0 = now, nearAlong = cands }
           else
             smp.t, smp.why = now, b
+            if not smp.ok then
+              smp.fails = (smp.fails or 0) + 1
+              if cands and (not smp.nearAlong or cands < smp.nearAlong) then smp.nearAlong = cands end
+            end
           end
         elseif smp and smp.ok and (smp.a ~= smp.ta or smp.b ~= smp.tb) then
           local da = smp.ta - smp.a
@@ -615,6 +630,33 @@ end
 function M.at(cw, s)
   local a = M.mapAB(cw, s)
   return a
+end
+
+-- Unbuilt (Aidan 2026-12-05, "far only"): a stretch of our road that BeamNG.Earth did not build (no road of ours in its
+-- graph). Our cars there are only shown as far lights: never a model or a soft body near the player (a soft body would
+-- land on bare ground, a model would float over it). A sample counts once it failed UNBUILT_N measures over at least
+-- UNBUILT_S (the graph streams in: a first miss is no proof) with no road of ours near (UNBUILT_WHY). The stretch must
+-- run on for UNBUILT_RUN samples (200 m): a short hole in the graph (a bridge left out over a ravine, navgap.lua) keeps
+-- its cars on the models across it. Where nothing was measured (out of range, the graph not checked yet) it is built.
+-- (a game road along ours within UNBUILT_D of our line at any measure is ours drawn off it: built, see measure)
+M.UNBUILT_S, M.UNBUILT_N, M.UNBUILT_RUN, M.UNBUILT_D = 5.0, 3, 9, 15
+M.UNBUILT_WHY = { far = true, ['no road'] = true, crossing = true }
+function M.unbuilt(cw, s)
+  if not M.ON or not cw or not s or s ~= s then return false end
+  local g = M.state[cw.id]
+  if not g or g.line ~= cw.line then return false end
+  local now = clock()
+  local function bad(j)
+    local smp = g.k[j]
+    return smp and not smp.ok and M.UNBUILT_WHY[smp.why] and (smp.fails or 0) >= M.UNBUILT_N
+      and now - (smp.fail0 or now) >= M.UNBUILT_S and (smp.nearAlong or math.huge) > M.UNBUILT_D
+  end
+  local i = floor(s / M.STEP + 0.5)
+  if not bad(i) then return false end
+  local run = 1
+  for d = 1, M.UNBUILT_RUN do if bad(i - d) then run = run + 1 else break end end
+  for d = 1, M.UNBUILT_RUN do if bad(i + d) then run = run + 1 else break end end
+  return run >= M.UNBUILT_RUN
 end
 
 M._choose = function(g, measured) return choose(g, measured) end

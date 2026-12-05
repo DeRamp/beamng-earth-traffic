@@ -149,6 +149,12 @@ function R.run(P)
     P.slots = 0
   end
   if P.slots then config.v.realSlots = P.slots end
+  -- 0.11.0 trace of 'spawnInto' (soft bodies set down inside him after a teleport, 4-6 a run on teleport_onto_model):
+  -- all came from config.v.swapLead_s (-0.11 s x speed: the body is set ~3 m behind the spot checked clear of him).
+  -- That lead corrects the game's teleport lag (measured in game: the body showed up ahead of the model car by its
+  -- speed x ~0.11-0.15 s), which this stub does not have (setPositionRotation is instant), so here it put the body 3 m
+  -- back into him. With the lag in the game it lands on the checked spot. No lead in the stub (P.v can set one).
+  config.v.swapLead_s = 0
   for k, v in pairs(P.v or {}) do config.v[k] = v end
   for k, v in pairs(P.tcfg or {}) do config.t[k] = v end
   if P.patch then P.patch() end
@@ -368,6 +374,13 @@ function R.run(P)
           if v.lastPos and R.overlap(pb, R.vehBox(v)) and (v.pos - v.lastPos):length() > v.vel:length() * dt + 1
             and not spawnSeen[v.id .. ':' .. math.floor(t)] then
             spawnSeen[v.id .. ':' .. math.floor(t)] = true; res.spawnInto = res.spawnInto + 1
+            if #res.events < 200 then
+              local e = real.byVid and real.byVid[v.id]
+              local jump = (v.pos - v.lastPos):length()
+              res.events[#res.events + 1] = string.format('t=%.2f spawnInto vid %d state %s jump %.1f m since %.2f s '
+                .. 'forced %s d %.1f m', t - warm, v.id, e and e.state or '?', jump, e and e.since and (os.clockhp() - e.since) or -1,
+                tostring(e and e.car and e.car.promoteForced), (v.pos - E.player.pos):length())
+            end
           end
         end
         v.lastPos = vec3(v.pos)

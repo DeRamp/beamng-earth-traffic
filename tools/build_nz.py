@@ -27,7 +27,7 @@ ATTRIBUTION = ['Road geometry, lanes, speed limits, ramps: (c) OpenStreetMap con
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--osm-json', help='saved Overpass answer (JSON)')
+    ap.add_argument('--osm-json', nargs='+', help='saved Overpass answer(s) (JSON; tiles are merged)')
     ap.add_argument('--osm-pbf')
     ap.add_argument('--data-year', type=int, help='the year "aadt1yearago" is (default: last year)')
     ap.add_argument('--simplify', type=float, default=1.0)
@@ -42,11 +42,11 @@ def main(argv=None):
     if a.osm_pbf:
         chains = load_chains(a.osm_pbf, True, a.simplify)
     else:
-        nodes, ways = osm.load_json([a.osm_json])
+        nodes, ways = osm.load_json(a.osm_json)
         chains = osm.build_chains(nodes, ways, True, a.simplify)
         print(f'  chains: {len(chains)}, {sum(c["length_m"] for c in chains) / 1000:.0f} km')
     return build_region(a, 'NZ', dict(country='NZ', name='New Zealand'), chains, pts, [], {}, ATTRIBUTION,
-                        by_ref=False, snap_m=60, cls_of=lambda c: 1 if 'motorway' in (c.get('name') or '').lower() else 2,
+                        by_ref=False, snap_m=60, cls_of=lambda c: 1 if c.get('highway') == 'motorway' or 'motorway' in (c.get('name') or '').lower() else 2,
                         src_fmt=lambda p: f"{p['src']}, {p['year']}")
 
 

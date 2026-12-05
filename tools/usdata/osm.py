@@ -7,6 +7,7 @@ Sources: the Overpass API (one query per state; big states can time out), a save
 Geofabrik extract (.osm.pbf, needs `pip install osmium`), which is the reliable way for California, Texas and Florida.
 """
 import json
+import re
 import os
 import urllib.parse
 
@@ -232,7 +233,13 @@ def parse_speed(tags):
 def managed(tags):
     """Express toll / HOV-only roadways beside the general lanes: left out (the model has no managed lanes yet)."""
     return tags.get('hov') == 'designated' or (tags.get('toll') == 'yes' and tags.get('hov') in ('designated', 'lane')) \
-        or 'express' in str(tags.get('name', '')).lower()
+        or bool(EXPRESS_LANES.search(str(tags.get('name', ''))))
+
+
+# "I-5 Express Lanes", "I-405 Express Toll Lanes": a managed roadway. Not "Waikato Expressway", "Dan Ryan Expressway",
+# "Long Island Expressway" or "Express Way": those are the main road itself (until 2026-12-05 any name holding
+# "express" was dropped, which cut SH1 at Bombay NZ and every US road named ...Expressway).
+EXPRESS_LANES = re.compile(r'\bexpress\b(?!\s*way)', re.IGNORECASE)
 
 
 def refs(tags):

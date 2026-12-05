@@ -72,6 +72,7 @@ FILE_AREAS = [
     (EXT + 'paints.lua', ['looks']),
     (EXT + 'impostors.lua', ['looks', 'perf']),
     (EXT + 'lineup.lua', ['looks']),
+    (EXT + 'lampglow.lua', ['looks']),          # model-car lamps as glows (0.11.0, issue #40)
     # capture: in the per-frame draw path (main: not capture.running() and nearmodels.canDraw), moves the player,
     # and takes the lod0 / lod1 / materials screenshots
     (EXT + 'capture.lua', ['looks', 'core']),
@@ -79,7 +80,7 @@ FILE_AREAS = [
     # where the road and its lanes are
     (EXT + 'corridor.lua', ['road', 'sim']),
     (EXT + 'ground.lua', ['road']),
-    (EXT + 'lanefix.lua', ['road']),
+    (EXT + 'lanefix.lua', ['road', 'unbuilt']),
     (EXT + 'navgap.lua', ['road']),
     # loading traffic data and moving it with the player
     (EXT + 'corridorLoad.lua', ['data']),
@@ -90,6 +91,8 @@ FILE_AREAS = [
     ('mod/hwTraffic/*', ['data']),
     # the game's own traffic off our highways
     (EXT + 'worldtraffic.lua', ['world']),
+    # BeamNG.Earth's distant traffic lights off on our highways (0.11.0)
+    (EXT + 'earthlights.lua', ['earthlights']),
     # menus, windows, reports, stats: smoke loads them; the report button is checked by hand (CLAUDE.md)
     (EXT + 'debugui.lua', ['ui']),
     (EXT + 'debugmap.lua', ['ui']),
@@ -157,6 +160,8 @@ AREA_SUITES = {
     'data': ['load-i405', 'first-load', 'teleport-sweep', 'beside-road', 'drive-i90', 'long-i405', 'i405-reload',
              'drive-ut-i80', 'i405-nightly'],
     'world': ['world-traffic', 'beside-road'],
+    'unbuilt': ['unbuilt-la-i110', 'unbuilt-i405-control'],
+    'earthlights': ['earthlights-night-i405'],
     'drive': ['drive-i405', 'drive-i90', 'swap-stress', 'perf-drive', 'perf-i405-drive', 'contact-i405'],
     'perf': ['perf-parked', 'perf-drive', 'perf-i405', 'perf-i405-drive', 'perf-pool', 'perf-parts', 'perf-probe',
              'first-load', 'first-load-old'],

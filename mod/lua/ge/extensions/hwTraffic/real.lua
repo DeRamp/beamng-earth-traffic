@@ -305,19 +305,26 @@ local function trailerDo(e, what)
 end
 -- Headlights (0.8.2, owner: "soft-bodied cars need working headlights"): the AI on a path never switches them on.
 -- Low beams at night on every bound car (and its trailer), off by day; set at each bind and when night changes.
+-- 0.11.0 (Aidan 2026-12-05: "headlights seem to be unreliable at night", soft bodies): the car keeps the state itself
+-- (hwTrafficVE.keepLights checks it every second: a physics reset after the bind, or the game's AI, switched them off),
+-- and GE says it again every LIGHTS_RESEND_S in case the car's Lua missed the first word.
 M.night = false
+M.LIGHTS_RESEND_S = 5
+local function lightsCmd(want)
+  return string.format('if hwTrafficVE and hwTrafficVE.keepLights then hwTrafficVE.keepLights(%d) else '
+    .. 'pcall(function() electrics.setLightsState(%d) end) end', want, want)
+end
 function M.applyLights(e, veh, force)
   local want = M.night and 1 or 0
-  if not force and e.lightsState == want then return end
-  e.lightsState = want
-  local cmd = string.format('pcall(function() electrics.setLightsState(%d) end)', want)
+  if not force and e.lightsState == want and now() - (e.lightsT or 0) < M.LIGHTS_RESEND_S then return end
+  e.lightsState, e.lightsT = want, now()
+  local cmd = lightsCmd(want)
   pcall(function() veh:queueLuaCommand(cmd) end)
   local tr = e.trailer and world.getObj(e.trailer.vid)
   if tr then pcall(function() tr:queueLuaCommand(cmd) end) end
 end
 function M.setNight(night)
   night = night and true or false
-  if night == M.night then return end
   M.night = night
   for _, e in ipairs(M.pool) do
     if e.state == 'bound' then local veh = world.getObj(e.vid); if veh then M.applyLights(e, veh) end end

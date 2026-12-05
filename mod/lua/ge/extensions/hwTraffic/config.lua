@@ -166,6 +166,8 @@ M.v = {
   -- LOD 1 from LOD 0 (0.9): each LOD 0 model simplified on the player's PC (meshlod.lua) to this many triangles,
   -- this many ms of each frame while it works (once per config: the files are kept)
   lod1Tris = 2500,
+  unbuiltNear_m = 150,            -- on a stretch BeamNG.Earth did not build: no car drawn nearer the camera than this
+  unbuiltFade_m = 100,            -- (far lights fade in over this much farther out; lanefix.unbuilt, impostors.lua)
   lod1MinDist_m = 40,             -- LOD 1 made from LOD 0 only this far from the camera or more; nearer (a LOD 0 slot
                                   -- missing in a jam) the hand-built lookalike holds up better (run 20261203_054930)
   lod1BuildMs = 3,
@@ -309,6 +311,8 @@ M.t = {
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor (never while
                                  -- worldTraffic runs with our own pool: those cars are the game's traffic off highways)
   worldTraffic = true,           -- the game's own traffic on every road that is not one of our highways (worldtraffic.lua)
+  earthLights = 'leave',         -- BeamNG.Earth's "Distant traffic lights" (earthlights.lua): 'leave' them alone (Aidan
+                                 -- 2026-12-05), 'ours' = off on our highways only, 'all' = off everywhere
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   viewCull = true,               -- LOD 2 cars off screen (beyond 400 m) are not drawn: more range for the same time
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
@@ -325,6 +329,7 @@ M.t = {
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
   puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)
   puppetLights = true,
+  lampGlow = true,               -- model-car lamps glow (lampglow.lua, BeamNG.Earth's glow plane); off = the old spheres
   semis = false,                 -- semi trucks in the traffic and the pool (owner 2026-12-04: none for now, they broke
                                  -- apart, swapped in late and were driven through); true = as 0.9.2
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
