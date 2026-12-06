@@ -1,6 +1,6 @@
 import numpy as np, pandas as pd, lightgbm as lgb, os
 from sklearn.model_selection import GroupKFold
-exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'multi.py')).read().split('def rep')[0].replace("regs=sys.argv[1].split(',') if len(sys.argv)>1 else ['GB','NZ','AU-NSW']","regs=['GB','NZ','AU-NSW']"))
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'multi.py')).read().split('def rep')[0].replace("regs=sys.argv[1].split(',') if len(sys.argv)>1 else ['GB','NZ','AU-NSW']","regs=os.environ.get('REGS','GB,NZ,AU-NSW').split(',')"))
 F=F[F.counted].copy()
 mus=fit(S)
 def stats(e):

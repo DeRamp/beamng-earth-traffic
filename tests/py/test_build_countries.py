@@ -275,5 +275,16 @@ class DigitrafficTest(unittest.TestCase):
         self.assertEqual(digitraffic.summarise({(101, 1): lst[:5]}), {})    # too few days
 
 
+class RampCountTest(unittest.TestCase):
+    def test_drops_ramp_sized_counts(self):
+        def pt(i, aadf, both=False):
+            return dict(id=i, aadf=aadf, both=both, lat=-34.7, lon=150.0 + len(i) / 1000, bearing=0)
+        lst = [(0, pt('a', 24000)), (3000, pt('bb', 1204)), (6000, pt('ccc', 25000)), (9000, pt('dddd', 46000, True))]
+        placed, dropped = build_gb.drop_ramp_counts({0: lst, 1: [(0, pt('e', 900))]})
+        self.assertEqual([p['id'] for _, p in placed[0]], ['a', 'ccc', 'dddd'])
+        self.assertEqual(len(dropped), 1)
+        self.assertEqual([p['id'] for _, p in placed[1]], ['e'])     # alone on its road: nothing to compare with
+
+
 if __name__ == '__main__':
     unittest.main()

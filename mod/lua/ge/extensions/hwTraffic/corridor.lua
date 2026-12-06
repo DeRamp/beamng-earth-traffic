@@ -249,4 +249,12 @@ function M.pose(cw, s, lane, latShift)
   return geo.sample(cw.line, s, off)
 end
 
+-- Pure: true when carriageway `cw` has at least `minRunwayM` of remaining corridor ahead of `s`.
+function M.hasRunway(cw, s, minRunwayM)
+  minRunwayM = tonumber(minRunwayM) or 0
+  if minRunwayM <= 0 then return true end
+  if not (cw and cw.line and tonumber(cw.line.length)) then return false end
+  return (cw.line.length - (tonumber(s) or 0)) >= minRunwayM
+end
+
 return M

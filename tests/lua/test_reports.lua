@@ -451,4 +451,118 @@ function S.scrub_is_fast_on_long_tokens()
   T.ok(#out < 9000, 'long lines cut: ' .. #out)
 end
 
+function S.bridge_category_detects_fixes_builds_payload_and_routes_fallback()
+  local feedback = require('hwTraffic/feedback')
+  local foundBridge = false
+  for _, c in ipairs(report.CATEGORIES) do
+    if c[1] == 'bridge' then foundBridge = true end
+  end
+  T.ok(foundBridge, 'bridge category listed')
+
+  local savedPkg = package.loaded['beamngEarth/bugreport']
+  local savedExt = rawget(_G, 'extensions')
+  local savedFS = rawget(_G, 'FS')
+  local savedApi = rawget(_G, 'beamngEarth_api')
+  local function restore()
+    package.loaded['beamngEarth/bugreport'] = savedPkg
+    _G.extensions = savedExt
+    _G.FS = savedFS
+    _G.beamngEarth_api = savedApi
+  end
+
+  local ok, err = pcall(function()
+    package.loaded['beamngEarth/bugreport'] = nil
+    _G.extensions = {}
+    _G.FS = { fileExists = function() return false end }
+    _G.beamngEarth_api = nil
+    local d0 = report.detectBridgeFixes()
+    T.eq(d0.installed, false)
+    T.eq(d0.state, 'not_installed')
+
+    _G.beamngEarth_api = {
+      addonOptions = function(id)
+        if id == 'beamng-earth-bridge-rail-fixes' then
+          return { installed = true, enabled = false, version = '1.4.2' }
+        end
+      end,
+    }
+    local d1 = report.detectBridgeFixes()
+    T.eq(d1.installed, true)
+    T.eq(d1.state, 'installed_disabled')
+    T.eq(d1.version, '1.4.2')
+
+    package.loaded['beamngEarth/bugreport'] = { VERSION = '2.0.1' }
+    _G.FS = { fileExists = function(p) return p == '/lua/ge/extensions/beamngEarth/bugreport.lua' end }
+    _G.beamngEarth_api = {
+      addonOptions = function(id)
+        if id == 'beamng-earth-bridge-rail-fixes' then
+          return { installed = true, enabled = true, version = '2.0.1' }
+        end
+      end,
+    }
+    local d2 = report.detectBridgeFixes()
+    T.eq(d2.installed, true)
+    T.eq(d2.state, 'active')
+    T.eq(d2.version, '2.0.1')
+
+    local w = {
+      id = string.rep('b', 32),
+      text = 'Bridge abutment step near I-80, user aidan',
+      category = 'bridge',
+      logs = true,
+      gps = true,
+      shot = false,
+      anchorId = 'anc-7',
+      pose = { lat = 40.76, lon = -111.89, alt = 1290, heading = 88, speed = 25 },
+      cam = { lat = 40.759, lon = -111.891, alt = 1295, yaw = 90 },
+      place = { street = 'I-80', region = 'Utah', country = 'United States' },
+      bridgeFixes = d2,
+    }
+    local info = { modVersion = '1.0.0', gameVersion = '0.38', map = 'beamng_earth', vehicle = 'etk800', earthVersion = '1.11.0' }
+    local sit = { speed_kmh = 90, fps = 60, physics = 5, models = 100, region = 'US-UT' }
+    local rep = report.build(w, info, sit, { log = 'secret log' }, { '[micro] warn' }, 'aidan')
+    T.eq(rep.category, 'bridge')
+    T.eq(rep.sourceMod, 'hwTraffic')
+    T.eq(rep.bridgeFixesInstalled, true)
+    T.eq(rep.bridgeFixesState, 'active')
+    T.eq(rep.bridgeFixesVersion, '2.0.1')
+    T.eq(rep.bundle.bridge and rep.bundle.bridge.anchorId, 'anc-7')
+    T.eq(rep.bundle.gps.lat, 40.76)
+    T.eq(rep.bundle.logs, nil, 'logs omitted for bridge collector reports')
+
+    local urlBase = feedback.buildIssueUrl({
+      category = 'bridge', whatHappened = 'gap', bridgeFixesInstalled = false, lat = 40.76, lon = -111.89 })
+    T.ok(urlBase:find('CodeWMLandfill/BeamNG%-Earth%-Base%-Bridge%-Reports'), 'base bridge fallback repo: ' .. urlBase)
+    local urlFixes = feedback.buildIssueUrl({
+      category = 'bridge', whatHappened = 'gap', bridgeFixesInstalled = true,
+      bridgeFixesState = 'active', bridgeFixesVersion = '2.0.1', lat = 40.76, lon = -111.89 })
+    T.ok(urlFixes:find('CodeWMLandfill/BeamNG%-Earth%-Bridge%-Rail%-Fixes'), 'fixes bridge fallback repo: ' .. urlFixes)
+    local urlTraffic = feedback.buildIssueUrl({ category = 'lanes', whatHappened = 'wrong lane' })
+    T.ok(urlTraffic:find('DeRamp/beamng%-earth%-traffic'), 'traffic issues stay on DeRamp repo: ' .. urlTraffic)
+  end)
+  restore()
+  assert(ok, err)
+end
+
+function S.bridge_category_ui_discloses_collector_and_hides_logs()
+  local im = fakeImgui({ radio1 = true, press = 'hwTrafficCatbridge' })
+  drawFrames(im, 4)
+  T.ok(drew(im, 'RadioButton1', 'Bridge, rail or tunnel issue'), 'bridge radio drawn')
+  T.ok(drew(im, 'TextUnformatted', 'Bridge Report issue form in your browser'), 'offline bridge disclosure shown')
+  T.ok(not drew(im, 'Checkbox', 'logs'), 'logs checkbox hidden for bridge reports')
+  T.eq(im.ends, im.begins, 'every Begin has its End')
+
+  report.init({ helper = { connected = function() return true end, poke = function() end, request = function() end } })
+  local ok, err = pcall(function()
+    local imOn = fakeImgui({ radio1 = true, press = 'hwTrafficCatbridge' })
+    drawFrames(imOn, 4)
+    T.ok(drew(imOn, 'TextUnformatted', 'Bridge Report Collector'), 'online bridge collector disclosure shown')
+    T.ok(not drew(imOn, 'Checkbox', 'logs'), 'logs checkbox hidden online for bridge reports')
+    T.eq(imOn.ends, imOn.begins, 'every Begin has its End online')
+  end)
+  report.init({})
+  report.close(); _G.ui_imgui = nil
+  assert(ok, err)
+end
+
 return S

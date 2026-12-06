@@ -364,10 +364,44 @@ local function couple(e, on)
   end
 end
 
+local function scrubVehicleLua(veh)
+  if not veh then return end
+  pcall(function()
+    if type(veh.onRefresh) == 'function' then veh:onRefresh() end
+    veh:queueLuaCommand('extensions.load("hwTrafficVE"); if hwTrafficVE and hwTrafficVE.scrubControls then hwTrafficVE.scrubControls() end')
+  end)
+end
+
+-- Reset stale post-crash follow/chase roles, call onRefresh(), and clear residual control locks
+-- before recycling or binding a pool vehicle.
+function M.scrubPoolVehicle(e, veh)
+  if not e then return end
+  veh = veh or world.getObj(e.vid)
+  local gt = rawget(_G, 'gameplay_traffic')
+  pcall(function()
+    local data = gt and gt.getTrafficData and gt.getTrafficData()
+    local td = type(data) == 'table' and data[e.vid] or nil
+    if type(td) == 'table' then
+      if type(td.role) == 'table' then
+        td.role.keepActionOnRefresh = false
+        if type(td.role.resetAction) == 'function' then pcall(td.role.resetAction, td.role) end
+        td.role.state = 'none'
+        td.role.targetId = nil
+      end
+      if type(td.onRefresh) == 'function' then pcall(td.onRefresh, td) end
+      td.respawnSpeed = nil
+    end
+  end)
+  scrubVehicleLua(veh)
+  if e.trailer then scrubVehicleLua(world.getObj(e.trailer.vid)) end
+  M.stats.scrubbed = (M.stats.scrubbed or 0) + 1
+end
+
 function M.park(e)
   local veh = world.getObj(e.vid)
   if not veh then e.state = 'lost'; return end
   if e.trailer then couple(e, false); trailerDo(e, 'park') end
+  M.scrubPoolVehicle(e, veh)
   pcall(function()
     veh:queueLuaCommand('ai.setMode("disabled")')
     local g = graveyard(e)
@@ -384,6 +418,7 @@ function M.arm(e)
   if not veh then e.state = 'lost'; return end
   e.state, e.since = 'arming', now()
   veh:setActive(1)
+  M.scrubPoolVehicle(e, veh)
   veh:queueLuaCommand('obj:requestReset(RESET_PHYSICS)')
   ensureVE(veh)
   trailerDo(e, 'arm')
@@ -638,6 +673,16 @@ function M.roadDir(cw, x, y, g, dx, dy, len)
   return vec3(dx, dy, 0):normalized(), nil
 end
 
+-- Non-forced ahead/oncoming binds must have enough connected road-graph runway so they do not
+-- materialize onto dead-end cut stubs and make U-turns.
+function M.hasBindRunway(car, cw)
+  if not (car and cw and cw.line) then return true end
+  local v = config.v
+  local need = (cw.opposite ~= nil) and math.max(v.bindRunway_m or 200, v.oncomingRunway_m or 220) or (v.bindRunway_m or 200)
+  local ok = navgap.hasRunwayAt(cw, car.s, need)
+  return ok
+end
+
 function M.finishBind(e)
   local car, cw = e.pendingCar, e.cw
   e.pendingCar = nil
@@ -647,6 +692,15 @@ function M.finishBind(e)
     if car and M.onBindFailed then M.onBindFailed(car, 'car or vehicle gone') end
     return false, 'car or vehicle gone'
   end
+  if not car.promoteForced and not car.bubble and not M.hasBindRunway(car, cw) then
+    M.stats.cutBlocked = (M.stats.cutBlocked or 0) + 1
+    local heldAt = e.heldAt
+    e.state, e.since = 'standby', now()
+    if not heldAt or now() - heldAt > 2 then e.heldAt = nil; hold(e) end
+    if M.onBindFailed then M.onBindFailed(car, 'dead-end cut') end
+    return false, 'dead-end cut'
+  end
+  M.scrubPoolVehicle(e, veh)
   local t = hptimer and hptimer()
   local x, y, z, dx, dy = e.poseOf(car)
   -- land on the lane centre, heading along the road (a car caught mid lane change landed diagonally between lanes)
@@ -916,6 +970,20 @@ function M.route(e, cw, force)
           local el = math.sqrt(ex * ex + ey * ey)
           local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
           if el > 1 and math.abs((ex * dx + ey * dy) / el) < 0.85 then good, why = false, 'crossing road' end
+          if good then
+            local edge = (a.links and a.links[n2]) or (b.links and b.links[n1])
+            local remain = cw.line.length - s
+            if edge and remain > 80 then
+              local inNode = edge.inNode and m.nodes[edge.inNode] or a
+              local outNode = (edge.outNode and m.nodes[edge.outNode]) or (edge.inNode == n1 and b or a)
+              if inNode and outNode and inNode.pos and outNode.pos then
+                local alongOut = ((outNode.pos.x - inNode.pos.x) * dx + (outNode.pos.y - inNode.pos.y) * dy) >= 0
+                if not navgap.hasConnectedRunway(m.nodes, edge, x, y, alongOut, math.min(120, remain)) then
+                  good, why = false, 'dead-end cut'
+                end
+              end
+            end
+          end
         end
       end
       if not good then
@@ -998,6 +1066,26 @@ function M.inView(c)
   local d = math.sqrt(ex * ex + ey * ey + ez * ez)
   return d < M.RESCUE_SEEN_M and (cam.fx == nil or d < 8 or
     (ex * cam.fx + ey * cam.fy + ez * (cam.fz or 0)) / d > (cam.cosHalfFov or 0.5) - 0.15)
+end
+
+-- Camera-cone FOV + 85 m surround bubble + 2.5 s camera-glance grace sight shield for bound cars.
+function M.sightShielded(e, c, tNow)
+  tNow = tNow or now()
+  local v = config.v
+  local cam = world.camera()
+  local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
+  local d = math.sqrt(ex * ex + ey * ey + ez * ez)
+  local inBubble = d <= (v.sightBubble_m or 85)
+  local inCone = d <= (v.sightMaxDist_m or 450) and (cam.fx == nil or d < 1e-3 or
+    (ex * cam.fx + ey * cam.fy + ez * (cam.fz or 0)) / d > (cam.cosHalfFov or 0.5) - 0.15)
+  if inBubble or inCone then
+    if e then e.sightAt = tNow end
+    return true
+  end
+  if e and e.sightAt and (tNow - e.sightAt) < (v.sightGrace_s or 2.5) then
+    return true
+  end
+  return false
 end
 
 -- a stalled soft body (vehicle centre c): 'show' (hand back), 'keep', or 'hide' (hand back hidden); never hidden while
@@ -1129,7 +1217,7 @@ function M.updateBound(e, ms, by, steerNow)
     local settled = ck.frames > 3 and now() - ck.t0 > 0.15 and (turned or now() - ck.t0 > 1.0)
     local seen = false
     if roadErr > config.v.swapYawLimit_deg and settled then
-      seen = M.inView(c)
+      seen = M.sightShielded(e, c)
       if seen and (not ck.seenT or now() - ck.seenT > 1) then
         ck.seenT = now()
         M.stats.rescueSkipped = (M.stats.rescueSkipped or 0) + 1

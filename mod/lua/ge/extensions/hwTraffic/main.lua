@@ -594,6 +594,13 @@ local function stepTiers(cam, now)
   end
   local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
     gapNear = function(c, ahead) local ms = msOf(c); return ms and navgap.first(ms.cw, c.s - 30, c.s + ahead) end,
+    cutNear = function(c, needM)
+      local ms = msOf(c)
+      if not ms then return false end
+      local cw = ms.cw
+      local req = (cw.opposite ~= nil) and math.max(needM or 200, config.v.oncomingRunway_m or 220) or (needM or 200)
+      return not navgap.hasRunwayAt(cw, c.s, req)
+    end,
     freeSlots = math.min(standby + parked, math.max(0, config.v.realSlots - onRoad)),
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,

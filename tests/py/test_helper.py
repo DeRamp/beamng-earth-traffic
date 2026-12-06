@@ -207,5 +207,123 @@ class TriageFetchTest(unittest.TestCase):
                 self.assertEqual(f.read(), b"jpg")
 
 
+class FakeBridgeServer:
+    def __init__(self):
+        self.posts = []
+        self.down = False
+        self.status = 201
+
+    def __call__(self, req, timeout=10):
+        if self.down:
+            raise urllib.error.URLError("bridge collector down")
+        body = json.loads(req.data.decode("utf-8"))
+        self.posts.append((req.full_url, body))
+        out = {
+            "ok": True,
+            "id": "br-1",
+            "issueNumber": 42,
+            "issueUrl": "https://github.com/CodeWMLandfill/BeamNG-Earth-Bridge-Rail-Fixes/issues/42",
+        }
+        raw = json.dumps(out).encode("utf-8")
+        if self.status >= 400:
+            raise urllib.error.HTTPError(req.full_url, self.status, "err", {}, io.BytesIO(raw))
+        r = io.BytesIO(raw)
+        r.status = self.status
+        return _Ctx(r)
+
+
+class BridgeReportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.main = FakeServer()
+        self.bridge = FakeBridgeServer()
+
+        def opener(req, timeout=10):
+            if "bridge.example.test" in req.full_url:
+                return self.bridge(req, timeout=timeout)
+            return self.main(req, timeout)
+
+        self.h = H.Helper(
+            "http://s",
+            self.tmp.name,
+            opener=opener,
+            bridge_url="https://bridge.example.test/report",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _bridge_report(self):
+        return {
+            "id": RID,
+            "category": "bridge",
+            "screenshot": True,
+            "text": "Deck seam step near bob@example.com at 192.168.1.9",
+            "mod": "1.0.0",
+            "earth": "1.11.0",
+            "sourceMod": "hwTraffic",
+            "anchorId": "anc-42",
+            "bridgeFixesInstalled": True,
+            "bridgeFixesState": "active",
+            "bridgeFixesVersion": "2.0.1",
+            "situation": {
+                "vehicle": "etk800",
+                "nearest": {"wayId": "123", "roadName": "I-80", "surface": "asphalt"},
+            },
+            "bundle": {
+                "gps": {"lat": 40.7608, "lon": -111.891, "alt": 1290.5, "heading": 90.0, "speedMs": 27.5},
+                "camera": {"lat": 40.7607, "lon": -111.8912, "alt": 1294.0, "yaw": 88.0},
+            },
+        }
+
+    def test_bridge_report_routes_to_collector_without_test_flag(self):
+        open(os.path.join(self.tmp.name, "tester"), "w").close()
+        rdir = os.path.join(self.tmp.name, "hwTraffic", "reports")
+        os.makedirs(rdir, exist_ok=True)
+        shot = os.path.join(rdir, f"{RID}.jpg")
+        with open(shot, "wb") as f:
+            f.write(b"\xff\xd8\xff\xd9")
+        res = self.h.handle({"op": "report", "report": self._bridge_report(), "screenshot": shot})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["issue"], 42)
+        self.assertIn("BeamNG-Earth-Bridge-Rail-Fixes/issues/42", res["issueUrl"])
+        self.assertEqual(self.main.posts, [])
+        self.assertEqual(len(self.bridge.posts), 1)
+        url, body = self.bridge.posts[0]
+        self.assertEqual(url, "https://bridge.example.test/report")
+        self.assertEqual(body["kind"], "bridge")
+        self.assertEqual(body["addonId"], "hwTraffic")
+        self.assertEqual(body["sourceMod"], "hwTraffic")
+        self.assertEqual(body["lat"], 40.7608)
+        self.assertEqual(body["lon"], -111.891)
+        self.assertEqual(body["bridgeFixesInstalled"], True)
+        self.assertEqual(body["bridgeFixesState"], "active")
+        self.assertEqual(body["bridgeFixesVersion"], "2.0.1")
+        self.assertEqual(body["anchorId"], "anc-42")
+        self.assertEqual(body["earthVersion"], "1.11.0")
+        self.assertEqual(body["addonVersion"], "1.0.0")
+        self.assertTrue(body["screenshot"].startswith("data:image/jpeg;base64,"))
+        self.assertNotIn("test", body)
+        self.assertNotIn("bob@example.com", body["summary"])
+        self.assertNotIn("192.168.1.9", body["note"])
+
+    def test_bridge_report_queues_offline_and_flushes(self):
+        self.bridge.down = True
+        res = self.h.handle({"op": "report", "report": self._bridge_report()})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], "queued")
+        self.assertEqual(len(self.bridge.posts), 0)
+        qdir = os.path.join(self.tmp.name, "queue")
+        files = os.listdir(qdir)
+        self.assertEqual(len(files), 1)
+        with open(os.path.join(qdir, files[0])) as f:
+            qentry = json.load(f)
+        self.assertEqual(qentry["kind"], "bridge_report")
+        self.bridge.down = False
+        self.h.flush_queue()
+        self.assertEqual(len(self.bridge.posts), 1)
+        self.assertEqual(os.listdir(qdir), [])
+
+
 if __name__ == "__main__":
     unittest.main()
