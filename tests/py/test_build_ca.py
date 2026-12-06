@@ -1,5 +1,8 @@
-"""Canada (Quebec MTMD) builder: sections -> per-direction count points, ramp filter, yearly report reader, classes,
-and the region key that must not fall back to California's profiles."""
+"""Canada builder: Quebec MTMD sections -> per-direction count points, ramp filter, yearly report reader, classes,
+the region key that must not fall back to California's profiles; the modelled provinces (no counts): which province
+a chain belongs to, Quebec's profiles as the national fallback, and a whole build without the flow model."""
+import argparse
+import json
 import os
 import shutil
 import sys
@@ -91,6 +94,73 @@ class MtmdTest(unittest.TestCase):
         region = build_ca.PROVINCES['QC']['region']
         self.assertEqual(conflate.national_of(region), 'CAN')
         self.assertNotIn(region, conflate.STATES)
+
+
+def square(lon0, lat0, lon1, lat1):
+    return [[lon0, lat0], [lon1, lat0], [lon1, lat1], [lon0, lat1], [lon0, lat0]]
+
+
+class ModelledTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        # Ontario holds the southbound carriageway (west), the US the northbound one
+        mid = LON - DLON / 2
+        with open(os.path.join(self.tmp, 'ne_admin1_can_us.json'), 'w') as f:
+            json.dump({'CA-ON': [square(LON - DLON - 0.05, LAT0 - 1, mid, LAT1 + 1)],
+                       'US': [square(mid, LAT0 - 1, LON + 0.05, LAT1 + 1)]}, f)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_owner_by_polygon(self):
+        chains = chains_fixture(ref='401')
+        own = build_ca.owners(chains, build_ca.admin1_shapes(self.tmp))
+        self.assertEqual({c['direction']: o for c, o in zip(chains, own)}, {'southbound': 'CA-ON', 'northbound': 'US'})
+
+    def test_national_profiles_from_quebec(self):
+        prof = {dt: [1.0] * 24 for dt in ('weekday', 'saturday', 'sunday')}
+        groups = {f'CAN-QC|{c}|{u}': dict(profile=prof, label=f'q{c}') for c in (1, 2) for u in 'UR'}
+        nat = build_ca.national_profiles(groups)
+        self.assertEqual(sorted(nat), ['CAN|1|R', 'CAN|1|U', 'CAN|2|R', 'CAN|2|U', 'CAN|3|R', 'CAN|3|U'])
+        self.assertTrue(nat['CAN|3|U']['label'].startswith('q2'))
+        self.assertEqual(build_ca.national_profiles({}), {})
+
+    def test_modelled_build_without_flow_model(self):
+        chains = chains_fixture(ref='401')
+        for c in chains:
+            c['fclass'] = 1
+        out = os.path.join(self.tmp, 'out')
+        os.makedirs(out)
+        prof = {dt: [1.0] * 24 for dt in ('weekday', 'saturday', 'sunday')}
+        with open(os.path.join(out, 'profiles.json'), 'w') as f:
+            json.dump({'v': 1, 'groups': {f'CAN-QC|{c}|{u}': dict(profile=prof, label='q') for c in (1, 2)
+                                          for u in 'UR'}}, f)
+        a = argparse.Namespace(osm_pbf='x', simplify=1.0, out=out, cache=self.tmp, cache_shared=self.tmp,
+                               no_flow_model=True, year=2026)
+        real = build_ca.osm_chains
+        build_ca.osm_chains = lambda pbf, simplify: chains
+        try:
+            index = build_ca.build_modelled(a, 'ON', build_ca.PROVINCES['ON'])
+        finally:
+            build_ca.osm_chains = real
+        st = index['states']['CAN-ON']
+        self.assertEqual((st['chains'], st['country'], st['estimated']), (1, 'CA', True))   # the US one left out
+        with open(os.path.join(out, 'CAN-ON', 'index.json')) as f:
+            cid = json.load(f)['chains'][0]['id']
+        with open(os.path.join(out, 'CAN-ON', cid + '.json')) as f:
+            ch = json.load(f)
+        info = ch['data']['infos'][0]
+        self.assertEqual(info['res'], 'default')
+        self.assertEqual(info['prof'], 'CAN|1|U')                   # Quebec's profile, not the US default
+        with open(os.path.join(out, 'profiles.json')) as f:
+            self.assertIn('CAN|3|R', json.load(f)['groups'])
+        self.assertIn('ESTIMATED', ' '.join(ch['attribution']))
+
+    def test_every_province_has_a_key(self):
+        for code in ('ON', 'AB', 'BC', 'MB', 'SK', 'NB', 'NS', 'PE', 'NL', 'YT', 'NT'):
+            region = build_ca.PROVINCES[code]['region']
+            self.assertEqual(region, 'CAN-' + code)
+            self.assertEqual(conflate.national_of(region), 'CAN')
 
 
 if __name__ == '__main__':

@@ -65,8 +65,8 @@ The animations are drawn straight from the mod's own traffic code run offline, n
 | | Countries | What the data gives |
 |---|---|---|
 | **Tier 1** | USA, Great Britain, Germany, Finland · *coming soon:* Norway, Switzerland, Austria | Hourly counts with truck share |
-| **Tier 2** | Australia (NSW), New Zealand, Canada (Québec) · *coming soon:* Australia (QLD, WA), France, Sweden, Canada (BC) | Yearly counts, patchier coverage |
-| **Tier 3** | Everywhere else | Estimated from road size and nearby population (usually within 20-30 %) |
+| **Tier 2** | Australia (NSW), New Zealand, Canada (Québec) · *coming soon:* Australia (QLD, WA), France, Sweden | Yearly counts, patchier coverage |
+| **Tier 3** | The rest of Canada (all provinces, built in) and everywhere else | Estimated from road size and nearby population (usually within 20-30 %) |
 
 With debug mode on, the debug window's *Data* tab shows where the road you're on gets its numbers and how good they are (A to E).
 
