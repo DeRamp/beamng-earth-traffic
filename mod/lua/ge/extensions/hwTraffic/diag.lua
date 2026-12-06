@@ -126,12 +126,21 @@ function M.endFrame(frameMs, dt)
   local h = f.history
   h[#h + 1] = { frameMs = frameMs, mods = snap }
   if #h > M.SPIKE_HISTORY + 1 then table.remove(h, 1) end
-  if frameMs > M.SPIKE_MS and #f.spikes < 50 then
+  if frameMs > M.SPIKE_MS then
+    -- the latest 50 are kept (the first 50 were all behind the loading screen: owner's drive 2026-12-06 had none
+    -- from the drive itself), and each logged spike says which of our modules took the most of it
     local copy = {}
     for i = 1, #h do copy[i] = h[i] end
+    if #f.spikes >= 50 then table.remove(f.spikes, 1) end
     f.spikes[#f.spikes + 1] = { t = M.clock(), frameMs = frameMs, frames = copy }
-    M.event('spike', { frameMs = frameMs, ours = ours })
+    local top, topMs = nil, 0
+    for name, ms in pairs(snap) do if name ~= 'debug' and ms > topMs then top, topMs = name, ms end end
+    if M.spikeEvents < M.SPIKE_EVENTS_MAX then
+      M.spikeEvents = M.spikeEvents + 1
+      M.event('spike', { frameMs = frameMs, ours = ours, top = top, topMs = topMs })
+    end
   end
+  M.perfFrame(frameMs, ours, snap, dt)
   acc1, acc10 = acc1 + (dt or 0), acc10 + (dt or 0)
   if acc1 >= 1 then
     for _, t in pairs(M.timers) do
@@ -152,6 +161,76 @@ end
 function M.reset()
   for k in pairs(M.timers) do M.timers[k] = nil end
   M.frame = { ms = 0, n = 0, history = {}, spikes = {} }
+  M.spikeEvents = 0
+  M.perf = nil
+end
+
+-- ---------------------------------------------------------------- perf summary (0.11.x)
+-- Owner 2026-12-06 sent a drive video with the whole picture stuttering (16-25 new frames a second, a long frame
+-- about every 0.2 s, some 100-200 ms freezes), and the log had nothing to say why: no frame times after loading.
+-- Now every PERF_S of play one 'perf' event: frame time p50 / p90 / p99 / max, how many frames took over 1.5 x
+-- the median (the ones a player sees as a stutter), our share, the modules with the largest max and their mean,
+-- Lua memory and the garbage collections that freed over 1 MB at once and, for the long frames, which of our modules was the largest.
+-- About 30 events in 5 minutes; nothing per frame is written.
+M.PERF_S = 10
+M.SPIKE_EVENTS_MAX = 400
+M.spikeEvents = 0
+function M.perfFrame(frameMs, ours, snap, dt)
+  local P = M.perf
+  if not P then P = { t = 0, ms = {}, tops = {}, ours = 0, oursMax = 0, mods = {}, gc = 0, gcMB = 0 }; M.perf = P end
+  if not frameMs or frameMs <= 0 then return end
+  -- Lua memory: a drop of over 1 MB since the last frame is a garbage collection step that freed it
+  local mem = collectgarbage and collectgarbage('count') or 0
+  if P.mem and mem < P.mem - 1024 then P.gc, P.gcMB = P.gc + 1, P.gcMB + (P.mem - mem) / 1024 end
+  P.mem = mem
+  local n = #P.ms + 1
+  P.ms[n] = frameMs
+  P.ours, P.oursMax = P.ours + ours, math.max(P.oursMax, ours)
+  for name, ms in pairs(snap) do
+    if name ~= 'debug' then
+      local m = P.mods[name]
+      if not m then m = { s = 0, mx = 0 }; P.mods[name] = m end
+      m.s, m.mx = m.s + ms, math.max(m.mx, ms)
+    end
+  end
+  -- which module was largest in each frame (kept with the frame: judged against the median at the end)
+  local top, topMs = '-', 0
+  for name, ms in pairs(snap) do if name ~= 'debug' and ms > topMs then top, topMs = name, ms end end
+  P.tops[n] = top
+  P.t = P.t + (dt or 0)
+  if P.t < M.PERF_S then return end
+  local sorted = {}
+  for i = 1, n do sorted[i] = P.ms[i] end
+  table.sort(sorted)
+  local function q(p) return sorted[math.max(1, math.min(n, math.floor(p * n + 0.5)))] end
+  local p50 = q(0.5)
+  local long, longBy = 0, {}
+  for i = 1, n do
+    if P.ms[i] > 1.5 * p50 then
+      long = long + 1
+      local k = P.tops[i]
+      longBy[k] = (longBy[k] or 0) + 1
+    end
+  end
+  local mods = {}
+  for name, m in pairs(P.mods) do mods[#mods + 1] = { name, m.mx, m.s / n } end
+  table.sort(mods, function(a, b) return a[2] > b[2] end)
+  local top6 = {}
+  for i = 1, math.min(6, #mods) do
+    top6[i] = string.format('%s %.2f/%.2f', mods[i][1], mods[i][2], mods[i][3])   -- name max/mean ms
+  end
+  M.event('perf', { s = P.t, frames = n, fps = n / P.t, p50 = p50, p90 = q(0.9), p99 = q(0.99), max = sorted[n],
+    long = long, longBy = longBy, oursMean = P.ours / n, oursMax = P.oursMax, mods = top6,
+    luaMB = mem / 1024, gcDrops = P.gc, gcFreedMB = P.gcMB })
+  M.perf = { t = 0, ms = {}, tops = {}, ours = 0, oursMax = 0, mods = {}, gc = 0, gcMB = 0, mem = mem }
+end
+
+-- the loading screen is gone: the spike log starts again for the drive itself
+function M.driveStarts()
+  M.frame.spikes = {}
+  M.spikeEvents = 0
+  M.perf = nil
+  M.event('driveStart', {})
 end
 
 return M

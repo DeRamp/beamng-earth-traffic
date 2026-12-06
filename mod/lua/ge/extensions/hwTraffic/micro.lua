@@ -823,10 +823,14 @@ M.YAW_V_MIN = 2.0      -- m/s: below this the sideways rate turns the car less (
 M.YAW_K_MAX = 0.35     -- the most the lane-change yaw turns a car (about 19 degrees)
 function M.pose(ms, d, alpha)
   alpha = alpha or 1
-  if not config.t.smoothMotion then return M.poseLinear(ms, d, alpha) end
+  if not config.t.smoothMotion then return M.poseLinear(ms, d, math.max(0, math.min(1, alpha))) end
   local a = alpha
   local mdt = 1 / config.v.microHz
   local ds = d.s - d.sPrev
+  -- outside the step (main.drawClock: the player's time a little before this step or after it): carried on from the
+  -- step's start or end at the speed it had there, so the motion stays continuous
+  local ext = 0
+  if a < 0 then ext, a = a, 0 elseif a > 1 then ext, a = a - 1, 1 end
   -- along
   local c = 0
   if d.vPrev and not d.pinned and ds > 0 then
@@ -835,12 +839,19 @@ function M.pose(ms, d, alpha)
   end
   local sOff = ds * a + c * a * (1 - a)
   local sRate = ds + c * (1 - 2 * a)                               -- d s / d alpha
+  if ext ~= 0 then sOff = sOff + max(0, sRate) * ext end
   local s = d.sPrev + sOff - d.len / 2
   -- across
   local l0, l1 = d.latPrev, d.lat
   local dl = l1 - l0
   local lat, latRate
-  if d.latVPrev and d.latV and not d.pinned then
+  if ext ~= 0 and d.latVPrev and d.latV and not d.pinned then
+    -- (the same cubic's rate at the end it carries on from)
+    local m = (ext < 0 and d.latVPrev or d.latV) * mdt
+    local cap = max(3 * math.abs(dl), 0.02)
+    m = max(-cap, min(cap, m))
+    lat, latRate = (ext < 0 and l0 or l1) + m * ext, m
+  elseif d.latVPrev and d.latV and not d.pinned then
     local cap = max(3 * math.abs(dl), 0.02)
     local m0 = max(-cap, min(cap, d.latVPrev * mdt))
     local m1 = max(-cap, min(cap, d.latV * mdt))
@@ -849,6 +860,7 @@ function M.pose(ms, d, alpha)
     latRate = (6 * a2 - 6 * a) * l0 + (3 * a2 - 4 * a + 1) * m0 + (-6 * a2 + 6 * a) * l1 + (3 * a2 - 2 * a) * m1
   else
     lat = l0 + dl * a
+    if ext ~= 0 then lat = lat + dl * ext end
   end
   local cw = ms.cw
   local gl, kl = lanefix.mapK(cw, s, lat)

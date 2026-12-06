@@ -339,6 +339,8 @@ M.t = {
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
   smoothMotion = true,           -- model cars move on smooth curves between model steps, round the line's corners
                                  -- (micro.pose); off = 0.11.0's straight lines and sharp corners
+  drawPreRender = true,          -- model cars are placed in onPreRender (after the frame's physics); off = in onUpdate
+  playerClock = true,            -- ... at the time of the player's car (main.drawClock); off = the model's own time
   modelTilt = true,              -- model cars pitch and roll with the ground under their wheels (ground.carTilt);
                                  -- off = drawn level as in 0.11.0
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
