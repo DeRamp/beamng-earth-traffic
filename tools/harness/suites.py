@@ -1484,17 +1484,21 @@ _REACH = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reach_pr
 AK2_FAIRBANKS = {'lat': 64.8205, 'lon': -147.6941, 's': 'here', 'cw': None, 'hour': 12.5, 'us': True}
 
 
-def reach_steps(tag, base=6, asked=18, every=10):
+def reach_steps(tag, base=6, asked=18, every=10, ai=False):
+    # ai: the game's own AI drives (traffic mode on Earth's graph), not our autopilot, which needs a corridor: on AK-2
+    # (diag-reach-quick 2026-12-06) the 416 m estimated corridor ended under it and the car stopped "off corridor"
+    go = ([{'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100}]
+          if ai else [{'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True}])
     steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtReach', nil) return true", 'timeout': 30},
-             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'base'},
-             {'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True}]
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'base'}] + go
     for k in range(base):
         steps += [{'sleep': every}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'sample'), 'timeout': 60, 'save': f'reach_{tag}_b{k:02d}'}]
     steps += [{'mark': 'routes'}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'request'), 'timeout': 60, 'save': f'reach_{tag}_req'}]
     for k in range(asked):
         steps += [{'sleep': every}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'sample'), 'timeout': 60, 'save': f'reach_{tag}_r{k:02d}'}]
     return steps + [{'do': 'lua', 'code': _REACH.replace('@ACTION@', 'stop'), 'timeout': 60, 'save': f'reach_{tag}_stop'},
-                    {'do': 'autopilot', 'on': False}, {'do': 'perf', 'on': False}, {'mark': 'end'}]
+                    {'do': 'drive', 'mode': 'stop'} if ai else {'do': 'autopilot', 'on': False},
+                    {'do': 'perf', 'on': False}, {'mark': 'end'}]
 
 
 SUITES['diag-reach-ak2'] = {
@@ -1509,5 +1513,5 @@ SUITES['diag-reach-i405'] = {
 # only, then 60 s with the routes requested. One Earth launch plus about 2 minutes of driving.
 SUITES['diag-reach-quick'] = {
     'earth': True,
-    'steps': earth_start(**AK2_FAIRBANKS) + reach_steps('ak2q', base=3, asked=6),
+    'steps': earth_start(**AK2_FAIRBANKS) + reach_steps('ak2q', base=3, asked=6, ai=True),
 }
