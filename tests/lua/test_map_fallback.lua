@@ -558,6 +558,19 @@ function S.grow_pairs_lines_by_direction()
   local near = cor2(-7, 3, 2400, -400)
   local j3, _, lost3 = mapstream.prepare(old, W, near, -2, 1000, 'B')
   T.ok(not j3 and not lost3, 'a near line is not lost')
+  -- the player's line pairs, the other does not (its new line went another way): the player's grows on, the other
+  -- stays as it was (AK-2 autopilot run 2026-12-06: "B: lines part 300 m along", nothing grew for 110 s)
+  local split = cor2(2, -40, -400, 2400)
+  local j4, why4 = mapstream.prepare(old, W, split, 2, 1000, 'A')
+  T.ok(j4 and j4.kept, 'grows with B kept: ' .. tostring(why4))
+  if j4 then
+    T.ok(j4.cways.A.spec.chain.s1 > old.cways.A.spec.chain.s1, 'A reaches further')
+    T.eq(j4.cways.B.spec.chain.s1, old.cways.B.spec.chain.s1, 'B as it was')
+    T.eq(j4.cways.B.line.length, old.cways.B.line.length, 'same line')
+  end
+  -- but never the player's own
+  local j5 = mapstream.prepare(old, W, split, -2, 1000, 'B')
+  T.ok(not j5, 'the player\'s carriageway must line up')
 end
 
 -- Aidan 2026-12-06 ("a better indicator than speed limit"): a two-way trunk road (the Trans-Canada across northern

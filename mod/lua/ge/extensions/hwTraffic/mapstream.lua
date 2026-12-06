@@ -174,7 +174,8 @@ function M.prepare(cor, W, ncor, px, py, playerId)
   -- the player's carriageway first: whether the player is still on the corridor's road is the question that matters most
   if cor.cways[playerId] then ids[1] = playerId end
   for _, id in ipairs(cor.order) do if id ~= playerId then ids[#ids + 1] = id end end
-  for _, id in ipairs(ids) do
+  -- one carriageway lined up with its new line: ncw, cw, o (old chain), n (new chain), L; or nil, why, lost
+  local function plan(id)
     local cw = cor.cways[id]
     local nw, gap = pairOf(cw, ncor, px, py)
     if not nw or taken[nw] then
@@ -196,23 +197,41 @@ function M.prepare(cor, W, ncor, px, py, playerId)
     ncw.spec.chain = { id = o.id, s0 = s0, s1 = s0 + L }
     local n = ncw.spec.chain
     if min(o.s1, n.s1) - max(o.s0, n.s0) < M.MIN_M then return nil, id .. ': too little overlap' end
-    job.cways[id] = ncw
-    -- the new road downstream (past the old end) and upstream (before the old start), each warmed with pad of the
-    -- known road next to it, as stream.prepare does
-    if n.s1 > o.s1 + 1 then
-      local tm = tempModel(ncw, max(0, o.s1 - pad - n.s0), L, cw, W, #job.temps)
-      if tm then
-        tm.side, tm.splice = 'down', o.s1
-        local h = model.hour(W)
-        local i = clamp(floor((tm.a - o.s0) / (o.s1 - o.s0) * cw.cells.n) + 1, 1, cw.cells.n)
-        local fT = stream.meanFlowInto(tm.W, tm.cw, 1, h)
-        if fT > 1e-6 then tm.W.dayFactor = W.dayFactor * clamp(stream.meanFlowInto(W, cw, i, h) / fT, 0.5, 2) end
-        job.temps[#job.temps + 1] = tm
+    return ncw, cw, o, n, L
+  end
+  for _, id in ipairs(ids) do
+    local ncw, cw, o, n, L = plan(id)
+    if not ncw then
+      local why, lost = cw, o
+      -- another carriageway than the player's that does not line up (the opposite route chain took another branch,
+      -- AK-2 autopilot run 2026-12-06: "B: lines part 300 m along", then the whole corridor never grew again): it
+      -- stays as it is, the player's own grows on
+      if id == playerId or not job.cways[playerId] then return nil, why, lost end
+      local old = cor.cways[id]
+      local keep = cutCw(old, 0, old.line.length, old)
+      if not keep then return nil, why end
+      keep.spec.chain = { id = old.spec.chain.id, s0 = old.spec.chain.s0, s1 = old.spec.chain.s1 }
+      job.cways[id], job.kept = keep, (job.kept and job.kept .. ', ' or '') .. why
+      M.stats.kept = (M.stats.kept or 0) + 1
+    else
+      job.cways[id] = ncw
+      -- the new road downstream (past the old end) and upstream (before the old start), each warmed with pad of the
+      -- known road next to it, as stream.prepare does
+      if n.s1 > o.s1 + 1 then
+        local tm = tempModel(ncw, max(0, o.s1 - pad - n.s0), L, cw, W, #job.temps)
+        if tm then
+          tm.side, tm.splice = 'down', o.s1
+          local h = model.hour(W)
+          local i = clamp(floor((tm.a - o.s0) / (o.s1 - o.s0) * cw.cells.n) + 1, 1, cw.cells.n)
+          local fT = stream.meanFlowInto(tm.W, tm.cw, 1, h)
+          if fT > 1e-6 then tm.W.dayFactor = W.dayFactor * clamp(stream.meanFlowInto(W, cw, i, h) / fT, 0.5, 2) end
+          job.temps[#job.temps + 1] = tm
+        end
       end
-    end
-    if n.s0 < o.s0 - 1 then
-      local tm = tempModel(ncw, 0, min(L, o.s0 + pad - n.s0), cw, W, #job.temps)
-      if tm then tm.side, tm.splice = 'up', o.s0; job.temps[#job.temps + 1] = tm end
+      if n.s0 < o.s0 - 1 then
+        local tm = tempModel(ncw, 0, min(L, o.s0 + pad - n.s0), cw, W, #job.temps)
+        if tm then tm.side, tm.splice = 'up', o.s0; job.temps[#job.temps + 1] = tm end
+      end
     end
   end
   local first = job.cways[cor.order[1]].spec.chain
