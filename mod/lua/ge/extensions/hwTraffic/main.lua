@@ -1256,7 +1256,7 @@ end
 -- uiState: everything the three cards show, as plain tables (sent to the Vue cards as JSON).
 local UI_SETTINGS = {
   -- key = { table, field, kind, min, max }
-  realSlots = { 'v', 'realSlots', 'int', 1, 10, preset = true },
+  realSlots = { 'v', 'realSlots', 'int', config.MIN_SLOTS, 10, preset = true },   -- below 5 lets the player reach a model
   standby = { 'v', 'standby', 'int', 0, 4, preset = true },
   poolSize = { 'v', 'poolSize', 'int', 11, 40 },
   puppetRange_m = { 'v', 'puppetRange_m', 'num', 150, 600 },

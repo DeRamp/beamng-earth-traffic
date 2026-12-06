@@ -54,12 +54,14 @@ window's **Data** tab shows the source and quality grade of the road you are on.
 ## 2c. The Traffic tab in the ESC menu, and turning the mod off
 
 Press **ESC**: the pause menu has a **Traffic** tab (0.6, BeamNG 0.40.6 or newer). Its three pages are
-**Traffic** (the on/off switch, status, and the pool of real cars by kind with a *Respawn pool* button),
-**Performance** (detail preset, automatic trimming to a frame-rate target, number of real cars, pool size, how far
-moving distant cars are drawn) and **Debug** (debug mode with the debug window, the traffic map and world overlays,
-car matching switches and swap statistics; with debug mode off none of the debug tools run at all). Every change is saved at once.
+**Traffic** (the on/off switch, Quality preset Low/Medium/High/Ultra, *Draw less when FPS drops*, game traffic on
+other roads, BeamNG.Earth's distant lights, bug reports and stats), **Advanced** (the numbers behind the preset:
+physics cars, distant traffic, the FPS target, the car pool with a *Respawn pool* button, and what is drawn now) and
+**Debug** (debug mode with the debug window, the traffic map and labels on cars, car matching switches and swap
+statistics; with debug mode off none of the debug tools run at all). Every change is saved at once; changing a number
+on Advanced makes the preset Custom, and picking a preset again resets them.
 
-Turning the mod on spawns the mod's own pool of real cars (17 by default, 11 to 40 on the Performance page: every kind the mod draws, a semi with its
+Turning the mod on spawns the mod's own pool of real cars (17 by default, 11 to 40 on the Advanced page: every kind the mod draws, a semi with its
 trailer included) once you are on a highway; turning it off deletes them and gives the game's own traffic back.
 
 You can also add the **Traffic: On/Off** app from the UI apps menu. Clicking it turns the mod off completely (the game's own

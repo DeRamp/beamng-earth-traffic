@@ -70,10 +70,11 @@ function S.main_runs_on_fake_engine()
     T.ok(f, 'card file exists: ' .. b.componentName)
     if f then f:close() end
   end
-  T.eq(nb, 3, 'Traffic, Performance, Debug')
+  T.eq(nb, 3, 'Traffic, Advanced, Debug')
   local st = main.uiState()
   T.ok(st.enabled and st.pool and st.values.realSlots == 5 and st.preset == 'Medium', 'uiState for the cards')
   T.eq(main.uiSet('realSlots', 25).values.realSlots, 10, 'real cars clamped to 10')
+  T.eq(main.uiSet('realSlots', 2).values.realSlots, config.MIN_SLOTS, 'physics cars never below the 5 floor')
   main.uiSet('realSlots', 10)
   T.eq(main.uiSet('puppetCap', 80).values.puppetCap, 80, 'max LOD 1 models set')
   T.eq(main.uiState().preset, 'Custom', 'preset shows Custom after a hand change')
