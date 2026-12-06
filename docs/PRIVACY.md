@@ -36,10 +36,26 @@ Every message is also saved word for word in `settings/hwTraffic/logs/stats_sent
 
 Stats are kept 12 months. There is no "delete my stats": they carry no name to look them up by.
 
+## Bridge, rail, or tunnel spot reports
+
+Choosing the **Bridge, rail or tunnel issue** category in **Ctrl + Alt + B** sends a separate spot report instead of a
+traffic bug report:
+
+- **Sent via the Traffic helper:** your scrubbed GPS position (lat/lon/altitude), heading, speed, anchor id, camera
+  pose, nearest traffic/road context, scrubbed JPEG screenshot (EXIF/IPTC/XMP stripped), mod versions, and whether the
+  optional BeamNG.Earth Bridge Fixes addon is installed/active (`bridgeFixesInstalled`, `bridgeFixesState`,
+  `bridgeFixesVersion` -- booleans and version only, no local file paths). Mod logs are not attached.
+- **Where it goes:** forwarded by the Traffic helper over HTTPS to the BeamNG.Earth Bridge Report Collector
+  (`https://beamng-earth-bridge-rail-fixes.yourlocalpcgamer.workers.dev/report`), which creates an issue on
+  `CodeWMLandfill/BeamNG-Earth-Bridge-Rail-Fixes` (when Bridge Fixes is installed) or
+  `CodeWMLandfill/BeamNG-Earth-Base-Bridge-Reports` (for base BeamNG.Earth comparisons).
+- **Without the helper:** **Send** opens a prefilled GitHub issue form on the corresponding repository in your browser.
+
 ## Where it goes
 
 Reports and stats go through the **Traffic helper**, a small program that runs beside the game in BeamNG.Earth,
-to a Cloudflare server run by DeRamp (shared with Earth Rally). Your IP address reaches the server with each message,
+to a Cloudflare server run by DeRamp (shared with Earth Rally), except **Bridge, rail or tunnel issue** reports which go
+to the BeamNG.Earth Bridge Report Collector above. Your IP address reaches the server with each message,
 as with any internet request. The server never reads or stores it, and request logs are off.
 
 Without the helper, **Send** opens a prefilled GitHub form in your browser instead, and stats stay on your PC.

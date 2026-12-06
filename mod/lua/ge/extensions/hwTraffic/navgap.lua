@@ -90,4 +90,140 @@ function M.first(cw, s0, s1)
   return nil
 end
 
+local function resolveOutNode(nodes, e)
+  if e.outNode then return e.outNode end
+  local a = e.inNode and nodes[e.inNode]
+  if not (a and type(a.links) == 'table') then return nil end
+  for nb, link in pairs(a.links) do
+    if link == e then return nb end
+  end
+  return nil
+end
+
+local function edgeEnds(nodes, e, fallbackIn, fallbackOut)
+  local ip, op = e and e.inPos, e and e.outPos
+  local inId = e and e.inNode or fallbackIn
+  local outId = (e and resolveOutNode(nodes, e)) or fallbackOut
+  if not (ip and op) then
+    local na = inId and nodes[inId]
+    local nb = outId and nodes[outId]
+    ip = ip or (na and na.pos)
+    op = op or (nb and nb.pos)
+  end
+  if not (ip and op) then return nil end
+  local dx, dy = op.x - ip.x, op.y - ip.y
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 0.05 then return nil end
+  return ip.x, ip.y, op.x, op.y, dx / len, dy / len, len, inId, outId
+end
+
+function M.sameWayCount(lanes, alongOut)
+  if type(lanes) ~= 'string' then return 1 end
+  local ch = alongOut and '%+' or '%-'
+  local _, n = lanes:gsub(ch, '')
+  return n
+end
+
+-- Pure: true when at least `minRunwayM` of connected drivable edges continue forward from `(cx, cy)`
+-- along `startEdge` in direction `alongOut`. Prevents binds from materializing onto dead-end cut stubs.
+function M.hasConnectedRunway(nodes, startEdge, cx, cy, alongOut, minRunwayM)
+  minRunwayM = tonumber(minRunwayM) or 200
+  if minRunwayM <= 0 then return true end
+  if type(nodes) ~= 'table' or type(startEdge) ~= 'table' then return false end
+  if startEdge.oneWay and not alongOut then return false end
+  if type(startEdge.lanes) == 'string' and M.sameWayCount(startEdge.lanes, alongOut) < 1 then return false end
+  local ix, iy, ox, oy, ex, ey, _, sInId, sOutId = edgeEnds(nodes, startEdge)
+  if not ix then return false end
+  local destx, desty, curHx, curHy, destName
+  if alongOut then
+    destx, desty, curHx, curHy, destName = ox, oy, ex, ey, sOutId
+  else
+    destx, desty, curHx, curHy, destName = ix, iy, -ex, -ey, sInId
+  end
+  local acc = math.sqrt((destx - cx) ^ 2 + (desty - cy) ^ 2)
+  if acc >= minRunwayM then return true end
+  local visited = { [startEdge] = true }
+  local steps = 0
+  while destName and acc < minRunwayM and steps < 24 do
+    steps = steps + 1
+    local nd = nodes[destName]
+    if not (nd and type(nd.links) == 'table') then break end
+    local bestE, bestDot, bestLen, bestHx, bestHy, bestDest = nil, 0.5, 0, 0, 0, nil
+    for otherId, e2 in pairs(nd.links) do
+      if not visited[e2] then
+        local _, _, _, _, nex, ney, nel, inId, outId = edgeEnds(nodes, e2, destName, otherId)
+        if nex then
+          local toward2 = (inId and inId == destName) or (not inId and true)
+          if not (e2.oneWay and not toward2)
+              and (type(e2.lanes) ~= 'string' or M.sameWayCount(e2.lanes, toward2) >= 1) then
+            local hx2, hy2 = nex, ney
+            if not toward2 then hx2, hy2 = -nex, -ney end
+            local cdot = hx2 * curHx + hy2 * curHy
+            if cdot > bestDot then
+              bestE, bestDot, bestLen = e2, cdot, nel
+              bestHx, bestHy = hx2, hy2
+              bestDest = toward2 and (outId or otherId) or inId
+            end
+          end
+        end
+      end
+    end
+    if not bestE then break end
+    visited[bestE] = true
+    acc = acc + bestLen
+    curHx, curHy, destName = bestHx, bestHy, bestDest
+  end
+  return acc >= minRunwayM
+end
+
+-- Check both corridor length and connected game road-graph runway ahead of `s` on `cw`.
+-- Returns true when safe (or when no road graph is present); false, reason on a dead-end cut stub.
+function M.hasRunwayAt(cw, s, minRunwayM, mapData, closestFn)
+  minRunwayM = tonumber(minRunwayM) or 200
+  if minRunwayM <= 0 then return true end
+  local corridor = require('hwTraffic/corridor')
+  if not corridor.hasRunway(cw, s, minRunwayM) then return false, 'corridor end' end
+  local mp = rawget(_G, 'map')
+  local m = mapData
+  if not m and mp and type(mp.getMap) == 'function' then
+    local ok, got = pcall(mp.getMap)
+    if ok then m = got end
+  end
+  if not (m and type(m.nodes) == 'table' and next(m.nodes) ~= nil) then return true end
+  local geo = require('hwTraffic/geo')
+  local x, y, z, dx, dy = geo.sample(cw.line, s, 0)
+  if not x then return false, 'no sample' end
+  local zr = require('hwTraffic/ground').at(cw, s) or z
+  local n1, n2
+  if closestFn then
+    n1, n2 = closestFn(x, y, zr + 1)
+  elseif mp and type(mp.findClosestRoad) == 'function' then
+    local ok, a, b = pcall(mp.findClosestRoad, vec3(x, y, zr + 1))
+    if ok then n1, n2 = a, b end
+  else
+    return true
+  end
+  if not (n1 and n2) then return false, 'dead-end cut' end
+  local a, b = m.nodes[n1], m.nodes[n2]
+  local e = a and b and ((a.links and a.links[n2]) or (b.links and b.links[n1]))
+  if not e then return false, 'dead-end cut' end
+  local inId = e.inNode or n1
+  local outId = resolveOutNode(m.nodes, e) or (inId == n1 and n2 or n1)
+  local inNode, outNode = m.nodes[inId], m.nodes[outId]
+  if not (inNode and outNode and inNode.pos and outNode.pos) then return false, 'dead-end cut' end
+  local ex, ey = outNode.pos.x - inNode.pos.x, outNode.pos.y - inNode.pos.y
+  local el = math.sqrt(ex * ex + ey * ey)
+  if el < 0.05 then return false, 'dead-end cut' end
+  local t = math.max(0, math.min(1, ((x - inNode.pos.x) * ex + (y - inNode.pos.y) * ey) / (el * el)))
+  local px, py = inNode.pos.x + t * ex - x, inNode.pos.y + t * ey - y
+  if math.sqrt(px * px + py * py) > 25 then return true end
+  local dot = (ex * dx + ey * dy) / el
+  if math.abs(dot) < 0.5 then return true end
+  local alongOut = dot >= 0
+  if not M.hasConnectedRunway(m.nodes, e, x, y, alongOut, minRunwayM) then
+    return false, 'dead-end cut'
+  end
+  return true
+end
+
 return M

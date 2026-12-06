@@ -52,7 +52,12 @@ M.v = {
   realSideGap_m = 0.6,            -- ... and this much beside it
   forcedSideGap_m = 0.3,          -- ... a forced swap this much beside it (the player included)
   forcedSpacing_m = 1.0,          -- ... a forced swap (the player about to touch the car) only this much (0.9.3; 0.5 until the I-5 jam run)
-  hiddenDist_m = 30,              -- a swap farther than this counts as hidden
+  hiddenDist_m = 30,              -- a swap-in farther than this counts as hidden
+  sightBubble_m = 85,             -- 85 m surround bubble guarding bound cars from mid-view demotion
+  sightGrace_s = 2.5,             -- 2.5 s camera-glance grace before demoting a bound car that left sight
+  sightMaxDist_m = 450,           -- camera-cone guard distance for bound cars
+  bindRunway_m = 200,             -- connected forward road-graph runway required for ahead binds
+  oncomingRunway_m = 220,         -- connected runway required for opposing / undivided binds
   incumbentBonus_s = 0.3,
   -- priority of a soft body / urgency of a model car (tiers.worldReach, round 2 2026-12-04): the time until the padded
   -- boxes of the player and the car meet, from both velocities, the player able to steer toward it and to pull away

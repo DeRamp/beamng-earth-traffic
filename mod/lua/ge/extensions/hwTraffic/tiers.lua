@@ -133,6 +133,27 @@ local function view(cam, x, y, z)
 end
 M.view = view
 
+-- Camera-cone FOV + 85 m surround bubble + 2.5 s camera-glance grace sight shield
+-- guarding bound real cars from mid-view demotion or fadeout.
+function M.sightShielded(c, cam, x, y, z, now, maxDistM, bubbleM, graceS)
+  if not (cam and x) then return false end
+  local v = config.v
+  bubbleM = bubbleM or v.sightBubble_m or 85
+  maxDistM = maxDistM or v.sightMaxDist_m or 450
+  graceS = graceS or v.sightGrace_s or 2.5
+  local inView, d = view(cam, x, y, z)
+  if inView and d <= maxDistM and c and now then
+    c.sightAt = now
+  end
+  if d <= bubbleM or (inView and d <= maxDistM) then
+    return true
+  end
+  if c and c.sightAt and now and (now - c.sightAt) < graceS then
+    return true
+  end
+  return false
+end
+
 -- Oriented boxes overlap (2D, padded): car a {x,y,dx,dy,len,width}, b same. Separating axis test.
 function M.overlap(a, b, pad, padSide)
   pad = pad or 0
@@ -549,14 +570,18 @@ function M.update(T, ctx)
   local slotCap = math.min(v.realSlots, ctx.slotCap or v.realSlots)
   -- a gap in the game's road graph just ahead (navgap.lua): the game AI cannot drive there, the model can
   local gapNear = ctx.gapNear or function() return nil end
+  local cutNear = ctx.cutNear or function() return false end
   -- 2026-12-04 drive (I-80 UT, "is the blue car a model?"): a car 1.5 m from the player stayed a model because of a
   -- gap ahead of it. A car that must be real (bubble, guard) is held back only by a gap right in front of it
   -- (gapMust_m); others by any gap within gapAhead_m
   local blocked = {}
   for _, c in ipairs(cands) do
+    local isUrgent = c.bubble and M.worldReach(c, ctx, c.cwId) < v.gapOverride_s
     if gapNear(c, c.bubble and v.gapMust_m or v.gapAhead_m) then
       -- the hard rule wins over a road-graph gap: a car the player reaches within gapOverride_s is swapped anyway
-      if not (c.bubble and M.worldReach(c, ctx, c.cwId) < v.gapOverride_s) then blocked[c] = true end
+      if not isUrgent then blocked[c] = true end
+    elseif not isUrgent and not c.bubble and cutNear(c, v.bindRunway_m or 200) then
+      blocked[c] = true
     end
   end
   for _, c in ipairs(cands) do
@@ -569,12 +594,18 @@ function M.update(T, ctx)
   for c in pairs(want) do if c.tier ~= 'real' then waiting = waiting + 1 end end
   local spare = waiting < (ctx.freeSlots or 0) + 1 and slotCap - (T.nReal or 0) >= 1
   T.spare = spare
-  -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and at a hidden moment unless far
-  -- in reach time), or cars that left the carriageway
+  -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and outside the sight shield
+  -- unless far in reach time), or cars that left the carriageway
   local nReal = 0
   for c in pairs(T.real) do
     nReal = nReal + 1
     c.yieldTo = nil
+    local shielded = false
+    if ctx.cam and ctx.posOf then
+      local sx, sy, sz = ctx.posOf(c, p and p.cw or c.cwId)
+      if sx then shielded = M.sightShielded(c, ctx.cam, sx, sy, sz + 0.8, now) end
+    end
+    c.sightShielded = shielded or nil
     if not tg.noDemotions and not tg.freezeTiers and not keepWreck(c, p) then
       local resident = now - (c.realSince or now) >= v.minResidency_s
       local guarded = (c.guardUntil or -huge) > now and not c.removed
@@ -592,11 +623,7 @@ function M.update(T, ctx)
       elseif resident and not want[c] and not c.bubble and (c.reachT or huge) * (c.pref or 1) > v.demoteAt_s
         and not (spare and pc and abs(c.s - pc.s) < ((c.s - pc.s) * (pm and pm.sign or 1) >= 0 and v.spareKeepAhead_m
           or v.spareKeepBehind_m)) then
-        local hidden = true
-        if ctx.cam and ctx.posOf then
-          local x, y, z = ctx.posOf(c, p.cw)
-          if x then local inView, d = view(ctx.cam, x, y, z + 0.8); hidden = (not inView) or d > v.hiddenDist_m end
-        end
+        local hidden = not shielded
         -- 2026-12-04 jam runs: reach wobbles in a queue (11.7 s, then 3.5 s two seconds later): a car is sent back for
         -- 'far' only once it has stayed far for farHold_s
         c.farSince = c.farSince or now
@@ -690,11 +717,12 @@ function M.update(T, ctx)
         -- Priorities are the box reach alone (contrarian on the round 2 plan #1: the lane reach is 0 for every car
         -- beside him in the next lane, so a min with it kept them all). A soft body swapped in less than
         -- minResidency_s ago goes only for a car reached clearly sooner (2 x the margin: no churn).
-        local worst, wk = nil, -huge
+        local worst, wk, wShield = nil, -huge, true
         local ck = wr
         for r in pairs(T.real) do
           if not demoting[r] and r ~= c then
             local k
+            local sh = false
             if must then
               local rk = M.worldReach(r, ctx, r.cwId)
               local young = now - (r.realSince or -huge) < v.minResidency_s
@@ -709,9 +737,20 @@ function M.update(T, ctx)
                 k = rk
               end
             elseif not r.bubble and not keepWreck(r, p) and now - (r.realSince or now) >= v.displaceResidency_s then
-              k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
+              local rInView = false
+              if r.sightShielded and ctx.cam and ctx.posOf then
+                local rx, ry, rz = ctx.posOf(r, p and p.cw or r.cwId)
+                if rx then rInView = view(ctx.cam, rx, ry, rz + 0.8) end
+              end
+              if not rInView then
+                sh = r.sightShielded and true or false
+                k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
+              end
             end
-            if k and k > wk then worst, wk = r, k end
+            if k and k > -huge and ((must and k > wk)
+              or (not must and ((not sh and wShield) or (sh == wShield and k > wk)))) then
+              worst, wk, wShield = r, k, sh
+            end
           end
         end
         if worst and wk > -huge then
@@ -832,11 +871,14 @@ M.RETRY_BLOCKED_S = 0.3
 function M.onPromoteFailed(T, c, why, now)
   c.promoting = nil
   c.bindFailAt = now
-  if why and tostring(why):find('blocked', 1, true) and now then c.retryAt = now + M.RETRY_BLOCKED_S end
+  local sWhy = why and tostring(why) or ''
+  if (sWhy:find('blocked', 1, true) or sWhy:find('dead-end', 1, true)) and now then
+    c.retryAt = now + M.RETRY_BLOCKED_S
+  end
 end
 function M.onDemoted(T, c, now)
   T.real[c] = nil
-  c.pinned, c.realSince, c.vid = false, nil, nil
+  c.pinned, c.realSince, c.vid, c.sightAt, c.sightShielded = false, nil, nil, nil, nil
   c.tier = 'micro'
   c.demotedAt = now
   T.stats.demotions = T.stats.demotions + 1
