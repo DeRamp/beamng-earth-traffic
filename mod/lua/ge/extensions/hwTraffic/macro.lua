@@ -198,7 +198,15 @@ function M.step(st, dt, demand)
     end
     local q = min(c.vf[i] * k[i], fl[i + 1])
     st.q[i] = q
-    st.v[i] = k[i] > 1e-6 and min(c.vf[i], max(0.5, fl[i + 1] / k[i])) or c.vf[i]
+    -- (in game 2026-12-07, owner: "my side 1 car, the oncoming 7+"): the flux out of cell wa-1 and out of cell wb is
+    -- the micro model's whole cars this step (0, 1, 2 ...), so flux / k read 0.5 m/s in every step no car crossed.
+    -- The window took its entry speed (insertArrivals) and the speed of a cell it grew onto (spawnCell) from there:
+    -- cars were put on the road at 2 km/h and a crawling platoon formed at the window's upstream edge, behind the
+    -- player on his side and in front of him on the oncoming side, while cell wa-1 banked a phantom queue. Those
+    -- two cells take the speed their density sends at (the diagram's demand speed) instead.
+    local edge = wa and wb and (i == wa - 1 or i == wb)
+    local fOut = edge and M.send(st, i) or fl[i + 1]
+    st.v[i] = k[i] > 1e-6 and min(c.vf[i], max(0.5, fOut / k[i])) or c.vf[i]
   end
   st.totalOut = st.totalOut + fl[n + 1] * dt
   for jo in pairs(offOut) do st.totalOut = st.totalOut + (offOut[jo] or 0) * dt; offOut[jo] = 0 end
