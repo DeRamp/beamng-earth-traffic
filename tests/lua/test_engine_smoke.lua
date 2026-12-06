@@ -72,7 +72,7 @@ function S.main_runs_on_fake_engine()
   end
   T.eq(nb, 3, 'Traffic, Performance, Debug')
   local st = main.uiState()
-  T.ok(st.enabled and st.pool and st.values.realSlots == 10, 'uiState for the cards')
+  T.ok(st.enabled and st.pool and st.values.realSlots == 5 and st.preset == 'Medium', 'uiState for the cards')
   T.eq(main.uiSet('realSlots', 25).values.realSlots, 10, 'real cars clamped to 10')
   main.uiSet('realSlots', 10)
   T.eq(main.uiSet('puppetCap', 80).values.puppetCap, 80, 'max LOD 1 models set')

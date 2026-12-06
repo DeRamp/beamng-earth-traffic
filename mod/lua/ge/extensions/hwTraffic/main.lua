@@ -1207,7 +1207,8 @@ function M.onExtensionLoaded()
   local saved = world.readJson(world.userPath('config.json'))
   if type(saved) == 'table' then
     if saved.modEnabled == false then config.modEnabled = false end
-    if saved.preset then config.applyPreset(saved.preset) end
+    local preset = config.savedPreset(saved)
+    if preset then config.applyPreset(preset) end
     -- 0.8: the pool default went from 17 to 24 (LOD 0 finds its exact soft body 85 % of the time instead of 58 %);
     -- a file saved before 0.8 (no version) that holds the old default takes the new one
     local old = saved.version == nil
@@ -1240,7 +1241,7 @@ function M.saveConfig(quiet)
   for k, v in pairs(config.v) do if D.v[k] ~= v then dv[k] = v end end
   for k, v in pairs(config.t) do if D.t[k] ~= v then dt[k] = v end end
   local ok = world.writeJson(world.userPath('config.json'),
-    { version = config.VERSION, modEnabled = config.modEnabled, preset = config.preset, v = dv, t = dt })
+    { version = config.VERSION, modEnabled = config.modEnabled, preset = config.preset, presetsV = config.PRESETS_V, v = dv, t = dt })
   if not quiet or not ok then msg(ok and 'settings saved' or 'could not save settings') end
 end
 
@@ -1248,8 +1249,8 @@ end
 -- uiState: everything the three cards show, as plain tables (sent to the Vue cards as JSON).
 local UI_SETTINGS = {
   -- key = { table, field, kind, min, max }
-  realSlots = { 'v', 'realSlots', 'int', 1, 10 },
-  standby = { 'v', 'standby', 'int', 0, 4 },
+  realSlots = { 'v', 'realSlots', 'int', 1, 10, preset = true },
+  standby = { 'v', 'standby', 'int', 0, 4, preset = true },
   poolSize = { 'v', 'poolSize', 'int', 11, 40 },
   puppetRange_m = { 'v', 'puppetRange_m', 'num', 150, 600 },
   puppetCap = { 'v', 'puppetCap', 'int', 10, 300, preset = true },
@@ -1271,8 +1272,8 @@ local UI_SETTINGS = {
   autoTakeover = { 't', 'autoTakeover', 'bool' },
   worldTraffic = { 't', 'worldTraffic', 'bool' },
   earthLights = { 't', 'earthLights', 'choice', { leave = true, ours = true, all = true } },
-  worldMax = { 'v', 'worldMax', 'int', 0, 10 },
-  worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10 },
+  worldMax = { 'v', 'worldMax', 'int', 0, 10, preset = true },
+  worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10, preset = true },
 }
 M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
@@ -1315,7 +1316,7 @@ function M.uiState()
       failed = nearbuild.lod1Stats.failed, shown = nearmodels.stats.farShown or 0 },
     pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
       failed = fleet.stats.failed, missing = missing },
-    preset = config.preset, presets = { 'Low', 'Medium', 'High' }, values = vals,
+    preset = config.preset, presets = config.PRESET_ORDER, values = vals,
     frameMs = S.frameMs or 0, autoScale = config.auto.scale,
     match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
       avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },

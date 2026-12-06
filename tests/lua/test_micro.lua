@@ -283,7 +283,7 @@ function S.puppet_budget_and_range()
   tiers.updatePuppets(Tt, { all = all, cam = { x = 4000, y = -5, z = 3, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 } })
   T.ok(Tt.nPuppets <= 50, 'Low preset caps puppets at 50: ' .. Tt.nPuppets)
   T.ok(Tt.puppetFarthest <= config.v.puppetRange_m + 1, 'puppet range: ' .. Tt.puppetFarthest)
-  config.applyPreset('High')
+  config.applyPreset(config.DEFAULT_PRESET)
 end
 
 -- Contrarian review 2 (2026-12-04) #6: the drawn heading came from the lateral rate of the current 5 Hz model step

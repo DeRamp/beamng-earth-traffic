@@ -19,7 +19,9 @@
         <BngButton v-for="p in state.presets" :key="p" :label="p + (state.preset === p ? ' (current)' : '')"
           :accent="state.preset === p ? ACCENTS.primary : undefined" @click="set('preset', p)" />
       </div>
-      <p class="hw-note">How many LOD 1 and LOD 2 cars are drawn and how far. Low suits a laptop or Steam Deck.</p>
+      <p class="hw-note">How many physics cars run near you, and how many LOD 0, LOD 1 and LOD 2 cars are drawn and how far.
+        Medium is the default. Low suits a laptop or Steam Deck; Ultra runs all 10 physics cars.
+        Fewer than 5 LOD Soft Body cars can let you bump into a model car.</p>
 
       <BngSwitch :modelValue="!!v.autoEnabled" @update:modelValue="x => set('autoEnabled', x)">
         Trim LOD 1 and LOD 2 automatically when the frame rate drops
@@ -40,6 +42,7 @@
         @change="x => set('worldNearHighway', num(x, 'worldNearHighway'))" />
       <p class="hw-note">
         Highway soft bodies and the game's traffic share 10 physics cars. On a highway the highway traffic comes first.
+        These start from the preset; changing one makes the preset Custom.
       </p>
 
       <BngSlider :min="11" :max="40" :step="1" :modelValue="v.poolSize" @update:modelValue="x => (last['poolSize'] = x)"
