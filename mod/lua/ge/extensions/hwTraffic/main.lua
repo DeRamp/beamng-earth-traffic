@@ -7,6 +7,7 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
+local uiplay = require('hwTraffic/uiplay')
 local tdscompat = require('hwTraffic/tdscompat')
 local earthlights = require('hwTraffic/earthlights')
 local lampglow = require('hwTraffic/lampglow')
@@ -1172,6 +1173,7 @@ local function coverEnd(why)
   nearbuild.boostMs = nil
   local gs = rawget(_G, 'core_gamestate')
   if gs and gs.requestExitLoadingScreen then pcall(gs.requestExitLoadingScreen, COVER_TAG) end
+  uiplay.released(wall())   -- then back to the driving screen: nothing in the game does it (uiplay.lua)
   diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
   diag.event('poolCover', { why = S.cover.why, spawned = fleet.stats.spawned, s = wall() - S.cover.t0, ended = why })
   S.cover = nil
@@ -1208,6 +1210,9 @@ coverWork = function()
   end
   return false
 end
+
+-- the game's hook once the loading screen has faded out: after our cover, show the driving screen (uiplay.lua)
+function M.onLoadingScreenFadeout() pcall(uiplay.onFadeout) end
 
 -- only where there is road data (as before, a map without any never spawns the pool)
 function M.onPlayerCameraReady()
@@ -1339,6 +1344,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   diag.run('earthroads', earthroads.update, earthroads.BUDGET_MS)
   tryAutoLoad()
   pcall(earthcompat.update)
+  pcall(uiplay.update, wall())
   pcall(tdscompat.update)
   pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
   diag.run('usdata', followUS, t)
