@@ -357,8 +357,14 @@ local function mobil(ms, d, by)
           local le = laneEndAhead(ms, cur, d.s, 600)
           if cur == -1 then
             local r, _, z0, z1 = rampZone(ms.cw, d.s)
-            local m0 = max(z0, r.s)                                             -- (our merge node, ramp code 2 #1)
-            bias = 2 + 4 * max(0, (d.s - m0) / max(1, z1 - m0))               -- must merge
+            if r then
+              local m0 = max(z0, r.s)                                           -- (our merge node, ramp code 2 #1)
+              bias = 2 + 4 * max(0, (d.s - m0) / max(1, z1 - m0))             -- must merge
+            else
+              -- no ramp lane here any more (an estimated road traced again with other ramps, mapstream.lua): merge
+              -- now; the move step forces it in if it cannot
+              bias = 6
+            end
           elseif nl == -1 then
             bias = 5                                                            -- take the exit
           elseif blk then

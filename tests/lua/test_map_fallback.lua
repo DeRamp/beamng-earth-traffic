@@ -470,6 +470,96 @@ function S.estimated_road_grows_on_with_its_traffic()
   cleanup(main)
 end
 
+-- AK-2 game check (2026-12-06, PR 127): the corridor was traced with A the way the car faced, then the player drove
+-- the other way (on B). Every new trace has its A the player's own way, and the old A was matched to the new A by id:
+-- "A: lines 5.0 m apart", never grown again, unloaded at its end. Now each old carriageway is paired with the new line
+-- running its way at the player's place. And when the player's own road is no longer the corridor's (took the other
+-- branch), the corridor is traced again there instead of being kept until it unloads.
+function S.estimated_road_grows_on_for_a_player_on_b()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local mapstream = require('hwTraffic/mapstream')
+  cleanup(main)
+  local full = map.getMap()
+  local serial, centre, graph = 0, nil, nil
+  local function graphNow()
+    local y = E.player and E.player.pos.y or 3000
+    if not centre or math.abs(y - centre) > 200 then
+      centre, serial = y, serial + 1
+      local c = centre - 300                       -- Earth's centre leads the car (south here)
+      graph = earthGraphOf(full, serial, function(p) return math.abs(p.y - c) <= 1100 end)
+    end
+    return graph
+  end
+  S.gameMap = map
+  rawset(_G, 'map', clippedGame(3000, 500))
+  package.loaded['beamngEarth/navgraph'] = { graph = graphNow, rules = { rightHandDrive = false } }
+  earth(E, 64.0, -149.0)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 0)   -- standing, facing north: A runs north
+  run(E, main, 4)
+  noErrors()
+  local cor, W = main.S.cor, main.S.W
+  T.ok(cor and cor.cways.B, 'estimated corridor both ways: ' .. tostring(main.S.mapWhyLogged))
+  -- now on B, driving south along it
+  local B = cor.cways.B
+  local s = geo.project(B.line, 1.8, 3000)
+  local x, y, _, dx, dy = geo.sample(B.line, s, 0)
+  E.player.pos, E.player.dir, E.player.vel = vec3(x, y, 0.5), vec3(dx, dy, 0), vec3(dx * 30, dy * 30, 0)
+  local grown0 = mapstream.stats.grown
+  for _ = 1, 10 do
+    run(E, main, 5)
+    noErrors()
+    T.ok(main.S.cor == cor and main.S.W == W, string.format('the same corridor at y %.0f', E.player.pos.y))
+    T.eq(main.S.playerCw, 'B', 'on B at y ' .. math.floor(E.player.pos.y))
+  end
+  T.ok(mapstream.stats.grown - grown0 >= 2, 'grown on ' .. (mapstream.stats.grown - grown0) .. ' times: '
+    .. tostring(main.S.mapGrowWhy) .. ' / ' .. tostring(mapstream.stats.lastWhy))
+  local Bn = cor.cways.B
+  T.ok(Bn.line.length - main.S.player.s > 300, string.format('B ahead of the player: %.0f m', Bn.line.length - main.S.player.s))
+  T.eq(Bn.opposite, 'A', 'B still pairs with A')
+  T.eq(cor.cways.A.opposite, 'B', 'and A with B')
+  cleanup(main)
+end
+
+-- mapstream.prepare: lines paired by direction, not by id; the player's own line far from every new one is "lost"
+function S.grow_pairs_lines_by_direction()
+  local mapstream = require('hwTraffic/mapstream')
+  local corridor = require('hwTraffic/corridor')
+  local model = require('hwTraffic/model')
+  local function spec(id, x, y0, y1)
+    return { id = id, name = id, points = { { x, y0, 0 }, { x, (y0 + y1) / 2, 0 }, { x, y1, 0 } }, lanes = 2,
+      speed_kmh = 100, ramps = {}, demand = { aadt = 20000, tier = 4 } }
+  end
+  local function cor2(xA, xB, a0, a1)
+    local c = corridor.new('t', 'map')
+    local A, B = corridor.buildCarriageway(spec('A', xA, a0, a1)), corridor.buildCarriageway(spec('B', xB, a1, a0))
+    A.opposite, B.opposite = 'B', 'A'
+    corridor.add(c, A); corridor.add(c, B)
+    return c
+  end
+  local old = cor2(2, -2, 0, 2000)
+  T.ok(mapstream.snap(old), 'snapped')
+  local W = model.new(old, { hour = 12, dayType = 'weekday', seed = 3 })
+  -- the new trace from a player driving south: its A is the old B
+  local new = cor2(-2, 2, 2400, -400)
+  local job, why = mapstream.prepare(old, W, new, -2, 1000, 'B')
+  T.ok(job, 'paired: ' .. tostring(why))
+  if job then
+    T.eq(job.cways.A.id, 'A', 'old A keeps its id'); T.eq(job.cways.B.id, 'B', 'old B keeps its id')
+    T.ok(math.abs(job.cways.B.line.xs[1] + 2) < 0.01, 'old B on the line that runs its way')
+    T.eq(job.cways.B.opposite, 'A', 'B opposite A')
+  end
+  -- the player's line has nothing near it in the new trace: lost
+  local far = cor2(60, 56, 2400, -400)
+  local j2, why2, lost = mapstream.prepare(old, W, far, -2, 1000, 'B')
+  T.ok(not j2 and lost, 'lost: ' .. tostring(why2))
+  -- 5 m off is not lost (just not lined up)
+  local near = cor2(-7, 3, 2400, -400)
+  local j3, _, lost3 = mapstream.prepare(old, W, near, -2, 1000, 'B')
+  T.ok(not j3 and not lost3, 'a near line is not lost')
+end
+
 -- Aidan 2026-12-06 ("a better indicator than speed limit"): a two-way trunk road (the Trans-Canada across northern
 -- Ontario, the Yellowhead through Jasper: posted 90 km/h) gets traffic from 70 km/h; a primary road still needs 95,
 -- and a trunk road through town (60 km/h) gets nothing. The class comes from the link, else a registered source.

@@ -427,16 +427,26 @@ local function growMap(now, left)
   local ncor = p and corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
   if not ncor then return left >= M.MAP_END_M end
   if config.t.earthRoutes then M.extendRoutes(ncor) end
-  local job2, why = mapstream.prepare(S.cor, S.W, ncor, p.x, p.y)
+  local job2, why, lost = mapstream.prepare(S.cor, S.W, ncor, p.x, p.y, S.playerCw)
   if not job2 then
     if why ~= S.mapGrowWhy then S.mapGrowWhy = why; diag.log('I', 'corridor', 'estimated road not grown: %s', why) end
+    -- the player's road is no longer the corridor's (took the other branch where the route went on): build it again
+    -- here now, rather than keep a corridor drifting away until it unloads (AK-2 game check 2026-12-06: 318 m apart)
+    S.mapLostN = lost and (S.mapLostN or 0) + 1 or 0
+    if S.mapLostN >= 2 then          -- twice running (MAP_GROW_S apart): not a brief swerve or a ramp beside it
+      S.mapLostN = 0
+      diag.log('I', 'corridor', 'the player left the estimated road (%s): traced again here', why)
+      S.mapOffT, S.mapT, S.easeNext = nil, now, true
+      if not mapFallback(true) then M.unloadCorridor(true) end
+      return true
+    end
     return false
   end
   local o = S.cor.cways[S.playerCw].spec.chain
   local n = job2.cways[S.playerCw] and job2.cways[S.playerCw].spec.chain
   -- not worth a move yet (Earth's graph reaches no further): try again in MAP_GROW_S
   if not n or n.s1 - o.s1 < M.MAP_GAIN_M then return left >= M.MAP_END_M end
-  S.mapJob, S.mapGrowWhy = job2, nil
+  S.mapJob, S.mapGrowWhy, S.mapLostN = job2, nil, 0
   return true
 end
 
@@ -565,12 +575,16 @@ local function locatePlayer()
       if d2 and (s <= 0.01 or s >= cw.line.length - 0.01) then lat = (lat < 0 and -1 or 1) * math.sqrt(d2) end
       lat = lanefix.unmap(cw, s, lat)
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
-      local along = math.abs(mx * dx + my * dy)
+      local signed = mx * dx + my * dy
+      local along = math.abs(signed)
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
       local half = n * v.laneWidth_m / 2 + 5
       local mine = id == S.playerCw
       if mine then cur, curS, curLat, curHalf = id, s, lat, half end
       local score = math.abs(lat) - (mine and v.stickLat_m or 0)
+      -- moving against a carriageway the player is not on: the other half of a two-way road, ~2 lanes off, is not taken
+      -- over theirs on a near tie (AK-2 game check 2026-12-06: matched to B while driving A's way)
+      if not mine and signed < -0.3 then score = score + v.laneWidth_m end
       if not nearLat or math.abs(lat) < math.abs(nearLat) then near, nearS, nearLat = id, s, lat end
       if math.abs(lat) < half and (mine or along > 0.3) and (not bestScore or score < bestScore) then
         best, bestScore, bestS, bestLat = id, score, s, lat
