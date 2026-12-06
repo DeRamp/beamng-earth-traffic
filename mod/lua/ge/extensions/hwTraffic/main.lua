@@ -524,6 +524,8 @@ local function locatePlayer()
 end
 
 -- micro window centres per carriageway: the player's s on its own; the projection on the others when near
+M.CAM_FAR_M = 450           -- the camera this far from the player takes the micro window with it (#67)
+M.CAM_BACK_M = 300          -- and gives it back under this
 local env = { centre = {}, playerS = {}, onRemove = onRemove }
 local function windowCentres(cam)
   for k in pairs(env.centre) do env.centre[k] = nil end
@@ -531,9 +533,20 @@ local function windowCentres(cam)
   env.playerCw = S.playerCw
   local px, py
   if S.playerVeh then local p = S.playerVeh:getPosition(); px, py = p.x, p.y else px, py = cam.x, cam.y end
+  -- #67 follow-up (owner: "when you get far enough away from the player, the far off LOD models are still player
+  -- locked"): a camera beyond the micro window (orbit, cinematic or free camera far off) takes the window with it,
+  -- so the cars it looks at are model cars (LOD 0 / LOD 1) and not only LOD 2 boxes; back to the player under
+  -- CAM_BACK_M. The player's own s still drives the safety rules (env.playerS, tiers).
+  local cdx, cdy = cam.x - px, cam.y - py
+  local cd = math.sqrt(cdx * cdx + cdy * cdy)
+  if S.camAnchor then S.camAnchor = cd > M.CAM_BACK_M else S.camAnchor = cd > M.CAM_FAR_M end
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
-    if id == S.playerCw then
+    if S.camAnchor then
+      if id == S.playerCw then env.playerS[id] = S.player.s end
+      local s, lat = geo.project(cw.line, cam.x, cam.y)
+      if s and math.abs(lat) < 650 then env.centre[id] = s end
+    elseif id == S.playerCw then
       env.centre[id], env.playerS[id] = S.player.s, S.player.s
     else
       local s, lat = geo.project(cw.line, px, py)
