@@ -110,6 +110,48 @@ function S.unknown_highway_gets_estimated_traffic()
   cleanup(main)
 end
 
+-- Aidan's drive 2026-12-06 (a code-only test build, so no US data): the old I-405 pack in settings/hwTraffic/corridors
+-- loaded wherever he was, the rebase carried it to I-70 in Colorado and the estimated-traffic fallback never ran.
+-- A pack far from the player is not loaded; one left far away (a teleport) gives way to estimated traffic.
+function S.far_road_pack_gives_way_to_estimated_traffic()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  local corridor = require('hwTraffic/corridor')
+  cleanup(main)
+  local function farPack()
+    local c = corridor.new('I-405 far away', 'pack')
+    local pts = {}
+    for k = 0, 10 do pts[#pts + 1] = { 50000, k * 1000, 0 } end
+    local cw = corridor.buildCarriageway({ id = 'A', name = 'A', points = pts, lanes = 3, speed_kmh = 100, ramps = {},
+      demand = { aadt = 100000, tier = 1 } })
+    corridor.add(c, cw)
+    return c
+  end
+  local saved = { corridorLoad.listPacks, corridorLoad.loadPack, corridorLoad.usAvailable }
+  corridorLoad.listPacks = function() return { 'i405.json' } end
+  corridorLoad.loadPack = function() return farPack() end
+  corridorLoad.usAvailable = function() return false end
+  local ok, err = pcall(function()
+  earth(E, 64.0, -149.0)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  run(E, main, 8)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor.auto == 'map', 'estimated traffic, not the far pack: ' .. tostring(main.S.status))
+  -- a far pack loaded anyway (by hand, or carried by a rebase) is dropped for estimated traffic within seconds
+  main.unloadCorridor(true)
+  main.loadPack('i405.json')
+  T.ok(main.S.cor and main.S.cor.name == 'I-405 far away', 'far pack loaded by hand')
+  run(E, main, 8)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor.auto == 'map', 'gave way to estimated traffic: ' .. tostring(main.S.status))
+  end)
+  corridorLoad.listPacks, corridorLoad.loadPack, corridorLoad.usAvailable = saved[1], saved[2], saved[3]
+  cleanup(main)
+  if not ok then error(err, 0) end
+end
+
 -- Bug report 7e9c8f1f (2026-12-06, Aidan, AK 2 in Fairbanks): teleported from I-405 to a divided highway no pack
 -- knows. The rebase placed the I-405 corridor again (in the new game coordinates, far away), so a corridor was still
 -- loaded, the fallback only ran with none, and nothing loaded there at all ("no motorway in the US data" for 20 min).

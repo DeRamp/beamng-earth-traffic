@@ -217,12 +217,13 @@ M.mapFallback = mapFallback
 
 -- Is the player over FAR_DATA_M from every carriageway line of the loaded corridor (teleported away, or long gone)?
 M.FAR_DATA_M = 2000
-local function farFromCorridor()
+local function farFromCorridor(cor)
+  cor = cor or S.cor
   local veh = world.playerVehicle()
-  if not (veh and S.cor) then return false end
+  if not (veh and cor) then return false end
   local c = world.vehCentre(veh)
-  for _, id in ipairs(S.cor.order) do
-    local _, _, d2 = geo.project(S.cor.cways[id].line, c.x, c.y)
+  for _, id in ipairs(cor.order) do
+    local _, _, d2 = geo.project(cor.cways[id].line, c.x, c.y)
     if d2 and d2 < M.FAR_DATA_M * M.FAR_DATA_M then return false end
   end
   return true
@@ -482,6 +483,21 @@ local function followMap(now)
     S.easeNext = true
     if not mapFallback(true) and not near then M.unloadCorridor(true) end
   end
+end
+
+-- A road-pack corridor (not US data: stepUSSoft looks after that) that the player is over FAR_DATA_M from for a few
+-- seconds (a teleport: the rebase placed it again far off) gives way to estimated traffic here, or is dropped.
+local function followFar(now)
+  if not (S.cor and S.W) or S.cor.auto == 'map' or S.cor.us or S.usJob or world.rebasing() then S.farSince = nil; return end
+  if now - (S.farCorT or 0) < 1 then return end
+  S.farCorT = now
+  if S.onCorridor or not farFromCorridor() then S.farSince = nil; return end
+  S.farSince = S.farSince or now
+  if now - S.farSince < 3 then return end
+  S.farSince = nil
+  diag.log('I', 'corridor', 'the loaded road "%s" is over %d m away: dropped', tostring(S.cor.name), M.FAR_DATA_M)
+  S.easeNext, S.packsFar = true, true
+  if not mapFallback() then M.unloadCorridor(true) end
 end
 
 function M.buildHere(ahead, behind)
@@ -1182,8 +1198,16 @@ local function tryAutoLoad()
     M.loadUSSoft()   -- US data installed: only the road under the player (not on a motorway yet: try again in 3 s)
     return
   end
-  local packs = corridorLoad.listPacks()
-  if #packs > 0 then M.loadPack(packs[1]); return end
+  -- a road pack (settings/hwTraffic/corridors) only where the player is: with no US data (a code-only test build,
+  -- Aidan's drive 2026-12-06) the old I-405 pack loaded on I-70 in Colorado, was carried along by the rebase, and the
+  -- estimated-traffic fallback never ran
+  local packs = S.packsFar and {} or corridorLoad.listPacks()
+  if #packs > 0 then
+    local cor = corridorLoad.loadPack(packs[1])
+    if cor and not farFromCorridor(cor) then startModel(cor); return end
+    S.packsFar = true            -- (tried again after the next rebase)
+    if cor then diag.log('I', 'corridor', 'road pack "%s" not loaded: over %d m away', tostring(cor.name), M.FAR_DATA_M) end
+  end
   if mapFallback() then return end
   -- no road data at all: the zip ships none (it is built on the player's PC). Say where it goes, once per level.
   if not S.noDataSaid then
@@ -1396,6 +1420,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   end
   diag.run('usdata', followUS, t)
   diag.run('mapfallback', followMap, t)
+  diag.run('farcorridor', followFar, t)
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
     if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
@@ -1448,6 +1473,7 @@ function M.onBeamNGEarthRebased(info)
     M.unloadCorridor(true)
     S.autoTried = 0
   elseif S.cor then corridorLoad.replace(S.cor) end
+  S.packsFar = nil
   earthlights.rebased()
   ground.reset()
   navgap.reset(); lanefix.reset()
@@ -1505,7 +1531,7 @@ function M.onClientEndMission()
     diag.log('I', 'stats', 'level end: driving counted %ds, stopped %ds, no region %ds, off corridors %ds; %d queued',
       sec.counted or 0, sec.stopped or 0, sec.noRegion or 0, sec.offCorridor or 0, st.queued or 0)
   end
-  teardown(); S.cor, S.W, S.noDataSaid = nil, nil, nil; S.status = 'level unloaded'
+  teardown(); S.cor, S.W, S.noDataSaid, S.packsFar = nil, nil, nil, nil; S.status = 'level unloaded'
   pcall(puppets.resetMaterials)
 end
 -- our puppet materials go in before any puppet shape is imported (else the game writes grey stand-ins for them)
