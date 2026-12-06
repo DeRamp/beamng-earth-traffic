@@ -1548,6 +1548,19 @@ SUITES['diag-routes-ak2-ai'] = {
     'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2', ai=True),
 }
 
+# A data road with Earth's routes on (PR 127, 2026-12-06): earthRoutes must leave I-405 (US data) alone. 4 min of
+# drive-i405 with routes_probe at the end; drive-i405-4min is the same with earthRoutes off, as the control.
+SUITES['drive-i405-routes'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}]
+    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_end'}],
+}
+SUITES['drive-i405-4min'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}]
+    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_end'}],
+}
+
 _COSTSPLIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'costsplit_probe.lua'), encoding='utf-8').read()
 # Frame-cost split while Earth's route tiles stream in (2026-12-06), one launch, about 5 min after the load:
 #   1. parked baseline, earthRoutes OFF (Earth's lights off on our highway, earthLights 'ours'): does Earth's
