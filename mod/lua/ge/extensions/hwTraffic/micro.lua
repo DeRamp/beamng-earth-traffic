@@ -350,6 +350,23 @@ local function mobil(ms, d, by)
               bias = nl < cur and v.keepRight or -v.keepRight
             end
           end
+          -- issue #71 (player: "stuck behind a slow heavy hauler, no overtaking"): following a slower car at a steady
+          -- gap, IDM's acceleration is ~0 in either lane until the desired speed is far off, so a car 15-25 km/h
+          -- slower than a driver wanted was never passed (gain under lcThreshold + passThreshold). A driver held
+          -- below his desired speed by the car ahead, with a faster (or empty) lane beside, gets a passing bonus
+          -- that grows with how much speed he is losing; full to the left (nl > cur), half to the right.
+          if cur >= 0 and nl >= 0 and not blk and not le then
+            local clead = neigh(by[cur], d.s, d)
+            local gapC = clead and (clead.s - clead.len - d.s)
+            -- (held: following it, at about its speed; a car closing on it still brakes the IDM way first)
+            if clead and gapC < v.passLook_m and abs(d.v - clead.v) < 2.5 then
+              local want = v0At(ms, d)
+              local deficit = want > 1 and (want - clead.v) / want or 0
+              if deficit > v.passDeficit and (not nlead or gapL > v.passLook_m or nlead.v > clead.v + 4) then
+                bias = bias + v.passStuck * min(1, (deficit - v.passDeficit) / 0.15) * (nl > cur and 1 or 0.5)
+              end
+            end
+          end
           local gain = aNew - aCur + v.politeness * (aNFnew - aNF + dOF) + bias - v.lcThreshold
             - ((d.v > 18 and cur ~= -1) and v.passThreshold or 0)
           if gain > bestGain then bestGain, best = gain, nl end

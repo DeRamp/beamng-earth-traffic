@@ -205,6 +205,7 @@ M.v = {
   edgeSlow = 0.8,                 -- the micro window's first cars follow the macro road ahead when it is under this x vf
   anticipation = 1.0,             -- 0..1: drivers make up for the delay by looking ahead (Human Driver Model)
   politeness = 0.3, lcThreshold = 0.25, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
+  passStuck = 1.2, passLook_m = 120, passDeficit = 0.15,  -- held 15 %+ below the desired speed: a bonus to pass (#71)
   courtesy = 0.6,                 -- share of drivers who open a gap for a merging car
   zipperRange_m = 250,            -- forced merges start this far before a blockage
   noise_ms2 = 0.15,
