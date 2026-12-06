@@ -1322,7 +1322,7 @@ SUITES['lanes-ut-i80'] = {
 _PAINT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint_probe.lua'), encoding='utf-8').read()
 SUITES['diag-paint'] = {
     'steps': stock_start() + [{'sleep': 60}]
-    + [step for i, x in enumerate((0.05, 0.35, 0.65)) for step in (
+    + [step for i, x in enumerate((1, 2, 3)) for step in (   # the three most saturated paints
         {'do': 'lua', 'code': _PAINT % ('place', x), 'timeout': 30, 'save': 'paint_%d' % i},
         {'sleep': 4}, {'do': 'screenshot', 'name': 'paint_%d' % i})]
     + [{'do': 'lua', 'code': _PAINT % ('clear', 0), 'timeout': 30}],

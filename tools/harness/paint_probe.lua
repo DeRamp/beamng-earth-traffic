@@ -16,6 +16,13 @@ local function clear()
     if o then pcall(function() o:delete() end) end
   end
   G.objs = {}
+  -- (2026-12-06 night run: the chase camera sat behind the player's pickup, which hid the REAL car and the toLinear
+  -- copy) the player's car is made invisible while the probe stands, and shown again on clear
+  if G.hidPlayer then
+    local pv = be:getPlayerVehicle(0)
+    if pv then pcall(function() pv:setMeshAlpha(1, '', false) end) end
+    G.hidPlayer = nil
+  end
   if G.vid then
     local v = be:getObjectByID(G.vid)
     if v then pcall(function() v:delete() end) end
@@ -32,7 +39,30 @@ for _, x in ipairs(real.pool or {}) do
   if x.nearShape and x.config and not x.trailer then e = x; break end
 end
 if not e then return { err = 'no pool car with a LOD 0 model yet' } end
-local p = paints.pick(PAINT_X)
+-- PAINT_X >= 1: the PAINT_X-th most saturated paint (the night run's three were near-grey and could not show
+-- over-saturation); below 1, paints.pick(PAINT_X) as before
+local p
+if PAINT_X >= 1 then
+  local seen, list = {}, {}
+  for i = 0, 199 do
+    local q = paints.pick(i / 200)
+    if q and q.name and not seen[q.name] then
+      seen[q.name] = true
+      local r = paints.rgb(q)
+      list[#list + 1] = { q, math.max(r[1], r[2], r[3]) - math.min(r[1], r[2], r[3]) }
+    end
+  end
+  table.sort(list, function(a, b) return a[2] > b[2] end)
+  local k = math.min(#list, math.floor(PAINT_X))
+  p = list[k] and list[k][1] or paints.pick(0.5)
+  out.satRank, out.paintsSeen = k, #list
+else
+  p = paints.pick(PAINT_X)
+end
+do
+  local pv = be:getPlayerVehicle(0)
+  if pv then G.hidPlayer = pcall(function() pv:setMeshAlpha(0, '', false) end); out.playerHidden = G.hidPlayer end
+end
 local c = paints.rgb(p)
 out.config, out.shape = e.config, e.nearShape
 out.paint = { name = p.name, baseColor = p.baseColor, metallic = p.metallic, roughness = p.roughness,
