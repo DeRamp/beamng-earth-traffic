@@ -1563,6 +1563,22 @@ SUITES['diag-routes-ak2-off'] = {
         {'do': 'lua', 'code': "rawset(_G, '__hwtCost', nil) return true", 'timeout': 30}] + routes_steps('ak2off', n=18),
 }
 
+_EXTEND = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'extend_probe.lua'), encoding='utf-8').read()
+# Why B is not carried on along the routes (2026-12-06, runs 130407 / 131400: A grew to 5.6 km, B stayed 2.2 km and
+# the next grow could not pair B): the AK-2 autopilot drive, extend_probe.lua + routes_probe.lua every 15 s.
+SUITES['diag-extend-ak2'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
+        {'do': 'freeze', 'on': False}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True},
+    ] + [x for k in range(1, 13) for x in ({'sleep': 15},
+                                          {'do': 'lua', 'code': _EXTEND, 'timeout': 60, 'save': f'extend_s{k:02d}'},
+                                          {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_s{k:02d}'})] + [
+        {'do': 'autopilot', 'on': False}, {'mark': 'end'},
+    ],
+}
+
 SUITES['diag-routes-ak2-cost'] = {
     'earth': True,
     'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
