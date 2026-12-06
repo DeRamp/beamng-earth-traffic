@@ -59,7 +59,7 @@ if MODE == 'sample' then
       if (lanes:sub(i, i) == '+') == fwd then
         local centre = -r + (i - 0.5) * 2 * r / N
         local d = math.abs(off - centre)
-        if not best or d < best then best = d end
+        if not best or d < best then best, L.signed = d, off - centre end
       end
     end
     if not best then return nil, 'wrongWay' end
@@ -74,12 +74,14 @@ if MODE == 'sample' then
           L.looks = L.looks + 1
           -- the game edges at the car and one lane to each side (a ramp or a collector beside the carriageway can be the
           -- closest edge to a car on the carriageway): the nearest lane centre of our direction on any of them
-          local best, lanesB, rB, why
+          local best, lanesB, rB, why, signedB
           for _, k in ipairs({ 0, 3.65, -3.65 }) do
             local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x + dy * k, y - dx * k, z + 1))
             if ok and n1 and n2 then
+              L.signed = nil
               local e, ln, r = errOn(n1, n2, x, y, dx, dy)
-              if e and (not best or e < best) then best, lanesB, rB = e, ln, r elseif not e then why = why or ln end
+              if e and (not best or e < best) then best, lanesB, rB, signedB = e, ln, r, L.signed
+              elseif not e then why = why or ln end
             end
           end
           if not best then
@@ -89,7 +91,7 @@ if MODE == 'sample' then
           else
             local key = (car.lane or 0) < 0 and 'errsRamp' or 'errs'
             L[key][#L[key] + 1] = best
-            if best > 0.6 and #L.bad < 40 then
+            if best > 0.6 and #L.bad < (rawget(_G, '__hwtLanesBadMax') or 40) then
               local lf = P('lanefix')
               local g = lf and lf.state[id]
               local sc = car.s - car.len / 2
@@ -98,7 +100,13 @@ if MODE == 'sample' then
               L.bad[#L.bad + 1] = { err = math.floor(best * 100) / 100, cw = id, s = math.floor(sc), lane = car.lane,
                 n = micro.lanesSmooth and micro.lanesSmooth(ms.cw, sc), lanes = lanesB, r = math.floor(rB * 10) / 10,
                 known = smp and smp.ok or false, why = smp and smp.why,
-                a = smp and smp.ok and math.floor(smp.a * 100) / 100 or nil }
+                a = smp and smp.ok and math.floor(smp.a * 100) / 100 or nil,
+                -- #57 (2026-12-06): which side the car is off (+ = left of the game lane centre, along the car's
+                -- heading) and why lanefix holds its shift: its target, its last free pick, the candidates the game
+                -- offered, the pick it stuck to and any pending confirm / misses
+                signed = signedB and math.floor(signedB * 100) / 100 or nil,
+                ta = smp and smp.ta, free = smp and smp.free, prev = smp and smp.prev, pend = smp and smp.pend,
+                miss = smp and smp.miss, cands = smp and smp.cands }
             end
           end
         end

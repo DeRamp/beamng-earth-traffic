@@ -41,10 +41,15 @@ local cur = { vr = nil, col = nil, alpha = 1, prof = nil }
 local TRAILER = { 0.82, 0.82, 0.82 }
 local BODY_SHARE = { 0.40, 0.30, 0.12, 0.10, 0.08 }   -- sedan-like, SUV, pickup, van, truck (macro pseudo-cars)
 
+-- semis off (config.t.semis, owner 2026-12-04): no far truck either (#91: "semi trucks load in as far away box LOD
+-- models still"); the truck share goes to the cars, the other bodies keep their proportions
 local function pseudoLook(i, k)
-  local h = ((i * 0.7548776662 + k * GOLD) % 1)
+  local nBody = config.t.semis and #BODY_SHARE or #BODY_SHARE - 1
+  local total = 0
+  for b = 1, nBody do total = total + BODY_SHARE[b] end
+  local h = ((i * 0.7548776662 + k * GOLD) % 1) * total
   local acc, body = 0, 1
-  for b, sh in ipairs(BODY_SHARE) do acc = acc + sh; if h < acc then body = b; break end end
+  for b = 1, nBody do acc = acc + BODY_SHARE[b]; if h < acc then body = b; break end end
   local h2 = ((i * 0.5698402910 + k * 0.7548776662) % 1)
   return shapes.pick(body, h2), paints.rgb(paints.pick((i * 0.4142135624 + k * 0.3247179572) % 1))
 end

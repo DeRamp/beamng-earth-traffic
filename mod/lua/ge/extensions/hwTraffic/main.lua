@@ -7,8 +7,10 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
+local tdscompat = require('hwTraffic/tdscompat')
 local earthlights = require('hwTraffic/earthlights')
 local lampglow = require('hwTraffic/lampglow')
+local gpsarrows = require('hwTraffic/gpsarrows')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -31,6 +33,7 @@ local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
 local worldtraffic = require('hwTraffic/worldtraffic')
+local obstacles = require('hwTraffic/obstacles')
 local lanefix = require('hwTraffic/lanefix')
 local helper = require('hwTraffic/helper')
 local stats = require('hwTraffic/stats')
@@ -400,7 +403,7 @@ M.cwOf = cwOf
 local function poseOf(car)
   local ms = msOf(car)
   if not ms then return nil end
-  return micro.pose(ms, car, S.W.alpha)
+  return micro.pose(ms, car, S.drawAlpha or S.W.alpha)
 end
 M.poseOf = poseOf
 
@@ -522,16 +525,39 @@ local function locatePlayer()
 end
 
 -- micro window centres per carriageway: the player's s on its own; the projection on the others when near
-local env = { centre = {}, playerS = {}, onRemove = onRemove }
+M.CAM_FAR_M = 450           -- the camera this far from the player takes the micro window with it (#67)
+M.CAM_BACK_M = 300          -- and gives it back under this
+local env = { centre = {}, playerS = {}, fixS = {}, onRemove = onRemove }
 local function windowCentres(cam)
   for k in pairs(env.centre) do env.centre[k] = nil end
   for k in pairs(env.playerS) do env.playerS[k] = nil end
+  for k in pairs(env.fixS) do env.fixS[k] = nil end
   env.playerCw = S.playerCw
   local px, py
   if S.playerVeh then local p = S.playerVeh:getPosition(); px, py = p.x, p.y else px, py = cam.x, cam.y end
+  -- #67 follow-up (owner: "when you get far enough away from the player, the far off LOD models are still player
+  -- locked"): a camera beyond the micro window (orbit, cinematic or free camera far off) takes the window with it,
+  -- so the cars it looks at are model cars (LOD 0 / LOD 1) and not only LOD 2 boxes; back to the player under
+  -- CAM_BACK_M. The player's own s still drives the safety rules (env.playerS, tiers).
+  local cdx, cdy = cam.x - px, cam.y - py
+  local cd = math.sqrt(cdx * cdx + cdy * cdy)
+  if S.camAnchor then S.camAnchor = cd > M.CAM_BACK_M else S.camAnchor = cd > M.CAM_FAR_M end
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
-    if id == S.playerCw then
+    -- #67 (owner 2026-12-06: an empty ring round a far camera, "past where the live traffic sim happens"): the game's
+    -- road graph is only built round the player's car (~450 m), so lanefix / navgap measured round a far camera found
+    -- no road, called the stretch unbuilt, and every car within unbuiltNear_m of the camera was hidden. They measure
+    -- round the player always (env.fixS), whatever the window follows.
+    if id == S.playerCw then env.fixS[id] = S.player.s
+    else
+      local s, lat = geo.project(cw.line, px, py)
+      if s and math.abs(lat) < 650 then env.fixS[id] = s end
+    end
+    if S.camAnchor then
+      if id == S.playerCw then env.playerS[id] = S.player.s end
+      local s, lat = geo.project(cw.line, cam.x, cam.y)
+      if s and math.abs(lat) < 650 then env.centre[id] = s end
+    elseif id == S.playerCw then
       env.centre[id], env.playerS[id] = S.player.s, S.player.s
     else
       local s, lat = geo.project(cw.line, px, py)
@@ -597,7 +623,7 @@ local function stepGround(now)
   end
   -- gaps in the game's road graph along each carriageway (navgap.lua): a few checks a frame round the player
   for _, id in ipairs(S.cor.order) do
-    local s = env.centre[id]
+    local s = env.fixS[id]
     if s then navgap.update(S.cor.cways[id], s, 3); lanefix.update(S.cor.cways[id], s, 2, ground.at) end
   end
   -- far heights for LOD 2 (ground.updateFar): a few rays a frame out to the LOD 2 range
@@ -842,6 +868,13 @@ local function stepPuppets(cam, dt)
     end
     S.puppetSet, S.nearSet, S.lod1Set, S.farSet = set, near, lod1, far
   end
+  -- the model cars are placed after the game's physics this frame (onPreRender), when the engine calls it
+  if config.t.drawPreRender and S.preRenderSeen then S.drawPending = dt
+  else M.drawModels(cam, dt) end
+end
+
+-- Place every LOD 0 / LOD 1 model car (and their lamps) for this frame.
+function M.drawModels(cam, dt)
   local iso = config.t.isolate
   if capture.running() then guard.clear() else guard.update(dt) end
   lampglow.begin(cam)
@@ -850,6 +883,42 @@ local function stepPuppets(cam, dt)
   nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)
   pcall(lampglow.finish)
   fade.update(dt)
+end
+
+-- ------------------------------------------------------------------ the drawn clock (0.11.x)
+-- Owner 2026-12-06: "the cars still dont move smooth ... like they are running at a lower FPS" and, after two
+-- guesses, "cars still shake ... research this problem deeply". Measured in game (harness suite frames-i405,
+-- tools/harness/frames_probe.lua, 2026-12-06): each frame runs onUpdate(dtSim) -> physics -> onPreRender(dtSim), and
+-- the physics moves the player's car (so the camera) by onPreRender's dtSim, which is the NEXT onUpdate's dtSim
+-- (player's move matched it to 0.03 ms rms over ~800 frames; onUpdate's own dtSim was 1-1.5 ms off). onUpdate's dtSim
+-- is the time of the frame BEFORE. The model, stepped in onUpdate, so moved by last frame's time while he moved by this
+-- frame's: on uneven frames (14, 19, 23 ms ...) the cars beside him were drawn a few cm to 0.3 m back and forth.
+-- The cars are now drawn in onPreRender at the model's time plus this frame's dtSim: frame to frame the drawn time moves
+-- by exactly the time physics moved him. (Without onPreRender the frame's time is not known yet: drawn as 0.11.0.)
+-- config.t.drawPreRender / config.t.playerClock off: as 0.11.0.
+M.CLOCK_LEAD_MAX = 0.1      -- s: a longer frame (a hitch) is not carried past the step
+
+function M.drawClock(dtSim)
+  local W = S.W
+  if not W then return nil end
+  local lead = math.min(M.CLOCK_LEAD_MAX, math.max(0, dtSim or 0)) * (config.v.timeScale or 1)
+  -- past the last model step the pose carries on at the step's end speed (micro.pose), never held still
+  local mdt = 1 / config.v.microHz
+  return (W.accMicro + lead) / mdt
+end
+
+function M.onPreRender(dtReal, dtSim, dtRaw)
+  if not S.alive or not config.modEnabled then return end
+  S.preRenderSeen = true
+  local dt = S.drawPending
+  if not dt then return end
+  S.drawPending = nil
+  S.drawAlpha = config.t.playerClock and M.drawClock(dtSim) or nil
+  diag.begin('puppets')
+  local ok, err = pcall(M.drawModels, world.camera(), dt)
+  diag.stop('puppets')
+  S.drawAlpha = nil
+  if not ok then diag.log('E', 'puppets', 'drawing in onPreRender: %s', tostring(err)) end
 end
 
 -- the debug modules (window, map, overlays) are loaded the first time debug mode is on, never for normal play
@@ -912,6 +981,15 @@ local function update(dtReal, dtSim)
       end
     end
     if steerNow then real.wreckBlocks(msOf) end      -- a wreck blocks the lanes its body covers (drive-i5-am)
+    -- a stopped vehicle that is not ours (or the player, stopped) blocks the lanes its body covers (#63, #66)
+    if steerNow then
+      local plv = world.playerVehicle()
+      local pc = plv and world.vehCentre(plv)
+      obstacles.scan({ px = pc and pc.x, py = pc and pc.y, playerVid = plv and plv:getID(),
+        ownVid = function(id) return real.byVid[id] ~= nil or real.byTrailer[id] ~= nil end,
+        skipVid = function(id) return worldtraffic.parked[id] ~= nil end })
+      obstacles.applyBlocks(S.W.mic, real.footprintLanes)
+    end
     real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)
@@ -1003,6 +1081,10 @@ local function coverEnd(why)
   diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
   diag.event('poolCover', { why = S.cover.why, spawned = fleet.stats.spawned, s = wall() - S.cover.t0, ended = why })
   S.cover = nil
+  diag.driveStarts()     -- spikes and perf summaries from here on are the drive's own
+  local t = config.t
+  diag.log('I', 'puppets', 'model motion: smoothMotion %s, modelTilt %s, drawPreRender %s, playerClock %s',
+    tostring(t.smoothMotion), tostring(t.modelTilt), tostring(t.drawPreRender), tostring(t.playerClock))
 end
 M.coverStart, M.coverEnd = coverStart, coverEnd
 
@@ -1112,6 +1194,34 @@ end
 -- Ctrl + Alt + B (core/input/actions/hwTraffic.json) and the "Report a bug" app
 function M.openReport() report.toggle() end
 
+-- #89: the game's GPS route arrows are drawn onto anything on the route, our model cars too: give gpsarrows the
+-- model cars (LOD 0 and LOD 1) within GPS_RANGE_M of the player. Only while a route is shown.
+local GPS_RANGE_M = 250
+local gpsCars = {}
+local function stepGpsArrows()
+  local gm = rawget(_G, 'core_groundMarkers')
+  local n = 0
+  if gm and (gm.activeDecalCount or 0) > 0 and S.W and S.playerX then
+    gpsarrows.install()
+    local r2 = GPS_RANGE_M * GPS_RANGE_M
+    for _, ms in pairs(S.W.mic) do
+      for _, c in ipairs(ms.cars) do
+        if (c.tier == 'near' or c.tier == 'puppet') and not c.removed then
+          local x, y, _, dx, dy = micro.pose(ms, c, S.W.alpha)
+          if x and dx and (x - S.playerX) ^ 2 + (y - S.playerY) ^ 2 < r2 then
+            n = n + 1
+            local e = gpsCars[n] or {}
+            e.x, e.y, e.dx, e.dy, e.len, e.width = x, y, dx, dy, c.len or 4.6, c.width or 1.9
+            gpsCars[n] = e
+          end
+        end
+      end
+    end
+  end
+  for i = #gpsCars, n + 1, -1 do gpsCars[i] = nil end
+  gpsarrows.update(gpsCars)
+end
+
 function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.alive then pcall(pausetab.update, world.now()) end   -- the ESC menu tab, also while the mod is off
   if S.alive then
@@ -1119,12 +1229,20 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     if not ok then diag.log('W', 'report', 'reports / stats: %s', tostring(err)) end
   end
   if not S.alive or not config.modEnabled then return end
+  if S.drawPending then
+    -- onPreRender did not come after the last onUpdate: draw here as before, and stop waiting for it
+    S.preRenderSeen = false
+    local dt = S.drawPending
+    S.drawPending = nil
+    pcall(M.drawModels, world.camera(), dt)
+  end
   lazy()
   local t = world.now()
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
   S.lastFrameT = t
   tryAutoLoad()
   pcall(earthcompat.update)
+  pcall(tdscompat.update)
   pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
   diag.run('usdata', followUS, t)
   diag.run('mapfallback', followMap, t)
@@ -1154,6 +1272,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     if lu and lu.count() > 0 then lu.update(cam) end
   end
   pcall(lampglow.endFrame)
+  diag.run('gpsarrows', stepGpsArrows)
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
   if S.frame % 60 == 0 then world.flush() end
@@ -1207,6 +1326,7 @@ function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag,
 
 local function teardown()
   pcall(coverEnd, 'teardown')
+  pcall(gpsarrows.reset)
   pcall(capture.cancel)
   pcall(worldtraffic.stop, S.W)
   pcall(M.releaseTraffic)

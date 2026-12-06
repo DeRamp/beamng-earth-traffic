@@ -439,6 +439,17 @@ function S.welcome_closing_the_question_is_no()
   T.ok(not welcome.isOpen(), 'closed')
 end
 
+-- issue #80 ("the report sender hangs on the second report"): the email pattern was tried from every position of a
+-- long run of name characters, so a long unbroken token in a log took minutes (32 KB: over a minute) and froze the game
+-- in Send. Now from the start of a run only, and log lines are cut at scrub.LINE_MAX.
+function S.scrub_is_fast_on_long_tokens()
+  local t = os.clock()
+  local out = scrub.clean(string.rep('a', 200000) .. '\n' .. string.rep('Zm9v', 20000) .. '@x\nmail me: joe.b+x@ex-ample.co.uk')
+  T.ok(os.clock() - t < 0.5, string.format('200 KB of one token cleaned in %.2f s', os.clock() - t))
+  T.ok(out:find('mail me: <removed>', 1, true) ~= nil, 'emails still removed')
+  T.ok(#out < 9000, 'long lines cut: ' .. #out)
+end
+
 function S.bridge_category_detects_fixes_builds_payload_and_routes_fallback()
   local feedback = require('hwTraffic/feedback')
   local foundBridge = false

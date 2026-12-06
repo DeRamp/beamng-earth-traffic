@@ -252,8 +252,17 @@ local function accIn(ms, d, lane, s, v, by, anticipate)
     end
   end
   -- yield: a car that should be real but has no slot keeps clear of the player
-  if d.yieldTo then
-    local p = d.yieldTo
+  -- #97 (owner, I-405 Bellevue: stopped in a through lane, "cars aren't driving around me"): the yield held a car in
+  -- the NEXT lane behind the stopped player as if he were in its own lane. One that could not be swapped (a gap in the
+  -- game's road graph) stood there for good, and its whole lane queued behind it. A player standing still (under
+  -- YIELD_STILL_MS) holds back only a car whose path his body covers; the others drive past him.
+  local yp = d.yieldTo
+  if yp and (yp.v or 0) < M.YIELD_STILL_MS and yp.lat and d.lat
+    and math.abs((d.lat or 0) - yp.lat) > ((d.width or 1.9) + (yp.width or 1.9)) / 2 + M.YIELD_SIDE_M then
+    yp = nil
+  end
+  if yp then
+    local p = yp
     if p.s > s then
       local g = p.s - p.len - s - config.v.contactGap_m * 0.5
       acc = min(acc, idm(d, v, max(g, 0.5), p.v, v0))
@@ -348,6 +357,23 @@ local function mobil(ms, d, by)
               bias = -v.courtesy
             else
               bias = nl < cur and v.keepRight or -v.keepRight
+            end
+          end
+          -- issue #71 (player: "stuck behind a slow heavy hauler, no overtaking"): following a slower car at a steady
+          -- gap, IDM's acceleration is ~0 in either lane until the desired speed is far off, so a car 15-25 km/h
+          -- slower than a driver wanted was never passed (gain under lcThreshold + passThreshold). A driver held
+          -- below his desired speed by the car ahead, with a faster (or empty) lane beside, gets a passing bonus
+          -- that grows with how much speed he is losing; full to the left (nl > cur), half to the right.
+          if cur >= 0 and nl >= 0 and not blk and not le then
+            local clead = neigh(by[cur], d.s, d)
+            local gapC = clead and (clead.s - clead.len - d.s)
+            -- (held: following it, at about its speed; a car closing on it still brakes the IDM way first)
+            if clead and gapC < v.passLook_m and abs(d.v - clead.v) < 2.5 then
+              local want = v0At(ms, d)
+              local deficit = want > 1 and (want - clead.v) / want or 0
+              if deficit > v.passDeficit and (not nlead or gapL > v.passLook_m or nlead.v > clead.v + 4) then
+                bias = bias + v.passStuck * min(1, (deficit - v.passDeficit) / 0.15) * (nl > cur and 1 or 0.5)
+              end
             end
           end
           local gain = aNew - aCur + v.politeness * (aNFnew - aNF + dOF) + bias - v.lcThreshold
@@ -655,17 +681,30 @@ function M.step(ms, st, dt, env)
       d.s = d.s + (d.v + vn) / 2 * dt
       d.acc, d.v = d.accCmd, vn
       -- lateral: lane-change profile (smoothstep over lcDur), otherwise ease to the lane centre (lane drops)
+      -- latV: the lateral rate at the end of the step (micro.pose draws a smooth curve through the steps with it)
       local target = M.laneLat(cw, d.lane, d.s)
       if d.lcT then
-        d.lcT = d.lcT + dt / lcDur
-        if d.lcT >= 1 then d.lcT = nil; d.lat = target
+        -- (owner 2026-12-06: "cars should only be able to merge when they have enough forward speed, they awkwardly
+        -- slide sideways"): the sideways speed never exceeds lcMaxSlope x the forward speed, so a car turns into the
+        -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off:
+        -- the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
+        local span = abs(target - (d.lcFrom or d.lat))
+        local peak = 1.5 * span / lcDur
+        local lk = peak > 1e-6 and min(1, d.v * (v.lcMaxSlope or 1e9) / peak) or 1
+        d.lcT = d.lcT + dt / lcDur * lk
+        if d.lcT >= 1 then d.lcT = nil; d.lat = target; d.latV = 0
         else
           local u = d.lcT
           local w = u * u * (3 - 2 * u)
           d.lat = d.lcFrom + (target - d.lcFrom) * w
+          d.latV = (target - d.lcFrom) * 6 * u * (1 - u) / lcDur * lk
         end
       else
-        d.lat = d.lat + (target - d.lat) * min(1, dt / 1.5)
+        local dl = (target - d.lat) * min(1, dt / 1.5)
+        local capV = d.v * (v.lcMaxSlope or 1e9) + 0.1       -- (the same limit; 0.1 m/s lets a stopped car settle)
+        local cap = capV * dt
+        d.lat = d.lat + max(-cap, min(cap, dl))
+        d.latV = dt < 1.5 and max(-capV, min(capV, (target - d.lat) / 1.5)) or 0
       end
       -- leaving: off-ramp done, past the window end, or past the corridor end
       if d.lane == -1 then
@@ -753,6 +792,7 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   local t = wm and wm.now and wm.now()
   if not (t and d.pinT and t == d.pinT) then
     d.sPrev, d.latPrev = d.s, d.lat
+    d.vPrev, d.latV, d.latVPrev = nil, nil, nil      -- a pinned car is drawn straight between pins (pose)
     if t and d.pinT and t > d.pinT then d.latDt = t - d.pinT end
     d.pinT = t
   end
@@ -779,6 +819,8 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   d.lane = lane
 end
 M.SHOULDER_U = 0.3
+M.YIELD_STILL_MS = 1.0       -- a player slower than this is standing: only the cars he is in the way of yield (#97)
+M.YIELD_SIDE_M = 0.6         -- side clearance (m) past both half widths at which a car's path misses his body
 
 -- add / remove a pinned car (player or real) to this carriageway's model
 function M.addPinned(ms, d)
@@ -800,9 +842,88 @@ function M.advance(d)
   -- (standing still: no lateral rate to carry on, contrarian on the round 2 code #6)
   d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or 0
   d.sPrev, d.latPrev = d.s, d.lat
+  -- the speeds the step starts with (pose: the drawn motion between steps)
+  d.vPrev, d.latVPrev = d.v, d.latV
 end
 
+-- 0.11.x smooth motion (owner 2026-12-06: "the LOD models still move in a choppy way, they arent butter smooth").
+-- Between two model steps (5 Hz) the drawn car went in a straight line at the step's mean speed, so its speed and its
+-- sideways rate changed in a jump every 0.2 s. Now:
+--   along: the step's own motion, constant acceleration from the speed it started with to the one it ended with
+--          (exactly what step() integrated), so speed is continuous from step to step. A car moved by anything else
+--          (separate(), a spawn) has no step speed or a zero step and goes straight, never backwards.
+--   across: a cubic through the two lateral positions with the lateral rates at both ends (latV), continuous too.
+--   heading: the direction the drawn car really moves (its lateral rate over its speed), on the rounded line
+--          (geo.sampleSmooth), so it neither snaps at a corner of the line nor crabs.
+-- config.t.smoothMotion = false draws as 0.11.0 did.
+M.YAW_V_MIN = 2.0      -- m/s: below this the sideways rate turns the car less (a car at a standstill does not yaw)
+M.YAW_K_MAX = 0.35     -- the most the lane-change yaw turns a car (about 19 degrees)
 function M.pose(ms, d, alpha)
+  alpha = alpha or 1
+  if not config.t.smoothMotion then return M.poseLinear(ms, d, math.max(0, math.min(1, alpha))) end
+  local a = alpha
+  local mdt = 1 / config.v.microHz
+  local ds = d.s - d.sPrev
+  -- outside the step (main.drawClock: this frame's physics time can fall past this step's end): carried on from the
+  -- step's start or end at the speed it had there, so the motion stays continuous
+  local ext = 0
+  if a < 0 then ext, a = a, 0 elseif a > 1 then ext, a = a - 1, 1 end
+  -- along
+  local c = 0
+  if d.vPrev and not d.pinned and ds > 0 then
+    c = (d.vPrev - d.v) * mdt / 2
+    if c > ds then c = ds elseif c < -ds then c = -ds end      -- monotone: never drawn going backwards
+  end
+  local sOff = ds * a + c * a * (1 - a)
+  local sRate = ds + c * (1 - 2 * a)                               -- d s / d alpha
+  if ext ~= 0 then sOff = sOff + max(0, sRate) * ext end
+  local s = d.sPrev + sOff - d.len / 2
+  -- across
+  local l0, l1 = d.latPrev, d.lat
+  local dl = l1 - l0
+  local lat, latRate
+  if ext ~= 0 and d.latVPrev and d.latV and not d.pinned then
+    -- (the same cubic's rate at the end it carries on from)
+    local m = (ext < 0 and d.latVPrev or d.latV) * mdt
+    local cap = max(3 * math.abs(dl), 0.02)
+    m = max(-cap, min(cap, m))
+    lat, latRate = (ext < 0 and l0 or l1) + m * ext, m
+  elseif d.latVPrev and d.latV and not d.pinned then
+    local cap = max(3 * math.abs(dl), 0.02)
+    local m0 = max(-cap, min(cap, d.latVPrev * mdt))
+    local m1 = max(-cap, min(cap, d.latV * mdt))
+    local a2, a3 = a * a, a * a * a
+    lat = (2 * a3 - 3 * a2 + 1) * l0 + (a3 - 2 * a2 + a) * m0 + (-2 * a3 + 3 * a2) * l1 + (a3 - a2) * m1
+    latRate = (6 * a2 - 6 * a) * l0 + (3 * a2 - 4 * a + 1) * m0 + (-6 * a2 + 6 * a) * l1 + (3 * a2 - 2 * a) * m1
+  else
+    lat = l0 + dl * a
+    if ext ~= 0 then lat = lat + dl * ext end
+  end
+  local cw = ms.cw
+  local gl, kl = lanefix.mapK(cw, s, lat)
+  local x, y, z, dx, dy = geo.sampleSmooth(cw.line, s, gl)
+  local k = 0
+  if latRate then
+    k = latRate / max(sRate, M.YAW_V_MIN * mdt)
+    if k > M.YAW_K_MAX then k = M.YAW_K_MAX elseif k < -M.YAW_K_MAX then k = -M.YAW_K_MAX end
+  elseif ds > 0.05 then
+    -- no step rates (a pinned car, a car placed by hand): the step's lateral slope blended from the last one's
+    local kNow = dl / ds
+    local kPrev = d.kPrev or kNow
+    k = kPrev + (kNow - kPrev) * a
+  end
+  -- (right of lane 0 in a game ramp zone the map is steeper, lanefix.mapK)
+  k = kl * k + (lanefix.map(cw, s + 1, lat) - lanefix.map(cw, s - 1, lat)) / 2
+  if k ~= 0 then
+    -- rotate (dx, dy) toward the right (dy, -dx) by atan(k)
+    local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
+    dx, dy = dx * cs + dy * sn, dy * cs - dx * sn
+  end
+  return x, y, z, dx, dy, s, lat
+end
+
+-- 0.11.0's pose: straight lines between steps on the sharp-cornered line
+function M.poseLinear(ms, d, alpha)
   alpha = alpha or 1
   local s = d.sPrev + (d.s - d.sPrev) * alpha - d.len / 2
   local lat = d.latPrev + (d.lat - d.latPrev) * alpha
@@ -819,10 +940,8 @@ function M.pose(ms, d, alpha)
     local kPrev = d.kPrev or kNow
     k = kPrev + (kNow - kPrev) * alpha
   end
-  -- (right of lane 0 in a game ramp zone the map is steeper, lanefix.mapK)
   k = kl * k + (lanefix.map(cw, s + 1, lat) - lanefix.map(cw, s - 1, lat)) / 2
   if k ~= 0 then
-    -- rotate (dx, dy) toward the right (dy, -dx) by atan(k)
     local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
     dx, dy = dx * cs + dy * sn, dy * cs - dx * sn
   end

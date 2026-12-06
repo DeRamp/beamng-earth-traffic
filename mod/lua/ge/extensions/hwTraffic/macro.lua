@@ -229,13 +229,6 @@ function M.cellView(st, i)
   return st.k[i] * 1000 / c.lanes[i], st.v[i] * 3.6, st.q[i] * 3600 / c.lanes[i]
 end
 
--- Fill the cells around s with this many vehicles (used when the micro window retreats: its cars return as density).
-function M.addVehicles(st, i, nveh)
-  local c = st.cw.cells
-  if i < 1 or i > st.n then return end
-  st.k[i] = max(0, st.k[i] + nveh / c.len)
-end
-
 -- Run warm start: fast-forward the model over `hours` before `hourNow`, with demand(h) -> demand table.
 -- Empty road: no cars in the cells or the queues (lane blocks and the day's capacities kept). For a fresh traffic
 -- load after a jump in time (capture: a jam from one time of day must not carry into the next).

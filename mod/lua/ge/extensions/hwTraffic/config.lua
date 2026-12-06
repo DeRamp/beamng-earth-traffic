@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.11.0'
+M.VERSION = '0.12.0'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -88,6 +88,9 @@ M.v = {
   displacedCool_s = 6.0,          -- (2.0 until 0.9.3: displaced cars came back 2.4 s later in jams; 4.0: back 4.0 s later)
            -- a displaced one waits this long before it may come back
   minResidency_s = 0.5,
+  jamSlow_ms = 3.0,               -- the two holds below apply only while the player is slower than this (#99)
+  holdNear_m = 15,                -- ... and a must car not yet within forceRetry_s leaves soft bodies this near him alone (#99)
+  holdReach_s = 4.0,              -- a soft body's priority is the smallest reach it had this long (tiers.heldReach, #99)
   displaceResidency_s = 3.0,      -- a soft body is displaced by a car that is not in the bubble only after this long (2026-12-04
                                   -- drive: two pickups beside the player traded the slot 5 times in 16 s, a snap each time)
   spareKeepAhead_m = 150,         -- with slots to spare (nobody waiting), a real car this near ahead ...
@@ -142,6 +145,12 @@ M.v = {
   -- soft-body slots first. Multiplier on reach time: in view up to x(1 - losBonus), within closeRange_m x(1 - closeBonus)
   losRange_m = 150, losBonus = 0.5,
   closeRange_m = 40, closeBonus = 0.4,
+  -- #67 (player: "the soft-body zone is centred on the car, not the camera"): a camera more than camApart_m from the
+  -- player (orbit, cinematic, free or a far chase camera) also ranks the cars near IT: a car camNear_m from the camera
+  -- ranks like a reach time of camNearKey_s, closer ones lower. The nearer of the two (player or camera) wins.
+  -- A car under camForceKey_s (about 20 m from such a camera) is swapped even in its view.
+  camApart_m = 12, camNear_m = 60, camNearKey_s = 3.0, camForceKey_s = 1.0,
+  camPhysMax_m = 350,             -- the camera claim holds only for cars this near the player: Earth builds ground only round him (#67)
   bubbleHold_s = 0.75,            -- a car stays in the safety bubble this long after leaving it
   offCorridorGrace_s = 2.0,       -- the player keeps its carriageway this long after leaving its width (spins)
   stickLat_m = 2.0,               -- the current carriageway wins unless another line is this much closer
@@ -189,6 +198,7 @@ M.v = {
   puppetPixelSkip = 0.35,         -- skip a pose push while screen motion stays under this many pixels
   screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
   laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
+  lcMaxSlope = 0.18,              -- sideways speed at most this x forward speed (~10 deg) while changing lane (owner 2026-12-06: cars slid sideways)
   lcCooldown_s = 10,              -- pause after a lane change before the next discretionary one (x0.7..1.3)
   lcNoReturn_s = 30,              -- no discretionary change back to the lane just left within this time
 
@@ -211,6 +221,7 @@ M.v = {
   edgeSlow = 0.8,                 -- the micro window's first cars follow the macro road ahead when it is under this x vf
   anticipation = 1.0,             -- 0..1: drivers make up for the delay by looking ahead (Human Driver Model)
   politeness = 0.3, lcThreshold = 0.25, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
+  passStuck = 1.2, passLook_m = 120, passDeficit = 0.15,  -- held 15 %+ below the desired speed: a bonus to pass (#71)
   courtesy = 0.6,                 -- share of drivers who open a gap for a merging car
   zipperRange_m = 250,            -- forced merges start this far before a blockage
   noise_ms2 = 0.15,
@@ -361,6 +372,12 @@ M.t = {
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
                                   -- the first time mid-drive); false: behind the loading screen or at a calm moment
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
+  smoothMotion = true,           -- model cars move on smooth curves between model steps, round the line's corners
+                                 -- (micro.pose); off = 0.11.0's straight lines and sharp corners
+  drawPreRender = true,          -- model cars are placed in onPreRender (after the frame's physics); off = in onUpdate
+  playerClock = true,            -- ... at this frame's physics time, the player's (main.drawClock); off = the model's own time
+  modelTilt = true,              -- model cars pitch and roll with the ground under their wheels (ground.carTilt);
+                                 -- off = drawn level as in 0.11.0
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
   fadeMode = 'auto',             -- 'auto' = cross-fade every LOD change (fade.lua), 'off' = instant changes
   fadeStatic = 'off',            -- how LOD 0 / LOD 1 objects fade: 'off' (overlap, never doubled), 'distance' (ignored

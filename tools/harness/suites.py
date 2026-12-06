@@ -1257,6 +1257,40 @@ SUITES['jitter-i405'] = {
 }
 
 
+# Frame-order trace (Aidan 2026-12-06: "cars still shake ... track down this issue"). Diagnostic, no pass/fail:
+# frames_probe.lua records every drawn frame (the player's ref node before and after physics, his scene position, the
+# camera, onUpdate's and onPreRender's dtSim, the drawn alpha, and where the nearest model car beside him was put)
+# for 1500 frames in each phase: 0 shipped (onPreRender + player clock), 1 onPreRender with the model's own time,
+# 2 drawn in onUpdate (0.11.0), 3 shipped with the pixel skip on. Read with tools/harness/frames_report.py.
+_FRAMES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frames_probe.lua'), encoding='utf-8').read()
+_FRAME_PHASES = [
+    {'puppetPixelSkip': 0.0, 't': {'drawPreRender': True, 'playerClock': True}},
+    {'puppetPixelSkip': 0.0, 't': {'drawPreRender': True, 'playerClock': False}},
+    {'puppetPixelSkip': 0.0, 't': {'drawPreRender': False, 'playerClock': False}},
+    {'puppetPixelSkip': 0.35, 't': {'drawPreRender': True, 'playerClock': True}},
+]
+
+
+def frames_steps(n=1500):
+    steps = [{'do': 'lua', 'code': _FRAMES % ('install', '0', 0), 'timeout': 30, 'save': 'frames_install'},
+             {'do': 'freeze', 'on': False}, {'mark': 'frames'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 15}]
+    for k, ph in enumerate(_FRAME_PHASES):
+        steps += [{'do': 'lua', 'code': _FRAMES % ('stop', '0', 0), 'timeout': 30},
+                  {'do': 'config', 'v': {'puppetPixelSkip': ph['puppetPixelSkip']}, 't': ph['t']}, {'sleep': 3},
+                  {'do': 'lua', 'code': _FRAMES % ('start', str(k), n), 'timeout': 30}, {'sleep': 25}]
+    steps += [{'do': 'lua', 'code': _FRAMES % ('stop', '0', 0), 'timeout': 30}]
+    steps += [{'do': 'lua', 'code': _FRAMES % ('dump', str(k), 0), 'timeout': 60, 'save': f'frames_{k}'}
+              for k in range(len(_FRAME_PHASES))]
+    return steps + [{'do': 'config', 't': {'drawPreRender': True, 'playerClock': True}},
+                     {'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['frames-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + frames_steps(),
+}
+
 # Cars on the game's lanes (Aidan, 2026-12-04: "cars still don't line up with lanes"). lanecheck_probe.lua compares
 # every drawn model car within 250 m with the nearest lane centre of the game's road graph (the AI's lanes), every 2 s
 # while the test car drives with the flow. Pass: p95 under 0.5 m.
@@ -1281,6 +1315,25 @@ SUITES['lanes-i405'] = {
 SUITES['lanes-ut-i80'] = {
     'earth': True,
     'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
+}
+# #61 diagnostic (2026-12-06; player: "LOD fake car colours don't match the soft bodies, oversaturated"): a real
+# simple_traffic car and four LOD 0 copies of its model in a row 22 m ahead, each copy another instanceColor rule for
+# the same paint (tools/harness/paint_probe.lua: raw, toLinear, REAL, toSrgb, desat30, left to right); three paints
+_PAINT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint_probe.lua'), encoding='utf-8').read()
+SUITES['diag-paint'] = {
+    'steps': stock_start() + [{'sleep': 60}]
+    + [step for i, x in enumerate((0.05, 0.35, 0.65)) for step in (
+        {'do': 'lua', 'code': _PAINT % ('place', x), 'timeout': 30, 'save': 'paint_%d' % i},
+        {'sleep': 4}, {'do': 'screenshot', 'name': 'paint_%d' % i})]
+    + [{'do': 'lua', 'code': _PAINT % ('clear', 0), 'timeout': 30}],
+}
+# #57 diagnostic (2026-12-06): lanes-ut-i80 with a longer drive and every miss kept, each with lanefix's target, free
+# pick, candidates and stuck pick (lanecheck_probe.lua), to see why the oncoming carriageway held 0.8 m short
+SUITES['diag-lanefix-ut-i80'] = {
+    'earth': True,
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM
+    + [{'do': 'lua', 'code': "rawset(_G, '__hwtLanesBadMax', 200) return true", 'timeout': 30}]
+    + lanecheck_steps(n=45),
 }
 SUITES['lanes-i5'] = {
     'earth': True,

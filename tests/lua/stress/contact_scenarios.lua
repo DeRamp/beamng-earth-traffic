@@ -134,6 +134,11 @@ Sc.slots1_weave = { player = Sc.weave.player, slots = 1, tod = 0.22 }
 Sc.slots2_swerve = { player = swerver(35, 1), slots = 2, tod = 0.22 }
 Sc.slots3_wrongway = { player = Sc.wrongway_weave.player, slots = 3, tod = 0.22 }
 Sc.slots2_parked = { player = Sc.parked_lane.player, slots = 2, tod = 0.22 }
+-- #99 stop-and-go: the player creeps and stops in a jam with the full physics cap. maxFlicker: soft bodies near him
+-- that went back to a model and came back within 3 s (2-16 per run before the fix) fail the run
+Sc.jam_creep = { tod = 0.22, maxFlicker = 2, player = function(st, t, dt, G)
+  st.v = math.max(0, 4 * math.sin(t / 5)); st.head = 1; st.s = st.s + st.v * dt; st.lat = laneLat(G, 1, st.s) end }
+Sc.jam_stopped = { tod = 0.22, maxFlicker = 2, player = Sc.parked_lane.player }
 Sc.slots1_reverse = { player = Sc.reverse_weave.player, slots = 1, tod = 0.22 }
 -- lane counts change along the road (Earth: 4 -> 2 -> 5 lanes)
 local function laneDrops(nodes)
@@ -285,7 +290,7 @@ Sc.ORDER = {
   'offramp_dive', 'parked_under_bridge', 'teleport_onto_model', 'teleport_onto_model_noreset', 'boxed_in_slots1',
   'boxed_in_slots2', 'pull_out', 'straddle_crawl', 'bus_swerve', 'farcam_weave', 'messy_binds_swerve',
   'messy_binds_wrongway', 'fade_distance_weave', 'curve_lane_fast', 'curve_weave', 'curve_shoulder',
-  'curve_wrongway',
+  'curve_wrongway', 'jam_creep', 'jam_stopped',
 }
 Sc.QUICK = 12
 Sc.CONTROLS = { 'control_noreal_weave', 'control_noreal_wrongway' }

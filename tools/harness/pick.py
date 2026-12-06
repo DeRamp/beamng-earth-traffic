@@ -55,6 +55,8 @@ FILE_AREAS = [
     (EXT + 'motion.lua', ['swap']),
     (EXT + 'earthcompat.lua', ['swap']),
     (EXT + 'contactguard.lua', ['swap', 'looks']),   # draw-side guard: hides a model the player is about to reach
+    (EXT + 'obstacles.lua', ['swap', 'sim']),       # vehicles not ours block their lanes, no stand-in on them (#63, #66)
+    (EXT + 'gpsarrows.lua', ['looks']),          # GPS route arrows kept off the model cars (#89)
     ('mod/lua/vehicle/*', ['swap', 'core']),
     # the traffic model
     (EXT + 'micro.lua', ['sim', 'perf']),
@@ -91,6 +93,7 @@ FILE_AREAS = [
     ('mod/hwTraffic/*', ['data']),
     # the game's own traffic off our highways
     (EXT + 'worldtraffic.lua', ['world']),
+    (EXT + 'tdscompat.lua', ['world', 'swap']),     # beside Traffic driver styles: unpark out of sight, its mod cars
     # BeamNG.Earth's distant traffic lights off on our highways (0.11.0)
     (EXT + 'earthlights.lua', ['earthlights']),
     # menus, windows, reports, stats: smoke loads them; the report button is checked by hand (CLAUDE.md)
@@ -155,10 +158,11 @@ AREA_SUITES = {
     'sim': ['drive-i405', 'drive-i405-noon', 'drive-i405-early', 'drive-i5-am', 'stall-i405', 'drive-shoulder-jam',
             'drive-median-jam', 'jitter-i405', 'long-i405', 'contact-noon'],
     'looks': ['materials', 'lod0', 'lod1', 'lod-cycle', 'drive-i405-night', 'perf-parked', 'perf-parts',
-              'jitter-i405', 'first-load'],
+              'jitter-i405', 'first-load', 'diag-paint'],
     'road': ['audit-i90', 'audit-i405', 'audit-i40-abq', 'audit-i40-hops', 'gap-i90', 'structures', 'bridge-ramps',
              'drive-ut-i80', 'drive-ut-i215', 'drive-i5-lanes', 'lanes-i405', 'lanes-ut-i80', 'lanes-i5',
-             'diag-ut-edges', 'diag-i405-edges', 'grade-swaps', 'diag-ramps-i405', 'diag-ramps-ut-i80'],
+             'diag-ut-edges', 'diag-i405-edges', 'grade-swaps', 'diag-ramps-i405', 'diag-ramps-ut-i80',
+             'diag-lanefix-ut-i80'],
     'data': ['load-i405', 'first-load', 'teleport-sweep', 'beside-road', 'drive-i90', 'long-i405', 'i405-reload',
              'drive-ut-i80', 'i405-nightly'],
     'world': ['world-traffic', 'beside-road'],
@@ -173,7 +177,7 @@ AREA_SUITES = {
     'welcome': ['welcome'],
 }
 # never picked by a change, and left out of --release: setup-only suites to look round by hand
-MANUAL = {'setup', 'i405-setup'}
+MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trace, no pass/fail
 
 
 def git(*args):

@@ -421,6 +421,17 @@ local function buildJob(cfg, vid)
 end
 
 -- ------------------------------------------------------------------ LOD 1
+-- #68 (player: "LOD van boxy"): every LOD 1 got the same budget (lod1Tris, 2,500), so a big van kept 3% of its LOD 0
+-- (77 k) and its large flat sides went boxy, where a car keeps 4-5%. Bigger bodies get more, by the config's model.
+M.LOD1_SCALE = { van = 2.0, pickup = 1.5, roamer = 1.3, lansdale = 1.3, bastion = 1.1, fullsize = 1.1 }
+
+-- The LOD 1 triangle budget of config cfg (its name starts with the model: van_beamcom, pickup_d35, ...).
+function M.lod1Target(cfg)
+  local base = config.v.lod1Tris or meshlod.TARGET_TRIS
+  local model = type(cfg) == 'string' and cfg:match('^([%w]+)') or nil
+  return math.floor(base * (model and M.LOD1_SCALE[model:lower()] or 1) + 0.5)
+end
+
 function M.lod1Path(lod0Path)
   return (lod0Path:gsub('%.dae$', '')) .. '_l1v' .. meshlod.VERSION .. '.dae'
 end
@@ -458,7 +469,7 @@ local function lod1Job(cfg, lod0)
       sliceStart = os.clock()
     end
   end
-  local ok2, out, prof, st = pcall(meshlod.build, text, config.v.lod1Tris, tick)
+  local ok2, out, prof, st = pcall(meshlod.build, text, M.lod1Target(cfg), tick)
   if not ok2 then return lod1Fail(cfg, 'simplifying failed: ' .. tostring(out)) end
   if not st or (st.tris1 or 0) < 50 then return lod1Fail(cfg, 'nothing left after simplifying') end
   local wf = rawget(_G, 'writeFile')
