@@ -1523,8 +1523,18 @@ SUITES['diag-reach-quick'] = {
 # sample, then the tiles asked for, 60 s of samples with the tap parsing each tile once (and handing it on to Earth),
 # 20 s with the tap not parsing (Earth reads the files itself: item e), 30 s parsing again, a dump for the offline
 # fixtures, then Earth's own lights on and the clock at night for 30 s (items f, g: do Earth's lights still get
-# tiles, who sends enabled / reset), then everything restored.
+# tiles, who sends enabled / reset, and a second request of ours with reset while theirs is on), then everything
+# restored. Each probe result is one JSON string (the harness cuts returned tables at depth 4 / 200 keys).
 _SKEL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'skeleton_probe.lua'), encoding='utf-8').read()
+
+
+# a left-over probe state (a run stopped early with --keep-game / --attach): its wraps are put back first
+_SKEL_RESET = ("local m = rawget(_G, '__hwtSkel'); if m then "
+               "local core = rawget(_G, 'beamngEarth_core'); "
+               "local tv = (core and core._trafficvisuals) or package.loaded['beamngEarth/trafficvisuals']; "
+               "if tv and m.orig then tv.onMessage = m.orig end; "
+               "local net = package.loaded['beamngEarth/net']; if net and m.origSend then net.send = m.origSend end end; "
+               "rawset(_G, '__hwtSkel', nil) return true")
 
 
 def _skel(action, name, timeout=60):
@@ -1532,7 +1542,7 @@ def _skel(action, name, timeout=60):
 
 
 def skel_steps(tag, every=10, night_hour=21.5):
-    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtSkel', nil) return true", 'timeout': 30},
+    steps = [{'do': 'lua', 'code': _SKEL_RESET, 'timeout': 30},
              {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'base'},
              {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100},
              {'sleep': every}, _skel('sample', f'{tag}_base'),
@@ -1550,6 +1560,8 @@ def skel_steps(tag, every=10, night_hour=21.5):
               {'do': 'setTime', 'hour': night_hour, 'play': False}]
     for k in range(6):
         steps += [{'sleep': 5}, _skel('sample_shape' if k == 5 else 'sample', f'{tag}_n{k:02d}')]
+        if k == 3:   # item g: our request (with reset) while Earth's lights ask
+            steps += [_skel('request2', f'{tag}_request2')]
     return steps + [_skel('stop', f'{tag}_stop'), {'do': 'drive', 'mode': 'stop'}, {'do': 'perf', 'on': False},
                     {'mark': 'end'}]
 

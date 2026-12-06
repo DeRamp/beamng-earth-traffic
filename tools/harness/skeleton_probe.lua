@@ -47,6 +47,12 @@ if not mem then
   rawset(_G, '__hwtSkel', mem)
 end
 local out = { action = action, t = world and world.now() }
+-- the result goes back as one JSON string: the harness's plain() cuts a returned table at depth 4 and 200 keys
+local function finish(o)
+  local okJ, js = pcall(function() return require('hwTraffic/diag').json(o) end)
+  if okJ then return js end
+  return { err = 'json: ' .. tostring(js) }
+end
 
 local function hist(h, v)
   v = tostring(v)
@@ -182,11 +188,15 @@ local function tvStatus()
   return { t = world and world.now(), requested = st.requested, enabled = st.enabled, withoutTraffic = st.withoutTraffic,
     capable = st.capable, tiles = st.tiles, routes = st.routes, points = st.points, pendingPoints = st.pendingPoints,
     deferred = st.deferredTiles, cars = st.cars, visible = st.visible, meanMs = st.meanMs, maxMs = st.maxMs,
-    frames = st.frames }
+    frames = st.frames, isNight = (function()
+      local nl = package.loaded['beamngEarth/nightlights']
+      local okN, r = pcall(function() return nl and nl.isNight() end)
+      return okN and r or nil
+    end)() }
 end
 
 if action == 'request' then
-  if tv and not mem.orig then mem.orig = tv.onMessage; tv.onMessage = tap end
+  if tv and not mem.orig then mem.orig, mem.tap = tv.onMessage, tap; tv.onMessage = tap end
   wrapSend()
   if net and not mem.asked then
     mem.ours = true
@@ -196,6 +206,15 @@ if action == 'request' then
   end
   out.wrapped = mem.orig ~= nil
   out.sendWrapped = mem.origSend ~= nil
+elseif action == 'request2' then
+  -- g: our request (with reset) while Earth's own lights are asking: does it reset theirs (dups, drops, tiles after)
+  out.earthRequestedBefore = tv and tv.status and tv.status().requested
+  if net then
+    mem.ours = true
+    out.sent = pcall(net.send, { type = 'traffic_visuals', enabled = true, reset = true })
+    mem.ours = false
+    mem.asked = true
+  end
 elseif action == 'parse_off' then
   mem.parse = false
 elseif action == 'parse_on' then
@@ -230,7 +249,7 @@ elseif action == 'stop' then
   local sendWas = mem.origSend
   if net and mem.origSend then net.send = mem.origSend; mem.origSend = nil end
   mem.asked = nil
-  out.restored = { onMessage = tv ~= nil and tv.onMessage ~= tap, send = net ~= nil and (sendWas == nil or net.send == sendWas) }
+  out.restored = { onMessage = tv ~= nil and (mem.tap == nil or tv.onMessage ~= mem.tap), send = net ~= nil and (sendWas == nil or net.send == sendWas) }
 end
 
 out.parse = mem.parse
@@ -249,7 +268,7 @@ end
 -- ------------------------------------------------------------------ the player
 local pv = world and world.playerVehicle()
 local pose = api and api.pose and api.pose()
-if not (S and pv and pose) then out.err = 'no mod, player or Earth pose'; return out end
+if not (S and pv and pose) then out.err = 'no mod, player or Earth pose'; return finish(out) end
 local pp = pv:getPosition()
 local cx, cy, cz = pp.x, pp.y, pp.z
 local hd = math.rad(pose.heading or 0)
@@ -270,8 +289,9 @@ if pose.speed and pose.speed > 3 and pose.ve and pose.vn then
   end
 end
 
-if action == 'parse_off' or action == 'parse_on' or action == 'lights' or action == 'stop' or action == 'request' then
-  return out
+if action == 'parse_off' or action == 'parse_on' or action == 'lights' or action == 'stop' or action == 'request'
+    or action == 'request2' then
+  return finish(out)
 end
 
 -- ------------------------------------------------------------------ tile frame -> game (one affine map per tile)
@@ -299,7 +319,7 @@ local function affine(tile)
         (nz - oz) / 1000, (ux - ox) / 50, (uy - oy) / 50, (uz - oz) / 50, pz, g }
     end
   end)
-  mem.aff[tile.key] = f
+  if f then mem.aff[tile.key] = f end      -- (a failure, e.g. mid-rebase, is tried again next time)
   return f or nil
 end
 local function apply(f, x, y, z)
@@ -369,7 +389,7 @@ out.g = { sends = mem.sends }
 
 if not mem.askedAt or not (geodesy and api and api.toGame) then
   out.note = 'no tiles asked for yet, or no geodesy / toGame'
-  return out
+  return finish(out)
 end
 local tA = clock()
 
@@ -441,7 +461,8 @@ local function nearest(x, y, dx, dy)
         for _, sg in ipairs(t) do
           local ex, ey = sg[4] - sg[2], sg[5] - sg[3]
           local L = sqrt(ex * ex + ey * ey)
-          if L > 0 and abs((ex * dx + ey * dy) / L) > MATCH_COS then
+          local cs = L > 0 and (ex * dx + ey * dy) / L or 0
+          if (sg[1] == 'cw' and cs > MATCH_COS) or (sg[1] ~= 'cw' and abs(cs) > MATCH_COS) then
             -- only a foot inside the piece: past the end of a reference line nothing is measured (a clamped
             -- foot there would read the distance along the road as an offset)
             local u = ((x - sg[2]) * ex + (y - sg[3]) * ey) / (L * L)
@@ -491,7 +512,7 @@ for _, tile in pairs(mem.tiles) do
   end
 end
 nMajor = #paths
-local rays, RAY_CAP = 0, 500
+local RAY_CAP, CAP = 200, 30000      -- rays per band per sample; accumulator cap
 for _, p in ipairs(paths) do
   local xs, ys, zs = p.xs, p.ys, p.zs
   local carry = 0
@@ -519,21 +540,22 @@ for _, p in ipairs(paths) do
             -- Earth's drawn line: shifted right of travel by offset (distanttraffic.prepare)
             local drawn = p.off ~= 0 and nearest(x + dy * p.off, y - dx * p.off, dx, dy) or raw
             for _, kind in ipairs({ 'getMap', 'server', 'cw' }) do
-              if raw[kind] then push(A(bn .. '.' .. kind .. '.raw'), raw[kind].d) end
-              if drawn[kind] then push(A(bn .. '.' .. kind .. '.drawn'), drawn[kind].d) end
+              if raw[kind] then push(A(bn .. '.' .. kind .. '.raw'), raw[kind].d, CAP) end
+              if drawn[kind] then push(A(bn .. '.' .. kind .. '.drawn'), drawn[kind].d, CAP) end
               if raw[kind] then
-                push(A(bn .. '.' .. kind .. '.rawSameDir'), raw[kind].same and 1 or 0)
-                push(A(bn .. '.' .. kind .. '.dzLine'), abs(z - raw[kind].z))
+                push(A(bn .. '.' .. kind .. '.dzLine'), abs(z - raw[kind].z), CAP)
+                push(A(bn .. '.' .. kind .. '.lat'), raw[kind].lat, CAP)
               end
             end
             -- b: z vs the mod's shown height on the matched carriageway, and vs a ray at the point
             local m = raw.cw
             if m and m.cw and ground and m.s then
               local okZ, zs2 = pcall(ground.zShown, m.cw, m.s, nil)
-              if okZ and zs2 then push(A(bn .. '.dzShown'), abs(z - zs2)); push(A(bn .. '.dzShownSigned'), z - zs2) end
+              if okZ and zs2 then push(A(bn .. '.dzShown'), abs(z - zs2), CAP); push(A(bn .. '.dzShownSigned'), z - zs2, CAP) end
             end
-            if rays < RAY_CAP and world and (A(bn .. '.samples')[1] % 3 == 0) then
-              rays = rays + 1
+            local rb = A(bn .. '.rays')
+            if (rb[1] or 0) < RAY_CAP and world and (A(bn .. '.samples')[1] % 3 == 0) then
+              rb[1] = (rb[1] or 0) + 1
               local gz = world.groundZ(x, y, z + 20 - 4)
               if gz and not (abs(gz) < 0.01 and abs(z) > 20) and gz > z - 40 then
                 push(A(bn .. '.dzRay'), abs(z - gz)); push(A(bn .. '.dzRaySigned'), z - gz)
@@ -554,11 +576,8 @@ local function band(bn)
   for _, kind in ipairs({ 'getMap', 'server', 'cw' }) do
     local raw, dr = acc[bn .. '.' .. kind .. '.raw'], acc[bn .. '.' .. kind .. '.drawn']
     if raw or dr then
-      local same = acc[bn .. '.' .. kind .. '.rawSameDir'] or {}
-      local sn = 0
-      for _, v in ipairs(same) do sn = sn + v end
       r[kind] = { raw = stats(raw or {}), drawn = stats(dr or {}), rawOver3 = over(raw or {}, 3), drawnOver3 = over(dr or {}, 3),
-        sameDir = #same > 0 and floor(sn / #same * 100 + 0.5) / 100 or nil, dzLine = stats(acc[bn .. '.' .. kind .. '.dzLine'] or {}) }
+        latSigned = stats(acc[bn .. '.' .. kind .. '.lat'] or {}), dzLine = stats(acc[bn .. '.' .. kind .. '.dzLine'] or {}) }
     end
   end
   r.dzShown = stats(acc[bn .. '.dzShown'] or {})
@@ -730,4 +749,4 @@ if action == 'dump' then
   end
   out.dump = dump
 end
-return out
+return finish(out)
