@@ -61,6 +61,9 @@ local function cleanup(main)
   main.S.mapWhyLogged, main.S.usWhy = nil, nil
   require('hwTraffic/config').t.mapFallback = true
   setSpeed(29)
+  for _, nd in pairs(map.getMap().nodes) do
+    for _, l in pairs(nd.links) do if l.wasOneWay ~= nil then l.oneWay, l.wasOneWay = l.wasOneWay, nil end end
+  end
   rawset(_G, 'beamngEarth_api', nil)
 end
 
@@ -296,6 +299,32 @@ function S.left_corridor_is_replaced()
   usdata.DIRS = { '/hwTraffic/us/', '/settings/hwTraffic/us/' }
   usdata.init(function() return nil end)
   corridorLoad.usReload()
+end
+
+-- Aidan 2026-12-06 (rural Alaska, NZ SH1): an undivided highway at 95 km/h or more gets estimated traffic both ways;
+-- a slower two-way road does not
+function S.fast_two_way_highway()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  for _, c in ipairs({ { 100 / 3.6, true }, { 65 * 0.44704, true }, { 55 * 0.44704, false } }) do
+    cleanup(main)
+    setSpeed(c[1])
+    for _, nd in pairs(map.getMap().nodes) do
+      for _, l in pairs(nd.links) do if l.wasOneWay == nil then l.wasOneWay, l.oneWay = l.oneWay, false end end
+    end
+    earth(E, 64.0, -149.0)
+    main.onExtensionLoaded()
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+    run(E, main, 8)
+    noErrors()
+    local got = main.S.cor and main.S.cor.auto == 'map' or false
+    T.eq(got, c[2], string.format('%.0f km/h two-way: %s', c[1] * 3.6, tostring(main.S.mapWhyLogged)))
+    if got then
+      T.eq(#main.S.cor.order, 2, 'both directions')
+      T.eq(main.S.cor.cways.A.spec.demand.tier, 4, 'estimated volume')
+    end
+  end
+  cleanup(main)
 end
 
 return S

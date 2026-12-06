@@ -323,6 +323,11 @@ M.worldDemand = worldDemand
 -- expressways, many European and Asian urban motorways and US 50 mph expressways are posted 80 km/h. The limit read is
 -- the posted one (legalSpeed), so bends and junction approaches no longer count.
 M.FAST_MS = 22.2          -- m/s (80 km/h, 50 mph)
+-- Undivided (two-way) highways, Aidan 2026-12-06 ("yes, add them": rural Alaska's 65 mph Parks Hwy, NZ SH1 at
+-- 100 km/h): 95 km/h and up. Lower would take in every rural road (Earth's US rural default for a secondary road is
+-- 55 mph, France's two-lane roads 80 km/h); 60 mph US highways, 100 km/h roads (NZ, AU, Germany's Bundesstrassen)
+-- and US trunks (rural default 65 mph) count.
+M.FAST_TWO_WAY_MS = 26.4  -- m/s (95 km/h, 59 mph)
 M.FAST_NEAR_M = 30        -- the player within this of the road (on the shoulder counts)
 M.NEAR_DATA_M = 60        -- a data road farther than this from the player is another road (loadUS notNear)
 -- A link's legal limit (m/s). BeamNG.Earth's link.speedLimit is what its AI drives: the posted limit lowered for a
@@ -347,12 +352,19 @@ function M.fastRoadHere()
   if dist and dist > M.FAST_NEAR_M then return false, 'no road within ' .. M.FAST_NEAR_M .. ' m' end
   local l = getLink(m, n1, n2)
   if not l then return false, 'no link' end
-  if not l.oneWay then return false, 'a two-way road (not a divided highway)' end
   local sp = M.legalSpeed(l)
-  if sp < M.FAST_MS then return false, string.format('a slow road (%.0f km/h)', sp * 3.6) end
   local a = l.inNode or n1
   local b = (a == n1) and n2 or n1
-  local lanes = linkLanes(l, a, m.nodes[b] and m.nodes[b].radius)
+  local lanes, back = linkLanes(l, a, m.nodes[b] and m.nodes[b].radius)
+  if not l.oneWay then
+    -- an undivided highway (Aidan 2026-12-06: rural Alaska, NZ SH1): faster than FAST_TWO_WAY_MS, a lane each way
+    if sp < M.FAST_TWO_WAY_MS then
+      return false, string.format('a two-way road under %.0f km/h (%.0f km/h)', M.FAST_TWO_WAY_MS * 3.6, sp * 3.6)
+    end
+    if lanes < 1 or (back or 0) < 1 then return false, 'a two-way road without a lane each way' end
+    return true, string.format('two-way, %d+%d lanes at %.0f km/h', lanes, back, sp * 3.6)
+  end
+  if sp < M.FAST_MS then return false, string.format('a slow road (%.0f km/h)', sp * 3.6) end
   if lanes < 2 then return false, 'one lane (a ramp?)' end
   return true, string.format('%d lanes at %.0f km/h', lanes, sp * 3.6)
 end
