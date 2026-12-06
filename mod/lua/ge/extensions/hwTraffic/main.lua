@@ -187,6 +187,20 @@ local function mapFallback(quiet)
 end
 M.mapFallback = mapFallback
 
+-- Is the player over FAR_DATA_M from every carriageway line of the loaded corridor (teleported away, or long gone)?
+M.FAR_DATA_M = 2000
+local function farFromCorridor()
+  local veh = world.playerVehicle()
+  if not (veh and S.cor) then return false end
+  local c = world.vehCentre(veh)
+  for _, id in ipairs(S.cor.order) do
+    local cw = S.cor.cways[id]
+    local _, _, d2 = geo.project(cw.line, c.x, c.y)
+    if d2 and d2 < M.FAR_DATA_M * M.FAR_DATA_M then return false end
+  end
+  return true
+end
+
 local function stepUSSoft()
   local job = S.usJob
   if not job then return end
@@ -217,8 +231,16 @@ local function stepUSSoft()
   end
   if job.cor then S.usWhyLogged = nil end
   if not job.cor then
-    -- no data road here: on a fast divided road, estimated traffic from the road graph instead
-    if not S.W and S.usWhy and S.usWhy:find('no motorway', 1, true) then mapFallback() end
+    -- no data road here: on a fast divided road, estimated traffic from the road graph instead.
+    -- Bug report 7e9c8f1f (2026-12-06, Aidan, AK 2 in Fairbanks): this ran only with no corridor loaded. Teleported
+    -- from I-405, the rebase had placed the I-405 corridor again (far away), so the fallback never ran and the
+    -- highway got nothing for 20 min. Now it also runs when the player is over FAR_DATA_M from every carriageway of
+    -- the data corridor (a shoulder stop or a side road near it keeps it), and with no highway there either the far
+    -- corridor is dropped. A map corridor keeps followMap's own rebuild rules.
+    local offData = S.W and S.cor and S.cor.us and S.cor.auto ~= 'map' and farFromCorridor()
+    if (not S.W or offData) and S.usWhy and S.usWhy:find('no motorway', 1, true) then
+      if not mapFallback() and offData then M.unloadCorridor(true) end
+    end
     S.easeNext = nil
     return
   end

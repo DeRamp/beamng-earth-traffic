@@ -312,7 +312,10 @@ M.worldDemand = worldDemand
 -- pack has the road). BeamNG.Earth's graph has a speed on every link (the posted limit, else its road class's
 -- default) and calls a link of FAST_MS or more a fast road (navgraph FAST_HALO_MS: motorways, fast trunk roads); a
 -- one-way link that fast with 2+ lanes is a carriageway of a divided highway, not a town street or a ramp.
-M.FAST_MS = 24.5          -- m/s (55 mph, 88 km/h), BeamNG.Earth navgraph.FAST_HALO_MS
+-- 2026-12-06 (Aidan: "they should work world wide"): 24.5 m/s sat exactly on 55 mph (24.59 m/s; AK 2 Richardson
+-- Highway in Fairbanks is a 55 mph divided trunk), and left out 80 km/h and 50 mph expressways (much of Europe and
+-- Asia, UK urban dual carriageways). The one-way and 2-lane checks keep town streets out.
+M.FAST_MS = 22.0          -- m/s (79 km/h: 80 km/h and 50 mph roads count)
 M.FAST_NEAR_M = 30        -- the player within this of the road (on the shoulder counts)
 function M.fastRoadHere()
   local m = mapData()
