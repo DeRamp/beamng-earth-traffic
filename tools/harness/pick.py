@@ -170,7 +170,7 @@ AREA_SUITES = {
     'world': ['world-traffic', 'beside-road'],
     'unbuilt': ['unbuilt-la-i110', 'unbuilt-i405-control'],
     'earthlights': ['earthlights-night-i405'],
-    'drive': ['drive-i405', 'drive-i90', 'swap-stress', 'perf-drive', 'perf-i405-drive', 'contact-i405'],
+    'drive': ['drive-i405', 'drive-i90', 'swap-stress', 'perf-drive', 'perf-i405-drive', 'contact-i405', 'release-smoke'],
     'perf': ['perf-parked', 'perf-drive', 'perf-i405', 'perf-i405-drive', 'perf-pool', 'perf-parts', 'perf-probe',
              'first-load', 'first-load-old'],
     'probes': ['probes'],

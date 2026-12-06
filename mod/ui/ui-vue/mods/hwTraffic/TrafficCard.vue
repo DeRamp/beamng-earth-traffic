@@ -58,7 +58,7 @@
         </template>
       </template>
 
-      <p class="hw-note">Version {{ state.version }}. More settings: Advanced.</p>
+      <p class="hw-note">Version {{ state.build || state.version }}<template v-if="state.build && state.build !== state.version">, {{ state.drive === 'path' ? 'our routes' : 'game traffic mode' }}</template>. More settings: Advanced.</p>
     </div>
     <div class="hw-body" v-else-if="loaded">
       <p>The traffic mod is not loaded.</p>

@@ -3,6 +3,17 @@
 local M = {}
 
 M.VERSION = '0.12.1'
+-- Test-build label (workflow rules, Aidan 2026-12-06): `tools/make_zip.py --prs 86,87` writes hwTraffic/buildinfo.lua
+-- into the zip, e.g. '0.12.1-test+86.87@abc1234', shown on the ESC Traffic page and in the debug window title. A
+-- release zip has no buildinfo, so BUILD is the version. Checked with FS first so a release logs no missing-module error.
+do
+  local has = true
+  local fsOk, exists = pcall(function() return FS:fileExists('/lua/ge/extensions/hwTraffic/buildinfo.lua') end)
+  if fsOk then has = exists and true or false end
+  local ok, bi = false, nil
+  if has then ok, bi = pcall(require, 'hwTraffic/buildinfo') end
+  M.BUILD = (ok and type(bi) == 'table' and type(bi.label) == 'string' and bi.label) or M.VERSION
+end
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 

@@ -718,7 +718,7 @@ function M.draw(S, main)
   open = open or im.BoolPtr(true)
   open[0] = true
   if im.SetNextWindowSize and im.ImVec2 then im.SetNextWindowSize(im.ImVec2(760, 560), im.Cond_FirstUseEver or 4) end
-  if im.Begin('hwTraffic ' .. config.VERSION .. '###hwTraffic', open) then
+  if im.Begin('hwTraffic ' .. (config.BUILD or config.VERSION) .. '###hwTraffic', open) then
     if im.BeginTabBar('hwtabs') then
       curS, curMain = S, main
       tabs = tabs or {   -- built once (closures read curS / curMain): no table or closure garbage per frame
