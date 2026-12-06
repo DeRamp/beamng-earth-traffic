@@ -28,6 +28,7 @@ M.JOIN_SEARCH_M = 25
 M.JOIN_DEG = 30
 M.GAP_BRIDGE_M = 150
 M.BRIDGE_LAT_M = 15
+M.OPP_KEEP_M = 60
 M.PAIR_SEARCH_M = 120
 M.CHAIN_MAX_M = 6500
 
@@ -558,7 +559,8 @@ function M.opposite(c)
     if p and not own[p.id] and angle(segBearing(L, s[3]), rb) <= M.JOIN_DEG then cands[#cands + 1] = { s[5], s[6], s[7] } end
   end
   table.sort(cands, function(a, b) return a[1] < b[1] end)
-  -- each candidate's chain, kept while it runs alongside c (within PAIR_SEARCH_M); the longest such wins
+  -- each candidate's chain, kept while it runs alongside c (within OPP_KEEP_M: a branch leaving at a fork is cut
+  -- soon, AK-2 autopilot run 2026-12-06, where B ran on along another road); the longest such wins
   local geo = require('hwTraffic/geo')
   local cl = geo.polyline((function() local t = {} for k = 1, n do t[k] = { c.xs[k], c.ys[k], c.zs[k] } end return t end)())
   local best, bestLen
@@ -571,7 +573,7 @@ function M.opposite(c)
       local keep = 0
       for v = 1, o.n do
         local _, lat = geo.project(cl, o.xs[v], o.ys[v])
-        if not lat or abs(lat) > M.PAIR_SEARCH_M then break end
+        if not lat or abs(lat) > M.OPP_KEEP_M then break end
         keep = v
       end
       if keep >= 2 then

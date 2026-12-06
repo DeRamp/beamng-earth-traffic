@@ -447,6 +447,7 @@ local function growMap(now, left)
   -- not worth a move yet (Earth's graph reaches no further): try again in MAP_GROW_S
   if not n or n.s1 - o.s1 < M.MAP_GAIN_M then return left >= M.MAP_END_M end
   S.mapJob, S.mapGrowWhy, S.mapLostN = job2, nil, 0
+  if job2.kept then diag.log('I', 'corridor', 'estimated road grows on; kept as it was: %s', job2.kept) end
   return true
 end
 
