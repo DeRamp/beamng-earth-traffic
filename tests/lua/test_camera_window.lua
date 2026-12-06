@@ -36,8 +36,18 @@ function S.far_camera_takes_the_model_window()
   local lo, hi = span()
   T.ok(lo > ps - 1000 and hi < ps + 1000, string.format('window round the player (s %.0f): cars s %.0f-%.0f', ps, lo, hi))
   -- a free camera 2 km up the road
+  -- (#67 ring: the game's road graph exists only round the player, so the road checks stay with him; measured round
+  -- the camera they found no road there and hid every car within 150 m of it)
+  local lanefix = require('hwTraffic/lanefix')
+  local luOld, farthest = lanefix.update, 0
+  lanefix.update = function(cw, sC, ...)
+    if cw.id == 'A' then farthest = math.max(farthest, math.abs(sC - S2.player.s)) end
+    return luOld(cw, sC, ...)
+  end
   camAt = { x = 0, y = 2500, z = 20 }
   frames(300)
+  lanefix.update = luOld
+  T.ok(farthest < 100, string.format('road checks stay round the player: farthest %.0f m from him', farthest))
   T.ok(S2.camAnchor, 'camera holds the window')
   local near = 0
   for _, c in ipairs(ms.cars) do if not c.pinned and math.abs(c.s - (ps + 2500)) < 500 then near = near + 1 end end
