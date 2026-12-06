@@ -31,6 +31,7 @@ local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
 local worldtraffic = require('hwTraffic/worldtraffic')
+local obstacles = require('hwTraffic/obstacles')
 local lanefix = require('hwTraffic/lanefix')
 local helper = require('hwTraffic/helper')
 local stats = require('hwTraffic/stats')
@@ -845,6 +846,15 @@ local function update(dtReal, dtSim)
       end
     end
     if steerNow then real.wreckBlocks(msOf) end      -- a wreck blocks the lanes its body covers (drive-i5-am)
+    -- a stopped vehicle that is not ours (or the player, stopped) blocks the lanes its body covers (#63, #66)
+    if steerNow then
+      local pv = world.playerVehicle()
+      local pc = pv and world.vehCentre(pv)
+      obstacles.scan({ px = pc and pc.x, py = pc and pc.y, playerVid = pv and pv:getID(),
+        ownVid = function(id) return real.byVid[id] ~= nil or real.byTrailer[id] ~= nil end,
+        skipVid = function(id) return worldtraffic.parked[id] ~= nil end })
+      obstacles.applyBlocks(S.W.mic, real.footprintLanes)
+    end
     real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)

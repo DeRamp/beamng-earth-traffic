@@ -127,6 +127,7 @@ function Veh:delete() E.vehicles[self.id] = nil end
 
 function getObjectByID(id) return E.vehicles[id] or E.objects[id] end
 function getPlayerVehicle() return E.player end
+function getAllVehicles() local t = {}; for _, v in pairs(E.vehicles) do t[#t + 1] = v end; return t end
 
 be = {
   getPlayerVehicle = function(_, i) return E.player end,

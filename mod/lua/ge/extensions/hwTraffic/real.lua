@@ -17,6 +17,7 @@ local match = require('hwTraffic/match')
 local paints = require('hwTraffic/paints')
 local navgap = require('hwTraffic/navgap')
 local lanefix = require('hwTraffic/lanefix')
+local obstacles = require('hwTraffic/obstacles')
 
 local M = {}
 
@@ -563,6 +564,8 @@ function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
     if M.blockedByPlayer(x, y, dx, dy, len, width, forced and spacing or nil, c.x, c.y, d and d.x, d and d.y,
       world.vehLength(pv), world.vehWidth(pv)) then return 'player' end
   end
+  -- a vehicle that is not ours (the car he stepped out of, a stopped car: obstacles.lua, issue #63)
+  if obstacles.blockedAt(x, y, dx, dy, len, width, forced and spacing or nil, M.blockedByPlayer) then return 'vehicle' end
   return M.blockedByReal(x, y, dx, dy, len, width, self, spacing)
 end
 
