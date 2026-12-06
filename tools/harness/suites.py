@@ -1257,6 +1257,40 @@ SUITES['jitter-i405'] = {
 }
 
 
+# Frame-order trace (Aidan 2026-12-06: "cars still shake ... track down this issue"). Diagnostic, no pass/fail:
+# frames_probe.lua records every drawn frame (the player's ref node before and after physics, his scene position, the
+# camera, onUpdate's and onPreRender's dtSim, the drawn alpha, and where the nearest model car beside him was put)
+# for 1500 frames in each phase: 0 shipped (onPreRender + player clock), 1 onPreRender with the model's own time,
+# 2 drawn in onUpdate (0.11.0), 3 shipped with the pixel skip on. Read with tools/harness/frames_report.py.
+_FRAMES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frames_probe.lua'), encoding='utf-8').read()
+_FRAME_PHASES = [
+    {'puppetPixelSkip': 0.0, 't': {'drawPreRender': True, 'playerClock': True}},
+    {'puppetPixelSkip': 0.0, 't': {'drawPreRender': True, 'playerClock': False}},
+    {'puppetPixelSkip': 0.0, 't': {'drawPreRender': False, 'playerClock': False}},
+    {'puppetPixelSkip': 0.35, 't': {'drawPreRender': True, 'playerClock': True}},
+]
+
+
+def frames_steps(n=1500):
+    steps = [{'do': 'lua', 'code': _FRAMES % ('install', '0', 0), 'timeout': 30, 'save': 'frames_install'},
+             {'do': 'freeze', 'on': False}, {'mark': 'frames'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 15}]
+    for k, ph in enumerate(_FRAME_PHASES):
+        steps += [{'do': 'lua', 'code': _FRAMES % ('stop', '0', 0), 'timeout': 30},
+                  {'do': 'config', 'v': {'puppetPixelSkip': ph['puppetPixelSkip']}, 't': ph['t']}, {'sleep': 3},
+                  {'do': 'lua', 'code': _FRAMES % ('start', str(k), n), 'timeout': 30}, {'sleep': 25}]
+    steps += [{'do': 'lua', 'code': _FRAMES % ('stop', '0', 0), 'timeout': 30}]
+    steps += [{'do': 'lua', 'code': _FRAMES % ('dump', str(k), 0), 'timeout': 60, 'save': f'frames_{k}'}
+              for k in range(len(_FRAME_PHASES))]
+    return steps + [{'do': 'config', 't': {'drawPreRender': True, 'playerClock': True}},
+                     {'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['frames-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + frames_steps(),
+}
+
 # Cars on the game's lanes (Aidan, 2026-12-04: "cars still don't line up with lanes"). lanecheck_probe.lua compares
 # every drawn model car within 250 m with the nearest lane centre of the game's road graph (the AI's lanes), every 2 s
 # while the test car drives with the flow. Pass: p95 under 0.5 m.
