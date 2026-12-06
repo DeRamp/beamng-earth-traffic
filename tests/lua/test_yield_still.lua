@@ -39,7 +39,7 @@ local function setup(playerLat)
 end
 
 function S.next_lane_drives_past_a_standing_player()
-  local cw, ms, pc, car, run = setup()
+  local _, _, pc, car, run = setup()
   local beside = car(2, 2900)          -- the lane next to his
   local behind = car(1, 2900)          -- his own lane
   run(40)
@@ -48,7 +48,7 @@ function S.next_lane_drives_past_a_standing_player()
 end
 
 function S.player_across_two_lanes_holds_both()
-  local cw, ms, pc, car, run = setup((micro.laneLat(T.straightCorridor(8000, 3, {}), 1, 3000)
+  local _, _, pc, car, run = setup((micro.laneLat(T.straightCorridor(8000, 3, {}), 1, 3000)
     + micro.laneLat(T.straightCorridor(8000, 3, {}), 2, 3000)) / 2)
   local beside = car(2, 2900)
   run(40)
@@ -56,7 +56,7 @@ function S.player_across_two_lanes_holds_both()
 end
 
 function S.moving_player_keeps_the_old_yield()
-  local cw, ms, pc, car, run = setup()
+  local _, _, pc, car = setup()
   pc.v = 5
   local beside = car(2, 2900)
   for _ = 1, 40 * 5 do

@@ -686,7 +686,8 @@ function M.step(ms, st, dt, env)
       if d.lcT then
         -- (owner 2026-12-06: "cars should only be able to merge when they have enough forward speed, they awkwardly
         -- slide sideways"): the sideways speed never exceeds lcMaxSlope x the forward speed, so a car turns into the
-        -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off: the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
+        -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off:
+        -- the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
         local span = abs(target - (d.lcFrom or d.lat))
         local peak = 1.5 * span / lcDur
         local lk = peak > 1e-6 and min(1, d.v * (v.lcMaxSlope or 1e9) / peak) or 1
