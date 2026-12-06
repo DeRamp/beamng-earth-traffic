@@ -27,7 +27,7 @@ function S.route_is_sent_again_when_the_graph_reloads()
     VE.updateGFX(0.5)
     T.eq(#sent, 1, 'not again while the graph is the same')
     -- the graph is rebuilt: the car has passed 'a' (10 m ahead is too close), 'c' is outside the new graph
-    mapmgr.mapData = { graph = { a = {}, b = {} }, positions = { a = vec3(0, 10, 0), b = vec3(0, 150, 0) } }
+    rawget(_G, "mapmgr").mapData = { graph = { a = {}, b = {} }, positions = { a = vec3(0, 10, 0), b = vec3(0, 150, 0) } }
     VE.updateGFX(0.05)
     T.eq(#sent, 1, 'waits a moment for the AI to see the new graph')
     VE.updateGFX(0.1)
@@ -45,7 +45,7 @@ function S.another_mode_forgets_the_route()
     VE.drivePath({ wpTargetList = { 'b', 'c' } })
     ai.setMode('disabled')
     T.eq(modes[1], 'disabled', 'the game still gets the mode')
-    mapmgr.mapData = { graph = { b = {}, c = {} } }
+    rawget(_G, "mapmgr").mapData = { graph = { b = {}, c = {} } }
     VE.updateGFX(0.2); VE.updateGFX(0.2)
     T.eq(#sent, 1, 'a car told to stop is not sent its old route')
   end)
