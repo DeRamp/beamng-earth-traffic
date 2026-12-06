@@ -12,6 +12,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURES = os.path.join(ROOT, 'tests', 'lua', 'fixtures', 'earthroads')
+GRAPH_M = 600
 
 
 def results(run):
@@ -63,7 +64,13 @@ def write_fixture(tag, dump):
     os.makedirs(FIXTURES, exist_ok=True)
     tiles = dump.get('tiles') or []
     g = dump.get('graph')
-    data = {'note': 'BeamNG.Earth 1.11.1-beta route tiles (major paths only) and the server graph within 1.5 km of '
+    pose = dump.get('pose') or {}
+    if g and pose.get('x') is not None:      # trimmed: the server graph within GRAPH_M of the car, cm precision
+        r2 = GRAPH_M ** 2
+        keep = {k: [round(v, 2) if isinstance(v, float) else v for v in n] for k, n in (g.get('nodes') or {}).items()
+                if (n[0] - pose['x']) ** 2 + (n[1] - pose['y']) ** 2 < r2}
+        g = dict(g, nodes=keep, edges=[e for e in g.get('edges') or [] if str(e[0]) in keep and str(e[1]) in keep])
+    data = {'note': 'BeamNG.Earth 1.11.1-beta route tiles (major paths only) and the server graph within 600 m of '
                     'the car, from tools/harness/skeleton_probe.lua dump (step 0, docs/plan-road-skeleton.md)',
             'pose': dump.get('pose'), 'tiles': tiles, 'graph': g}
     path = os.path.join(FIXTURES, f'{tag}.json')
