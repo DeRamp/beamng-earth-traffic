@@ -1542,6 +1542,11 @@ SUITES['diag-routes-ak2'] = {
     # earthRoutes set in memory before the place loads, so the first estimated corridor already asks for the routes
     'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2'),
 }
+# the same with the game's AI driving (traffic mode), as run 20261206_122144: a player who leaves the estimated road
+SUITES['diag-routes-ak2-ai'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2', ai=True),
+}
 
 # Release smoke test (Aidan 2026-12-06, workflow rules: every release passes it, never skipped; the full suite stays
 # nightly). One Earth launch, about 7 min. Hard gates, each stops the run with an error:
