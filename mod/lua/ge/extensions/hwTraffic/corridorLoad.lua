@@ -221,7 +221,8 @@ end
 
 -- Follow the road from edge (a -> b) along direction, choosing the straightest continuation, for `len` metres.
 -- reverse: walking against the traffic (the part behind the player), so one-way links are followed backwards.
--- Returns list of { node, pos, lanes, speed, branches } in travel order.
+-- Returns list of { node, pos, lanes, speed, branches } in travel order, and why it stopped short of `len` (nil when
+-- it did not): 'against one-way at node X', 'graph edge at node X' (no way on in the graph Earth has loaded), ...
 local function walk(m, a, b, len, reverse)
   local out = {}
   local prev, cur = a, b
@@ -232,7 +233,7 @@ local function walk(m, a, b, len, reverse)
   while dist < len and guard < 20000 do
     guard = guard + 1
     local pc = nodePos(m, cur)
-    if not pc then break end
+    if not pc then return out, 'graph edge at node ' .. tostring(cur) .. ' (not in the graph)' end
     local pp = nodePos(m, prev)
     local dx, dy = pc.x - pp.x, pc.y - pp.y
     local dl = math.sqrt(dx * dx + dy * dy)
@@ -244,10 +245,13 @@ local function walk(m, a, b, len, reverse)
     out[#out + 1] = e
     -- choose the next node
     local best, bestDot = nil, 0.7
+    local seen, against1, bent, rough = 0, 0, 0, 0
     local hx, hy = dx / math.max(dl, 1e-6), dy / math.max(dl, 1e-6)
     for nb, l in pairs(neighbours(m, cur)) do
-      if nb ~= prev then
-        local pn = nodePos(m, nb)
+      -- #123 (AK-2, 2026-12-06): a neighbour missing from m.nodes ("attempt to index local 'pn'"): no way on there
+      local pn = nb ~= prev and nodePos(m, nb)
+      if pn then
+        seen = seen + 1
         local ex, ey = pn.x - pc.x, pn.y - pc.y
         local el = math.sqrt(ex * ex + ey * ey)
         local dot = (ex * hx + ey * hy) / math.max(el, 1e-6)
@@ -257,8 +261,19 @@ local function walk(m, a, b, len, reverse)
         local against = l.oneWay and l.inNode and (reverse and not inbound or not reverse and inbound)
         local cand = { node = nb, dot = dot, oneWay = l.oneWay, inbound = inbound, drivability = l.drivability }
         e.branches[#e.branches + 1] = cand
+        if dot <= 0.7 then bent = bent + 1
+        elseif against then against1 = against1 + 1
+        elseif (l.drivability or 1) < 0.25 then rough = rough + 1 end
         if not against and dot > bestDot and (l.drivability or 1) >= 0.25 then best, bestDot = nb, dot end
       end
+    end
+    if not best and dist < len then
+      local at = ' at node ' .. tostring(cur)
+      if seen == 0 then return out, 'graph edge' .. at end
+      -- the straight ways on (dot > 0.7) were blocked by a one-way or undrivable; a side road does not count
+      if against1 > 0 then return out, 'against one-way' .. at end
+      if rough > 0 then return out, 'undrivable link' .. at end
+      return out, 'no straight way on' .. at
     end
     if not best then break end
     prev, cur = cur, best
@@ -439,9 +454,22 @@ function M.buildHere(ahead, behind)
   local okR, n1, n2 = pcall(mp.findClosestRoad, p)
   if not okR or not n1 or not n2 then return nil, 'no road near the player' end
   local p1, p2 = nodePos(m, n1), nodePos(m, n2)
+  if not p1 or not p2 then return nil, 'the road near the player is not in the graph' end
+  -- Earth rebuilds and fills the graph (every 150 m the player moves, over several frames): the reverse index of a
+  -- table seen before may be stale, so it is built again for each corridor
+  outIndex[m] = nil
   if (p2.x - p1.x) * d.x + (p2.y - p1.y) * d.y < 0 then n1, n2 = n2, n1 end
-  local fwd = walk(m, n1, n2, ahead)
-  local back = walk(m, n2, n1, behind, true)
+  -- #123 (AK-2 in Fairbanks, 2026-12-06): Earth set the car down facing 191 deg across an eastbound one-way, the heading
+  -- picked westbound and both walks stopped after 60 m against the one-way. On a one-way link the travel direction is
+  -- the link's (inNode -> outNode), whatever the heading; a two-way road keeps the heading's.
+  local startLink = getLink(m, n1, n2)
+  if startLink and startLink.oneWay and startLink.inNode == n2 then n1, n2 = n2, n1 end
+  p1, p2 = nodePos(m, n1), nodePos(m, n2)
+  -- the direction of travel (the car's heading is not it when the car stands across the road)
+  local tl = math.max(1e-6, math.sqrt((p2.x - p1.x) ^ 2 + (p2.y - p1.y) ^ 2))
+  local t = vec3((p2.x - p1.x) / tl, (p2.y - p1.y) / tl, 0)
+  local fwd, stopA = walk(m, n1, n2, ahead)
+  local back, stopB = walk(m, n2, n1, behind, true)
   -- join: reversed back walk (without its first node, n2) then forward walk
   local nodes = {}
   for i = #back, 2, -1 do
@@ -482,13 +510,13 @@ function M.buildHere(ahead, behind)
     specB.points = shifted(specB, 1)
   else
     -- divided road: look for a one-way road going the other way within 45 m to the left
-    local left = vec3(-d.y, d.x, 0):normalized()
+    local left = vec3(-t.y, t.x, 0)
     for _, off in ipairs({ 14, 20, 26, 34, 44 }) do
       local q = p + left * off
       local ok2, m1, m2 = pcall(mp.findClosestRoad, q)
       if ok2 and m1 and m2 and m1 ~= n1 and m1 ~= n2 then
         local q1, q2 = nodePos(m, m1), nodePos(m, m2)
-        local dot = ((q2.x - q1.x) * d.x + (q2.y - q1.y) * d.y) / math.max(1e-6, (q2 - q1):length())
+        local dot = (q1 and q2) and ((q2.x - q1.x) * t.x + (q2.y - q1.y) * t.y) / math.max(1e-6, (q2 - q1):length()) or 0
         if dot < -0.8 or dot > 0.8 then
           if dot > 0 then m1, m2 = m2, m1 end
           local f2 = walk(m, m1, m2, behind + 500)
@@ -519,7 +547,9 @@ function M.buildHere(ahead, behind)
   else
     corridor.add(cor, cwA)
   end
-  cor.meta = { built = os.date('%Y-%m-%d %H:%M'), from = 'map graph', nodes = #nodes }
+  -- why each walk stopped short (nil: it went the whole way): main.mapFallback names it when the road is too short
+  cor.meta = { built = os.date('%Y-%m-%d %H:%M'), from = 'map graph', nodes = #nodes, stops = { ahead = stopA,
+    behind = stopB } }
   diag.log('I', 'corridor', 'built from the road graph: %d carriageways, %.1f km, %d ramps', #cor.order,
     cwA.line.length / 1000, #cwA.ramps)
   return cor
