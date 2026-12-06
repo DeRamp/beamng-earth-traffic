@@ -274,6 +274,24 @@ end
 
 -- parts = array of { ix = index, mesh = node name, matrix = flexbody matrix or nil }
 -- Returns the Collada text and { meshes = n, missing = { names } }.
+-- Rename materials (issue #83): every <material> whose name (or, with no name, id) is a key of map gets name="map[key]".
+-- The game maps a model's materials by that name. Returns the text and how many were renamed. Pure.
+function M.renameMaterials(text, map)
+  local n = 0
+  local out = text:gsub('<material(%s[^>]*)>', function(attrs)
+    local name = attrs:match('%sname%s*=%s*"([^"]*)"')
+    local id = attrs:match('%sid%s*=%s*"([^"]*)"')
+    local key = (name and map[name] and name) or (not name and id and map[(id:gsub('%-material$', ''))] and id:gsub('%-material$', ''))
+    if not key then return nil end
+    n = n + 1
+    if name then
+      return '<material' .. attrs:gsub('(%sname%s*=%s*")[^"]*(")', '%1' .. map[key]:gsub('%%', '%%%%') .. '%2', 1) .. '>'
+    end
+    return '<material' .. attrs .. ' name="' .. map[key] .. '">'
+  end)
+  return out, n
+end
+
 function M.build(parts)
   local geoms, nodes, used = {}, {}, {}
   local mats, matList, effs, effList, imgs, imgList = {}, {}, {}, {}, {}, {}
