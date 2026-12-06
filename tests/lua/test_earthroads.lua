@@ -71,8 +71,8 @@ function S.closest_road_is_found_in_3d()
   a = er.closest(c, { x = 40, y = 500, z = 8.5 })
   T.ok(a == 'x2' or a == 'x1', 'on the overpass the street is nearest: ' .. tostring(a))
   -- 150 m off: still found (SEARCH_M 200); 400 m off: nothing
-  a, _, d = er.closest(c, { x = -150, y = 1500, z = 0 })
-  T.ok(a and d > 149 and d < 151, 'a road 150 m away is found')
+  local a150, _, d2 = er.closest(c, { x = -150, y = 1500, z = 0 })
+  T.ok(a150 and d2 > 149 and d2 < 151, 'a road 150 m away is found')
   T.eq(er.closest(c, { x = -400, y = 1500, z = 0 }), nil, 'nothing within 200 m: nil')
   cleanup()
 end
