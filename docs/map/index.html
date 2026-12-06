@@ -13,7 +13,8 @@
    LAYOUT: title and key figures on top, map fills the first screen, country list beside (below on phones). */
 :root{color-scheme:light dark;--bg:light-dark(#f6f5f1,#121417);--ink:light-dark(#16181c,#e9eaec);--mute:light-dark(#5b6068,#9aa0a8);
 --water:light-dark(#cfdde6,#0d1a24);--land:light-dark(#fbfaf6,#1d2126);--edge:light-dark(#b7b4aa,#3b4148);--adm:light-dark(#d8d4c8,#2d3238);--line:light-dark(#dedbd2,#2a2e34);
---A:light-dark(#4a1d96,#d4b8ff);--B:light-dark(#3d8ee8,#2f6fd6);--C:light-dark(#e0a100,#f0b92e);--D:light-dark(#e2620b,#f07d2e);--E:light-dark(#a3a19a,#6b6e73)}
+--A:light-dark(#4a1d96,#d4b8ff);--B:light-dark(#3d8ee8,#2f6fd6);--C:light-dark(#e0a100,#f0b92e);--D:light-dark(#e2620b,#f07d2e);--E:light-dark(#a3a19a,#6b6e73);
+--K0:light-dark(#1d4fb8,#5b9bff);--K1:light-dark(#7fb2ee,#2c5aa8);--K2:light-dark(#e2620b,#f07d2e);--LV:light-dark(#8d8a80,#7d838b)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
@@ -30,6 +31,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var
 .c:hover,.c:focus-visible{background:var(--land);outline:none}.c h3{margin:0;font-size:16px}.c .km{font-weight:600;white-space:nowrap;text-align:right}
 .c p{grid-column:1/-1;margin:0;color:var(--mute);font-size:13px}
 .bar{grid-column:1/-1;display:flex;height:7px;border-radius:4px;overflow:hidden;background:var(--line)}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;margin:0 0 8px;min-height:32px;cursor:pointer}.chk input{width:18px;height:18px;accent-color:var(--K2)}
 .key{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute);margin:4px 0 10px}.key i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
 .note{padding:16px max(3vw,16px) 30px;color:var(--mute);font-size:14px;max-width:80ch}
 .note details{margin-top:10px}.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:13px;margin-top:8px}td,th{padding:3px 10px 3px 0;text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left}
@@ -39,26 +41,28 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var
 @media(max-width:800px){main{grid-template-columns:1fr}aside{border-left:0;max-height:none}#map{height:62vh}}
 </style></head><body>
 <header>
-<h1>Where hwTraffic has real traffic data</h1>
+<h1>Where hwTraffic has real traffic data, and where it estimates</h1>
 <div class="figs" id="figs"><div><b>…</b><span>loading</span></div></div>
 </header>
 <main>
 <div style="position:relative"><div id="map" role="img" aria-label="Map of highways with traffic data"></div><div id="load">Loading roads…</div></div>
 <aside>
 <div class="ctl" role="group" aria-label="Colour roads by">
-<button id="byG" aria-pressed="true">Colour by data grade</button><button id="byR" aria-pressed="false">By country</button></div>
+<button id="byK" aria-pressed="true">Real or estimated</button><button id="byG" aria-pressed="false">Data grade</button><button id="byR" aria-pressed="false">Country</button></div>
+<label class="chk"><input type="checkbox" id="liveOn" checked> Show other highways (estimated as you drive)</label>
 <div class="key" id="key"></div>
 <div id="list"></div>
 </aside>
 </main>
 <div class="note">
-<p>Every line is a highway carriageway that ships in the <span id="ver">current</span> mod zip with its own traffic volume and hourly pattern. Lengths count each direction separately. Grades are the mod's own data-quality grade: A and B come from counts on that road with a measured daily pattern, C and D lean on older or borrowed counts, and E falls back on typical values. Click a road for its name and data source. Base map: Natural Earth. Rebuild with <code>tools/build_coverage_map.py</code>. Road lines: OpenStreetMap contributors (ODbL).</p>
+<p>Every line is a highway carriageway that ships in the <span id="ver">current</span> mod zip with its own traffic volume and hourly pattern. Lengths count each direction separately. Grades are the mod's own data-quality grade: A and B come from counts on that road with a measured daily pattern, C and D lean on older or borrowed counts, and E falls back on typical values. <b>Real or estimated:</b> counted means a traffic count on that road; borrowed means the count comes from a nearby stretch of the same road; estimated means the shipped data has no count there, so the volume comes from the mod's flow model (lanes and nearby buildings) or from typical values. Dashed grey lines are other expressways with no shipped data at all: on those the mod estimates traffic live as you drive, with the same flow model. They come from Natural Earth's expressway layer, so they are approximate and not every road the mod can fill is drawn. Click a road for its name and data source. Base map: Natural Earth. Rebuild with <code>tools/build_coverage_map.py</code>. Road lines: OpenStreetMap contributors (ODbL).</p>
 <details><summary>All regions</summary><div class="scroll"><table id="tbl"></table></div></details>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
-const G='ABCDE', GN={A:'A, best',B:'B',C:'C',D:'D',E:'E, estimated'};
+const G='ABCDE', GN={A:'A, best',B:'B',C:'C',D:'D',E:'E, typical values'};
+const KN=['Counted on this road','Count borrowed from nearby','Estimated (no count)'];
 const probe=document.createElement('i');probe.style.display='none';document.body.append(probe);
 const css=n=>{probe.style.color=`var(${n})`;return getComputedStyle(probe).color};
 const US={AK:'Alaska',AL:'Alabama',AR:'Arkansas',AZ:'Arizona',CA:'California',CO:'Colorado',CT:'Connecticut',DC:'District of Columbia',DE:'Delaware',FL:'Florida',GA:'Georgia',HI:'Hawaii',IA:'Iowa',ID:'Idaho',IL:'Illinois',IN:'Indiana',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',MA:'Massachusetts',MD:'Maryland',ME:'Maine',MI:'Michigan',MN:'Minnesota',MO:'Missouri',MS:'Mississippi',MT:'Montana',NC:'North Carolina',ND:'North Dakota',NE:'Nebraska',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NV:'Nevada',NY:'New York',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VA:'Virginia',VT:'Vermont',WA:'Washington',WI:'Wisconsin',WV:'West Virginia',WY:'Wyoming'};
@@ -76,42 +80,52 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const fmt=n=>Math.round(n).toLocaleString('en-US');
 const map=L.map('map',{preferCanvas:true,worldCopyJump:false,minZoom:2,maxZoom:12,zoomSnap:0.25,attributionControl:false}).fitBounds([[-45,-130],[66,178]]);
 const rend=L.canvas({padding:0.3,tolerance:6});
-let mode='g', layers=[], D=null;
+map.createPane('base').style.zIndex=250;const baseRend=L.canvas({pane:'base',padding:0.3});
+map.createPane('live').style.zIndex=390;const liveRend=L.canvas({pane:'live',padding:0.3,tolerance:6});
+let mode='k', layers=[], D=null, LV=null, liveL=[];
 const style=()=>({land:{color:css('--edge'),weight:0.7,fillColor:css('--land'),fillOpacity:1},adm:{color:css('--adm'),weight:0.6,fill:false},lake:{color:css('--edge'),weight:0.5,fillColor:css('--water'),fillOpacity:1}});
 let baseL=[];
 function drawBase(B){baseL.forEach(l=>map.removeLayer(l));const s=style();
- baseL=[L.geoJSON(B.land,{style:s.land,interactive:false}),L.geoJSON(B.adm1,{style:s.adm,interactive:false}),L.geoJSON(B.lakes,{style:s.lake,interactive:false})].map(l=>l.addTo(map));}
-function roadColour(seg){return mode==='g'?css('--'+G[seg[1]]):ctry(D.chains[seg[0]][0]).col}
+ baseL=[L.geoJSON(B.land,{style:s.land,interactive:false,renderer:baseRend}),L.geoJSON(B.adm1,{style:s.adm,interactive:false,renderer:baseRend}),L.geoJSON(B.lakes,{style:s.lake,interactive:false,renderer:baseRend})].map(l=>l.addTo(map));}
+function roadColour(seg){return mode==='k'?css('--K'+(seg[3]??2)):mode==='g'?css('--'+G[seg[1]]):ctry(D.chains[seg[0]][0]).col}
+function dash(seg){return mode==='k'&&seg[3]===2?'5 4':null}
 function wt(){const z=map.getZoom();return z<4?1.1:z<6?1.6:z<8?2.2:3}
 function drawRoads(){layers.forEach(l=>map.removeLayer(l));layers=[];const w=wt();
- for(const seg of [...D.segs].sort((a,b)=>b[1]-a[1])){const f=seg[2],ll=[];for(let i=0;i<f.length;i+=2)ll.push([f[i],f[i+1]]);
-  const pl=L.polyline(ll,{renderer:rend,color:roadColour(seg),weight:w,opacity:.95,lineCap:'round'});pl._s=seg;pl.on('click',pop);layers.push(pl.addTo(map));}}
-function recolour(){const w=wt();for(const l of layers)l.setStyle({color:roadColour(l._s),weight:w})}
+ for(const seg of [...D.segs].sort((a,b)=>b[1]-a[1]||(b[3]??2)-(a[3]??2))){const f=seg[2],ll=[];for(let i=0;i<f.length;i+=2)ll.push([f[i],f[i+1]]);
+  const pl=L.polyline(ll,{renderer:rend,color:roadColour(seg),weight:w,opacity:.95,lineCap:'round',dashArray:dash(seg)});pl._s=seg;pl.on('click',pop);layers.push(pl.addTo(map));}}
+function recolour(){const w=wt();for(const l of layers)l.setStyle({color:roadColour(l._s),weight:w,dashArray:dash(l._s)});for(const l of liveL)l.setStyle({color:css('--LV'),weight:Math.max(1,w-0.4)})}
+function drawLive(){liveL.forEach(l=>map.removeLayer(l));liveL=[];if(!LV||!liveOn.checked)return;const w=Math.max(1,wt()-0.4);
+ for(const f of LV.lines){const ll=[];for(let i=0;i<f.length;i+=2)ll.push([f[i],f[i+1]]);
+  const pl=L.polyline(ll,{renderer:liveRend,color:css('--LV'),weight:w,opacity:1,dashArray:'3 4',lineCap:'round'});pl.on('click',popLive);liveL.push(pl.addTo(map));}
+}
+function popLive(e){L.popup().setLatLng(e.latlng).setContent('<b>Estimated as you drive</b><br>No data ships for this road. When you drive here on a BeamNG.Earth map, the mod estimates its daily traffic from the lane count and the buildings nearby (flow model), with typical hourly patterns.<br><span style="opacity:.75">Line: Natural Earth expressways, approximate.</span>').openOn(map);}
+liveOn.onchange=drawLive;
 function pop(e){const seg=e.target._s,c=D.chains[seg[0]],gk=Object.entries(c[5]).map(([g,k])=>g+' '+fmt(k)+' km').join(', ');
- const reg=US[c[0]]?US[c[0]]+', USA':ctry(c[0]).name+(c[0]==='CAN-QC'?' (Quebec)':c[0]==='AU-NSW'?' (NSW)':'');
- L.popup().setLatLng(e.latlng).setContent(`<b>${esc((c[1]+' '+c[2]).trim()||'Unnamed road')}</b><br>${esc(c[3])} · ${esc(reg)}<br>This stretch: grade ${G[seg[1]]}<br>Whole road: ${fmt(c[4])} km (${esc(gk)})<br><span style="opacity:.75">Pattern: ${esc(c[6])}</span>`).openOn(map);}
+ const reg=US[c[0]]?US[c[0]]+', USA':ctry(c[0]).name+(PROV[c[0]]?' ('+PROV[c[0]]+')':c[0]==='AU-NSW'?' (NSW)':'');
+ L.popup().setLatLng(e.latlng).setContent(`<b>${esc((c[1]+' '+c[2]).trim()||'Unnamed road')}</b><br>${esc(c[3])} · ${esc(reg)}<br>This stretch: ${KN[seg[3]??2].toLowerCase()}, grade ${G[seg[1]]}<br>Whole road: ${fmt(c[4])} km (${esc(gk)})<br><span style="opacity:.75">Pattern: ${esc(c[6])}</span>`).openOn(map);}
 function key(){const k=document.getElementById('key');
- k.innerHTML=mode==='g'?G.split('').map(g=>`<span><i style="background:${css('--'+g)}"></i>${GN[g]}</span>`).join(''):C.map(c=>`<span><i style="background:${c.col}"></i>${esc(c.name)}</span>`).join('');}
-function setMode(m){mode=m;byG.setAttribute('aria-pressed',m==='g');byR.setAttribute('aria-pressed',m==='r');key();if(D)recolour();}
-byG.onclick=()=>setMode('g');byR.onclick=()=>setMode('r');
+ const lv=liveOn.checked?`<span><i style="background:repeating-linear-gradient(90deg,${css('--LV')} 0 2px,transparent 2px 6px)"></i>Other highways, estimated live</span>`:'';
+ k.innerHTML=(mode==='k'?KN.map((n,i)=>`<span><i style="background:${i===2?`repeating-linear-gradient(90deg,${css('--K2')} 0 5px,transparent 5px 8px)`:css('--K'+i)}"></i>${n}</span>`).join(''):mode==='g'?G.split('').map(g=>`<span><i style="background:${css('--'+g)}"></i>${GN[g]}</span>`).join(''):C.map(c=>`<span><i style="background:${c.col}"></i>${esc(c.name)}</span>`).join(''))+lv;}
+function setMode(m){mode=m;byK.setAttribute('aria-pressed',m==='k');byG.setAttribute('aria-pressed',m==='g');byR.setAttribute('aria-pressed',m==='r');key();if(D){recolour();summary()}}
+byK.onclick=()=>setMode('k');byG.onclick=()=>setMode('g');byR.onclick=()=>setMode('r');liveOn.addEventListener('change',key);
 map.on('zoomend',()=>{if(D)recolour()});
 function summary(){const R=D.regions;const t={};let all=0;
- for(const c of C){t[c.k]={km:0,g:{},n:0};for(const r in R)if(c.m(r)){t[c.k].km+=R[r].km;t[c.k].n++;for(const [g,v] of Object.entries(R[r].gradeKm))t[c.k].g[g]=(t[c.k].g[g]||0)+v}all+=t[c.k].km}
- const good=Object.values(R).reduce((a,r)=>a+(r.gradeKm.A||0)+(r.gradeKm.B||0),0);
- document.getElementById('figs').innerHTML=`<div><b>${fmt(all)} km</b><span>of highway carriageway</span></div><div><b>7</b><span>countries</span></div><div><b>${Math.round(100*good/all)}%</b><span>grade A or B</span></div><div><b>${fmt(D.chains.length)}</b><span>roads</span></div>`;
- document.getElementById('list').innerHTML=C.map((c,i)=>{const s=t[c.k];return `<div class="c" tabindex="0" data-i="${i}"><h3><span style="color:${c.col}">●</span> ${esc(c.name)}</h3><span class="km">${fmt(s.km)} km</span><div class="bar">${G.split('').map(g=>s.g[g]?`<span style="width:${100*s.g[g]/s.km}%;background:${css('--'+g)}"></span>`:'').join('')}</div><p>${esc(c.sub)}</p></div>`}).join('')+
+ for(const c of C){t[c.k]={km:0,g:{},n:0,kk:[0,0,0]};for(const r in R)if(c.m(r)){t[c.k].km+=R[r].km;t[c.k].n++;(R[r].kindKm||[0,0,0]).forEach((v,i)=>t[c.k].kk[i]+=v);for(const [g,v] of Object.entries(R[r].gradeKm))t[c.k].g[g]=(t[c.k].g[g]||0)+v}all+=t[c.k].km}
+ const good=Object.values(R).reduce((a,r)=>a+(r.gradeKm.A||0)+(r.gradeKm.B||0),0),real=Object.values(R).reduce((a,r)=>a+(r.kindKm?r.kindKm[0]+r.kindKm[1]:0),0);
+ document.getElementById('figs').innerHTML=`<div><b>${fmt(all)} km</b><span>of highway carriageway</span></div><div><b>7</b><span>countries</span></div><div><b>${Math.round(100*real/all)}%</b><span>from real counts</span></div><div><b>${Math.round(100*good/all)}%</b><span>grade A or B</span></div>`+(LV?`<div><b>+${fmt(LV.km)} km</b><span>other highways, estimated live</span></div>`:'');
+ document.getElementById('list').innerHTML=C.map((c,i)=>{const s=t[c.k];return `<div class="c" tabindex="0" data-i="${i}"><h3><span style="color:${c.col}">●</span> ${esc(c.name)}</h3><span class="km">${fmt(s.km)} km</span><div class="bar">${mode==='k'?s.kk.map((v,j)=>v?`<span style="width:${100*v/s.km}%;background:${css('--K'+j)}"></span>`:'').join(''):G.split('').map(g=>s.g[g]?`<span style="width:${100*s.g[g]/s.km}%;background:${css('--'+g)}"></span>`:'').join('')}</div><p>${esc(c.sub)}</p></div>`}).join('')+
   `<div class="c" tabindex="0" data-i="-1"><h3>Whole world</h3><span class="km"></span></div>`;
  for(const el of document.querySelectorAll('.c')){const go=()=>{const i=+el.dataset.i;i<0?map.fitBounds([[-45,-130],[66,178]]):map.fitBounds(C[i].view)};el.onclick=go;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}}}
- const rows=Object.entries(R).sort((a,b)=>b[1].km-a[1].km).map(([r,v])=>`<tr><td>${esc(US[r]?US[r]+', USA':ctry(r).name+(PROV[r]?' ('+PROV[r]+')':r==='AU-NSW'?' (NSW)':''))}</td><td>${fmt(v.km)}</td><td>${v.chains}</td>${G.split('').map(g=>`<td>${v.gradeKm[g]?fmt(v.gradeKm[g]):''}</td>`).join('')}</tr>`).join('');
- document.getElementById('tbl').innerHTML=`<tr><th>Region</th><th>km</th><th>Roads</th>${G.split('').map(g=>`<th>${g} km</th>`).join('')}</tr>`+rows;}
+ const rows=Object.entries(R).sort((a,b)=>b[1].km-a[1].km).map(([r,v])=>`<tr><td>${esc(US[r]?US[r]+', USA':ctry(r).name+(PROV[r]?' ('+PROV[r]+')':r==='AU-NSW'?' (NSW)':''))}</td><td>${fmt(v.km)}</td><td>${v.chains}</td>${(v.kindKm||[0,0,0]).map(x=>`<td>${x?fmt(x):''}</td>`).join('')}${G.split('').map(g=>`<td>${v.gradeKm[g]?fmt(v.gradeKm[g]):''}</td>`).join('')}</tr>`).join('');
+ document.getElementById('tbl').innerHTML=`<tr><th>Region</th><th>km</th><th>Roads</th><th>Counted km</th><th>Borrowed km</th><th>Estimated km</th>${G.split('').map(g=>`<th>${g} km</th>`).join('')}</tr>`+rows;}
 async function getJSON(u,lab){const r=await fetch(u);const rd=r.body.getReader();let n=0,ch=[];for(;;){const {done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;load.textContent=`Loading ${lab}… ${(n/1e6).toFixed(1)} MB`}
  return JSON.parse(new TextDecoder().decode(await new Blob(ch).arrayBuffer()));}
 const load=document.getElementById('load');key();
-(async()=>{try{const B=await getJSON('basemap.json','base map');drawBase(B);D=await getJSON('roads.json','roads');summary();drawRoads();load.remove();if(D.version)document.getElementById('ver').textContent=D.version;
+(async()=>{try{const B=await getJSON('basemap.json','base map');drawBase(B);D=await getJSON('roads.json','roads');drawRoads();try{LV=await getJSON('live.json','other highways');drawLive()}catch(e){}summary();key();load.remove();if(D.version)document.getElementById('ver').textContent=D.version;
  const h=location.hash.slice(1);const i=C.findIndex(c=>c.k.toLowerCase()===h);if(i>=0)map.fitBounds(C[i].view);
  window.__ready=true;
- matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{drawBase(B);recolour();key()});
- new MutationObserver(()=>{drawBase(B);recolour();key();summary()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+ matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{drawBase(B);drawLive();recolour();key();summary()});
+ new MutationObserver(()=>{drawBase(B);drawLive();recolour();key();summary()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 }catch(e){load.textContent='Could not load the map data: '+e.message}})();
 }
 </script>
