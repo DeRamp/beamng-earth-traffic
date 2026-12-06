@@ -168,16 +168,27 @@ local function mapFallback(quiet)
   local ok, why = corridorLoad.fastRoadHere()
   if not ok then
     if why ~= S.mapWhyLogged then S.mapWhyLogged = why; diag.log('I', 'corridor', 'no map fallback here: %s', why) end
+    S.mapWhyKey = nil   -- a short road found again is named again
     return false
   end
   local cor, err = corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
   local cw = cor and cor.cways[cor.order[1]]
   if not cw or cw.line.length < M.MAP_MIN_M then
     local e = cor and string.format('road graph only %.0f m long', cw and cw.line.length or 0) or tostring(err)
-    if e ~= S.mapWhyLogged then S.mapWhyLogged = e; diag.log('I', 'corridor', 'no map fallback here: %s', e) end
+    -- #123: why the traced road is short ("short: ahead against one-way at node X; behind graph edge at node Y"),
+    -- logged when the kinds of stop change (not every node id or metre: the retry runs every 3 s)
+    local key = e
+    local st = cor and cor.meta and cor.meta.stops
+    if st and (st.ahead or st.behind) then
+      e = e .. string.format(' (short: ahead %s; behind %s)', st.ahead or 'full length', st.behind or 'full length')
+      local function kind(w) return w and w:gsub(' at node .*', '') or 'full' end
+      key = 'short: ' .. kind(st.ahead) .. ' / ' .. kind(st.behind)
+    end
+    if key ~= S.mapWhyKey then S.mapWhyKey = key; diag.log('I', 'corridor', 'no map fallback here: %s', e) end
+    S.mapWhyLogged = e   -- shown on the debug page
     return false
   end
-  S.mapWhyLogged = nil
+  S.mapWhyLogged, S.mapWhyKey = nil, nil
   cor.auto, cor.name = 'map', 'no data: estimated (' .. why .. ')'
   if S.W then M.unloadCorridor(true) end
   S.mapT, S.mapUsT = world.now(), world.now()
