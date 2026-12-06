@@ -41,7 +41,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--osm-pbf', required=True)
     ap.add_argument('--data-year', type=int, help='year to sample (default: last year)')
-    ap.add_argument('--workers', type=int, default=8)
+    ap.add_argument('--workers', type=int, default=4)
     ap.add_argument('--simplify', type=float, default=1.0)
     ap.add_argument('--out', default=os.path.join(ROOT, 'mod', 'hwTraffic', 'us'))
     ap.add_argument('--cache', default=os.path.join(ROOT, 'dist', 'fi_cache'))

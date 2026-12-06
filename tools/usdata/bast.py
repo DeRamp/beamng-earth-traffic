@@ -89,13 +89,15 @@ def read_hourly(paths, stations):
                 continue
             dt = 'sunday' if c['wd'] == 7 else 'saturday' if c['wd'] == 6 else 'weekday'
             a = acc.setdefault((zst, d), dict(sums={x: [0.0] * 24 for x in DAYTYPES}, days={x: 0 for x in DAYTYPES},
-                                              lkw=0.0, sat=0.0, satkfz=0.0, kfz=0.0, yrs=set()))
+                                              lkw=0.0, lkwkfz=0.0, sat=0.0, satkfz=0.0, kfz=0.0, yrs=set()))
             for i in range(24):
                 a['sums'][dt][i] += c['h'][i]
             a['days'][dt] += 1
             tot = sum(c['h'])
             a['kfz'] += tot
-            a['lkw'] += c['lkw']
+            if c['lkwn'] == 24:
+                a['lkw'] += c['lkw']
+                a['lkwkfz'] += tot
             if c['satn'] == 24:
                 a['sat'] += c['sat']
                 a['satkfz'] += tot
@@ -128,11 +130,12 @@ def read_hourly(paths, stations):
                                 continue
                             lkw = _num(r[ix[f'Lkw_R{d}']], r[ix[f'K_Lkw_R{d}']])
                             sat = _num(r[ix[f'Sat_R{d}']], r[ix[f'K_Sat_R{d}']]) if f'Sat_R{d}' in ix else None
-                            c = cur.setdefault((zst, d, day), dict(wd=wd, h=[None] * 24, lkw=0.0, sat=0.0, satn=0,
-                                                                   yr=day[:2]))
+                            c = cur.setdefault((zst, d, day), dict(wd=wd, h=[None] * 24, lkw=0.0, lkwn=0, sat=0.0,
+                                                                   satn=0, yr=day[:2]))
                             c['h'][hr] = kfz
                             if lkw is not None:
                                 c['lkw'] += lkw
+                                c['lkwn'] += 1
                             if sat is not None:
                                 c['sat'] += sat
                                 c['satn'] += 1
@@ -147,7 +150,7 @@ def read_hourly(paths, stations):
         if aadt < 100:
             continue
         out[key] = dict(profile={dt: [round(v / aadt, 5) for v in vol[dt]] for dt in DAYTYPES}, aadt_dir=round(aadt),
-                        truck_pct=round(100 * a['lkw'] / a['kfz'], 1) if a['kfz'] else None,
+                        truck_pct=round(100 * a['lkw'] / a['lkwkfz'], 1) if a['lkwkfz'] > 0 else None,
                         semi_pct=round(100 * a['sat'] / a['satkfz'], 1) if a['satkfz'] > 0 else None,
                         days=nd, year=max(a['yrs']))
     print(f'  BASt: {len(out)} station-directions with enough full days')
