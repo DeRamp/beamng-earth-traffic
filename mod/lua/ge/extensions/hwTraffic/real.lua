@@ -932,6 +932,7 @@ end
 M.ROUTE_LEVEL_M = 4        -- a route node this far above or below the car / the last node taken is another road
 M.ROUTE_GRADE = 0.02       -- ... plus this per metre along, for where our height profile's shape is off too,
 M.ROUTE_SHAPE_MAX_M = 2    -- ... up to this much (a deck 8-9 m above stays out however far along it is)
+M.ROUTE_CARZ_M = 3         -- a car this far above or below our profile is not used as the height reference
 M.ROUTE_EXTEND_M = 100      -- a new plan is sent only when it reaches this much farther than the one being driven
 function M.route(e, cw, force)
   if config.t.freezeRoutes and not force then return end
@@ -958,8 +959,13 @@ function M.route(e, cw, force)
   -- test refused same-road nodes, the route kept 150-300 m chords and cars cut the curves off the road.) Heights are
   -- judged against the car itself, then against the last node taken, with room for a grade (ROUTE_GRADE) on the way:
   -- a road above or below ours stays out, a road whose height we have wrong does not.
+  -- (A car more than ROUTE_CARZ_M off our profile is not a height to judge by: Station68 had cars falling through the
+  -- world right after a bind, and every node was refused against them.)
   local refZ, refS = nil, car.s
   pcall(function() local p = veh:getPosition(); refZ = p and p.z end)
+  local zHere = ground.at(cw, car.s) or select(3, geo.sample(cw.line, car.s, 0))
+  if refZ and zHere and math.abs(refZ - zHere) > M.ROUTE_CARZ_M then refZ = nil end
+  M.badWhy = {}                                     -- the last plan's refusals (the debug window and 'turn' events)
   for _, d in ipairs({ 150, 300, 450, 600, 750 }) do
     local s = math.min(cw.line.length - 5, car.s + d)
     if gapS and s > gapS - 20 then break end
@@ -1008,7 +1014,6 @@ function M.route(e, cw, force)
       end
       if not good then
         M.stats.badNodes = M.stats.badNodes + 1
-        M.badWhy = M.badWhy or {}
         M.badWhy[why] = (M.badWhy[why] or 0) + 1
       elseif n ~= last then
         wps[#wps + 1] = n; last = n; firstS = firstS or s; lastS = s
@@ -1046,9 +1051,12 @@ function M.route(e, cw, force)
       .. 'ai.setAggression(%.2f); ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', config.v.aiAggression, v0))
   else
     e.trafficOn = nil
+    -- through hwTrafficVE.drivePath when it is loaded: it keeps the arguments and sends them again when the game's
+    -- road graph reloads (onNavgraphReloaded above)
     veh:queueLuaCommand(string.format(
-      'ai.driveUsingPath({wpTargetList = {%s}, driveInLane = "on", avoidCars = "%s", routeSpeed = %.2f, '
-        .. 'routeSpeedMode = "limit", aggression = %.2f})',
+      'local a = {wpTargetList = {%s}, driveInLane = "on", avoidCars = "%s", routeSpeed = %.2f, '
+        .. 'routeSpeedMode = "limit", aggression = %.2f}; '
+        .. 'if hwTrafficVE and hwTrafficVE.drivePath then hwTrafficVE.drivePath(a) else ai.driveUsingPath(a) end',
       table.concat(names, ','), mode == 'pathNoAvoid' and 'off' or 'on', v0, config.v.aiAggression))
   end
   M.stats.routeCalls = M.stats.routeCalls + 1
@@ -1385,6 +1393,11 @@ function M.updateBound(e, ms, by, steerNow)
     else
       e.stallSince, e.stallReplanned = nil, nil
     end
+    if e.reRouteAt and now() >= e.reRouteAt then
+      e.reRouteAt = nil
+      M.stats.reloadRoutes = (M.stats.reloadRoutes or 0) + 1
+      M.route(e, cw, true)
+    end
     M.route(e, cw, false)
   end
   return true
@@ -1552,6 +1565,23 @@ function M.update(wantStandby, wants)
       if e.state == 'standby' then M.park(e); break end
     end
   end
+end
+
+-- (#116 root cause, Station68 I-40: cars kept a route for a few seconds, drove straight, then turned back.) BeamNG.Earth
+-- rebuilds the game's road graph every 150 m the player moves (navgraph.lua RECLIP_M, map.reset + onNavgraphReloaded);
+-- the game's ai.lua drops a driveUsingPath route as soon as its map data changes, and the car coasts on its last
+-- steering. hwTrafficVE re-sends the route it was given at once (nodes still in the graph); here every bound car gets a
+-- fresh plan on the new graph a moment later (the graph is still being filled the frame it reloads), and the
+-- reaches-no-farther rule (ROUTE_EXTEND_M) does not hold it back.
+M.RELOAD_ROUTE_S = 0.3
+function M.onNavgraphReloaded()
+  local t = now()
+  for _, e in ipairs(M.pool) do
+    if e.state == 'bound' and e.driveMode ~= 'traffic' then
+      e.routeKey, e.wpEnd, e.reRouteAt = nil, nil, t + M.RELOAD_ROUTE_S
+    end
+  end
+  M.stats.navReloads = (M.stats.navReloads or 0) + 1
 end
 
 -- the vehicle-side extension reports here (see hwTrafficVE.lua)

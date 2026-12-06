@@ -497,8 +497,76 @@ local function attachWide()
   return n
 end
 
+-- ------------------------------------------------------------------ route kept across road-graph reloads
+-- (#116 root cause) BeamNG.Earth rebuilds the game's road graph every 150 m the player moves; ai.lua then drops a
+-- driveUsingPath route (its mapData is no longer mapmgr.mapData) and the car coasts on its last steering until GE plans
+-- again. GE sends routes through drivePath, which keeps the arguments; when mapmgr.mapData changes, the same route goes
+-- out again a moment later (RESEND_S, after ai.lua has seen the new graph), without nodes the new graph lacks or that
+-- are already behind the car. Any other ai.setMode (stop, disabled, traffic, another mod) forgets it.
+M.RESEND_S = 0.1
+M.BEHIND_M = 15
+local pathArgs, pathMap, resendT = nil, nil, nil
+local function curMap() return mapmgr and mapmgr.mapData end
+
+local function wrapSetMode()
+  if not ai or type(ai.setMode) ~= 'function' or ai.hwTrafficWrapped then return end
+  local orig = ai.setMode
+  ai.setMode = function(...) pathArgs, resendT = nil, nil; return orig(...) end
+  ai.hwTrafficWrapped = true
+end
+
+function M.drivePath(args)
+  wrapSetMode()
+  ai.driveUsingPath(args)                              -- first: should it call ai.setMode itself, the route is kept
+  pathArgs, pathMap, resendT = args, curMap(), nil
+end
+
+-- the waypoints still worth sending on graph m: in it, and not behind the car (from the first one ahead on)
+function M.keptWaypoints(wps, m, pos, dir)
+  local out = {}
+  local graph = m and m.graph
+  local positions = m and m.positions
+  for _, n in ipairs(wps) do
+    local ok = not graph or graph[n] ~= nil
+    local p = positions and positions[n]
+    if ok and p and pos and dir and #out == 0 then
+      local ahead = (p.x - pos.x) * dir.x + (p.y - pos.y) * dir.y
+      ok = ahead > M.BEHIND_M
+    end
+    if ok then out[#out + 1] = n end
+  end
+  return out
+end
+
+local function resendPath()
+  local args = pathArgs
+  if not args then return end
+  if type(ai.mode) == 'string' and ai.mode ~= 'manual' then pathArgs = nil; return end
+  local pos, dir
+  pcall(function() pos = obj:getPosition(); dir = obj:getDirectionVector() end)
+  local kept = M.keptWaypoints(args.wpTargetList or {}, curMap(), pos, dir)
+  if #kept == 0 then return end                        -- nothing left on this graph: GE plans a new route
+  local a = {}
+  for k, v in pairs(args) do a[k] = v end
+  a.wpTargetList = kept
+  ai.driveUsingPath(a)
+  pathArgs = a
+  M.resends = (M.resends or 0) + 1
+end
+
+local function watchMap(dt)
+  if not pathArgs then return end
+  local m = curMap()
+  if m ~= pathMap then pathMap, resendT = m, M.RESEND_S end
+  if resendT then
+    resendT = resendT - dt
+    if resendT <= 0 then resendT = nil; resendPath() end
+  end
+end
+
 function M.updateGFX(dt)
   holdLights(dt)
+  watchMap(dt)
   if catchT > 0 then
     catchT = catchT - dt
     if math.floor((catchT + dt) / 0.5) ~= math.floor(catchT / 0.5) then attachWide() end

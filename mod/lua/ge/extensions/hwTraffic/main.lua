@@ -1281,6 +1281,8 @@ end
 -- ------------------------------------------------------------------ hooks
 function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then probes.onReset(vid) end end
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
+-- the game's road graph was rebuilt (BeamNG.Earth: every 150 m the player moves): soft bodies lost their routes
+function M.onNavgraphReloaded() real.onNavgraphReloaded() end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
   S.lastPos = nil

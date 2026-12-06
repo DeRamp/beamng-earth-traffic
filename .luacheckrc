@@ -13,7 +13,9 @@ read_globals = {
   -- used by the feedback button (hwTraffic/feedback.lua)
   'core_levels', 'getMissionFilename', 'readFile', 'writeFile', 'core_vehicle_manager', 'openWebBrowser', 'beamng_version', 'beamng_versionb',
   -- vehicle Lua
-  'obj', 'v', 'wheels', 'input', 'controller', 'powertrain', 'ai', 'physicsFPS', 'FILTER_DIRECT',
+  'obj', 'v', 'wheels', 'input', 'controller', 'powertrain', 'physicsFPS', 'FILTER_DIRECT', 'mapmgr',
+  -- hwTrafficVE wraps ai.setMode (forgets its kept route on any other mode)
+  ai = { other_fields = true, fields = { setMode = { read_only = false }, hwTrafficWrapped = { read_only = false } } },
   -- the vehicle Lua writes electrics.values (hwTrafficVE: clutch, brake, throttle on a rolling swap)
   electrics = { fields = { values = { read_only = false, other_fields = true } }, other_fields = true },
 }
