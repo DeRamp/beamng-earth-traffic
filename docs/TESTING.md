@@ -134,7 +134,7 @@ The puppets are low-poly lookalikes of the stock traffic cars, 11 variants (see 
 
 ## Traffic map (debug window > Map, 0.9.3)
 
-Turn on ESC > Traffic > Debug > *Debug mode*, then *Traffic map window* (or the debug window's **Map** tab; bind a key
+Turn on ESC > Traffic > Debug > *Debug mode*, then *Traffic map* (or the debug window's **Map** tab; bind a key
 to **hwTraffic: show / hide the traffic map**, console `hwTraffic_main.toggleMap()`). Check:
 
 1. You are the white arrow in the middle, pointing the way you drive, and the map is north up.
@@ -144,7 +144,7 @@ to **hwTraffic: show / hide the traffic map**, console `hwTraffic_main.toggleMap
    Hovering a dot names it; right-click puts it in LODs > Car inspector.
 4. Green ticks along the road reach about as far as BeamNG.Earth has ground (about 600 m); red ticks beyond.
 5. Rings flash where swaps happen. *Physics cars* under the map never goes over the cap line.
-6. Turn debug mode off: the map and window go and the frame time drops back (Performance page).
+6. Turn debug mode off: the map and window go and the frame time drops back (Advanced page, *Drawn now*).
 
 ## What is not verified yet
 

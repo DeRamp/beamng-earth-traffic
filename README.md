@@ -28,8 +28,8 @@ counts wherever they exist, and on a built-in estimate everywhere else.
   (ESC > Traffic > *Other roads*).
 - **Light on your PC.** Never more than 10 physics cars at once, whatever the traffic. When the frame rate drops,
   the mod draws less far away instead of adding cars near you.
-- **A Traffic tab in the ESC menu.** On/off switch, detail preset, frame-rate target, number of real cars, and
-  how far moving cars are drawn.
+- **A Traffic tab in the ESC menu.** On/off switch, a Low/Medium/High/Ultra quality preset, and game traffic on
+  other roads. The numbers behind the preset are on its Advanced page.
 
 **The same spot on I-405 in Bellevue at five times of day**, captured in game, with the traffic model's car counts,
 speeds and flows:
@@ -103,8 +103,8 @@ Without the helper, **Send** opens a filled-in GitHub bug form in your browser i
 ## Using it
 
 Press **ESC** and open the **Traffic** tab: the on/off switch (off gives you the game's own traffic back), game
-traffic on other roads, the bug report button and stats. **Performance** sets the detail level, frame-rate target
-and number of real cars.
+quality preset, game traffic on other roads, the bug report button and stats. **Advanced** has the numbers behind
+the preset (physics cars, how far traffic is drawn, frame-rate target) and the car pool.
 
 ## Updating
 

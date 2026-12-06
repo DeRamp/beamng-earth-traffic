@@ -11,6 +11,9 @@ local function setup()
   config.t.worldTraffic = false     -- the takeover path (E.spawnTraffic); test_worldtraffic covers the game traffic
   local main = require('hwTraffic/main')
   main.onExtensionLoaded()
+  -- written for 10 soft bodies (the 0.11 default, now the Ultra preset): with Medium's 5 the cars just passed that
+  -- are still in the bubble take most of the slots and the ahead/behind split below is noise (0.12, 2026-12-06)
+  config.applyPreset('Ultra')
   E.player = E.newVehicle(vec3(1.8, 0, 0.5), vec3(0, 1, 0), 27)
   E.spawnTraffic(12)
   return E, main

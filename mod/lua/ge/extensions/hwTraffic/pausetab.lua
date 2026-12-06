@@ -4,6 +4,8 @@
 -- our mod's /ui/ui-vue/mods/hwTraffic/ folder. The cards talk to hwTraffic_main.uiState / uiSet (main.lua).
 -- The registry lives in GE Lua memory only, so we register when ui_pause_actions is there and check now and then
 -- that our tab is still listed (a UI or Lua reload clears it).
+-- 0.12 menu cleanup: Traffic holds what players need (on/off, quality preset, other roads, bugs and stats); Advanced
+-- holds the preset's numbers, the car pool and the LOD table (was Performance); Debug is for testing.
 local diag = require('hwTraffic/diag')
 
 local M = {}
@@ -12,7 +14,7 @@ M.TAB = 'hwTraffic'
 M.DIR = '/ui/ui-vue/mods/hwTraffic/'
 M.BUTTONS = {
   { id = 'hwTraffic-main', label = 'Traffic', icon = 'car', card = 'TrafficCard.vue' },
-  { id = 'hwTraffic-performance', label = 'Performance', icon = 'adjust', card = 'PerformanceCard.vue' },
+  { id = 'hwTraffic-advanced', label = 'Advanced', icon = 'adjust', card = 'AdvancedCard.vue' },
   { id = 'hwTraffic-debug', label = 'Debug', icon = 'wrench', card = 'DebugCard.vue' },
 }
 M.registered = false
