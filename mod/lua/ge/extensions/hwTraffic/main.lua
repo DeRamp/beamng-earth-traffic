@@ -396,6 +396,7 @@ M.MAP_GROW_M = 900
 M.MAP_GROW_S = 2
 M.MAP_GAIN_M = 400
 M.MAP_ROUTES_GROW_M = 3000
+M.MAP_RETRY_M = 250       -- (far from the end) moved this far since the last trace before tracing again
 local function growMap(now, left)
   if not config.t.mapGrow then return false end
   local job = S.mapJob
@@ -419,11 +420,20 @@ local function growMap(now, left)
   -- with Earth's routes the road can reach kilometres on, so it is grown well before its end (and as soon as the
   -- first route tiles come in after the load)
   local growAt = M.MAP_GROW_M
-  if config.t.earthRoutes and (earthroads.routesSummary().pieces or 0) > 0 then growAt = M.MAP_ROUTES_GROW_M end
+  local rs = config.t.earthRoutes and earthroads.routesSummary() or {}
+  local pieces = rs.pieces or 0
+  if pieces > 0 then growAt = M.MAP_ROUTES_GROW_M end
+  local routesSeen = (rs.converted or 0) * 1000003 + pieces    -- (tiles converted or dropped since the last trace)
   if left > growAt then return true end
   if now - (S.mapGrowT or 0) < M.MAP_GROW_S then return left >= M.MAP_END_M end
-  S.mapGrowT = now
   local p = S.lastPos
+  -- far from the end, a new trace from (nearly) the same place, with the same routes, reaches no further than the
+  -- last one: wait until the player has moved on or more routes came in (AK-2 cost run 2026-12-06: tracing every 2 s
+  -- on the 3 km routes horizon, up to 36 ms a frame)
+  local q = S.mapGrowPos
+  if p and q and left > M.MAP_GROW_M and routesSeen == S.mapGrowRoutes
+      and (p.x - q.x) ^ 2 + (p.y - q.y) ^ 2 < M.MAP_RETRY_M ^ 2 then return true end
+  S.mapGrowT, S.mapGrowPos, S.mapGrowRoutes = now, p and { x = p.x, y = p.y } or nil, routesSeen
   local ncor = p and corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
   if not ncor then return left >= M.MAP_END_M end
   if config.t.earthRoutes then M.extendRoutes(ncor) end

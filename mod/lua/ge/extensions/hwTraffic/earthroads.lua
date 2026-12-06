@@ -19,7 +19,7 @@ local M = {}
 M.ON = true               -- config.t.earthRoads can turn it off (main.lua)
 M.CELL_M = 50             -- grid cell of the link index
 M.SEARCH_M = 200          -- findClosestRoad looks this far at most (the game's answers any distance; callers check)
-M.SLICE = 300             -- items converted between clock checks
+M.SLICE = 100             -- items converted between clock checks (300: up to 11 ms frames, AK-2 cost run)
 M.BUDGET_MS = 1.5         -- conversion time a frame (main.lua)
 M.MAX_GRADE = 0.45        -- Earth leaves steeper links out (navgraph.MAX_GRADE, GitHub #131)
 
