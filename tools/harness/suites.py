@@ -1473,3 +1473,70 @@ SUITES['diag-ramps-ut-i80'] = {
     'earth': True,
     'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + _ramp_drive('i80'),
 }
+
+
+# Release smoke test (Aidan 2026-12-06, workflow rules: every release passes it, never skipped; the full suite stays
+# nightly). One Earth launch, about 7 min. Hard gates, each stops the run with an error:
+#   - soft bodies are being driven in BOTH drive modes ('traffic', the default, and our own 'path' routes): at least
+#     2 bound and 80% of them driven (0.12.0 shipped giving 1 route to 53 cars, found after release)
+#   - on a generated road with no data (AK-2 Fairbanks, the #107 report), soft bodies are driven too
+#   - the player never touches a model car (contact_probe.lua failCars)
+# Lua errors and frame spikes are judged by the usual telemetry checkers (run.py exits 1 on them).
+# Contrarian notes: polls, not one-shot reads, so a car caught mid-swap can't fail the gate; 2-car floor so a quiet
+# moment can't pass on 0 of 0; contact gate reads the probe's own failCars counter (the fails list is capped at 20).
+AK2_FAIRBANKS = {'lat': 64.8205, 'lon': -147.6941, 's': 'here', 'cw': None, 'hour': 12.5, 'us': True}
+
+_DRIVEN_GATE = """
+local real, cfg = package.loaded['hwTraffic/real'], package.loaded['hwTraffic/config']
+if not real then return { err = 'mod not loaded' } end
+local bound, driven, errs = 0, 0, {}
+for _, e in ipairs(real.pool) do
+  if e.state == 'bound' then
+    bound = bound + 1
+    if e.trafficOn or e.routeKey then driven = driven + 1 elseif e.routeErr then errs[#errs + 1] = e.routeErr end
+  end
+end
+return { done = bound >= 2 and driven >= math.ceil(bound * 0.8), mode = cfg.t.realDrive, bound = bound,
+  driven = driven, errs = errs, routeCalls = real.stats.routeCalls }
+"""
+
+_SET_DRIVE = ("local cfg, real = package.loaded['hwTraffic/config'], package.loaded['hwTraffic/real']; "
+              "cfg.t.realDrive = %r; real.driveModeChanged(); return cfg.t.realDrive")
+
+_CONTACT_GATE = """
+local T = rawget(_G, '__hwtContact')
+if not T then error('release smoke: contact probe not installed') end
+local n = T.failCars or 0
+if n > 0 then error('release smoke: the player touched a model car ' .. n .. ' time(s); first: '
+  .. tostring(T.fails[1] and T.fails[1].kind) .. ' ' .. tostring(T.fails[1] and T.fails[1].how)) end
+return { fails = 0, frames = T.frames }
+"""
+
+
+def _drive_gate(tag, mode, drive_s):
+    return [{'do': 'lua', 'code': _SET_DRIVE % mode, 'timeout': 10},
+            {'sleep': drive_s},
+            {'poll': _DRIVEN_GATE, 'every': 2, 'max_s': 30, 'save': f'smoke_{tag}_{mode}'}]
+
+
+SUITES['release-smoke'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'lua', 'code': _CONTACT % 'install', 'timeout': 30, 'save': 'smoke_contact_install'},
+        {'do': 'freeze', 'on': False},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 110, 'launch': True},
+        {'mark': 'smoke_i405'},
+    ] + _drive_gate('i405', 'traffic', 40) + _drive_gate('i405', 'path', 25) + [
+        {'do': 'autopilot', 'on': False},
+        {'do': 'lua', 'code': _CONTACT_GATE, 'timeout': 10, 'save': 'smoke_contact_i405'},
+        {'do': 'freeze', 'on': True},
+    ] + earth_go_corridor(AK2_FAIRBANKS['lat'], AK2_FAIRBANKS['lon'], AK2_FAIRBANKS['hour']) + [
+        {'do': 'freeze', 'on': False},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True},
+        {'mark': 'smoke_ak2'},
+    ] + _drive_gate('ak2', 'path', 25) + [
+        {'do': 'autopilot', 'on': False},
+        {'do': 'lua', 'code': _CONTACT_GATE, 'timeout': 10, 'save': 'smoke_contact_ak2'},
+        {'do': 'lua', 'code': _SET_DRIVE % 'traffic', 'timeout': 10},
+    ],
+}
