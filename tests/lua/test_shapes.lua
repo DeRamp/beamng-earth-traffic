@@ -144,7 +144,10 @@ function S.impostor_pseudo_cars_keep_their_look()
       counts[v.body] = (counts[v.body] or 0) + 1
     end
   end
-  for b = 1, 5 do T.ok((counts[b] or 0) > 0, 'body ' .. b .. ' appears') end
+  -- (body 5, the semi, only with semis on: config.t.semis, #91)
+  local semis = require('hwTraffic/config').t.semis
+  for b = 1, 4 do T.ok((counts[b] or 0) > 0, 'body ' .. b .. ' appears') end
+  T.ok(((counts[5] or 0) > 0) == (semis == true), 'semi bodies only with semis on')
   T.ok(counts[1] > counts[3], 'cars outnumber pickups')
 end
 
