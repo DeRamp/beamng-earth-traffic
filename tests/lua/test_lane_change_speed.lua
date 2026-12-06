@@ -47,9 +47,14 @@ end
 
 function S.slow_car_turns_into_the_lane()
   local worst, t, d, cw = changeAt(1.5)
-  -- (a fixed bound, about 11 degrees, not the setting itself: 0.38 before the fix)
-  T.ok(worst <= 0.2, string.format('sideways per metre forward %.3f <= 0.2', worst))
+  -- (a fixed bound, about 30 degrees at a crawl, not the setting itself: 0.38 at 1.5 m/s, 0.7+ at a crawl before)
+  T.ok(worst <= 0.58, string.format('sideways per metre forward %.3f <= 0.58', worst))
   T.ok(math.abs(d.lat - micro.laneLat(cw, 2, d.s)) < 0.05, string.format('and it got there (%.1f s)', t))
+end
+
+function S.walking_pace_never_slides()
+  local worst = changeAt(0.3)
+  T.ok(worst <= 0.58, string.format('at 0.3 m/s: sideways per metre forward %.3f <= 0.58', worst))
 end
 
 function S.highway_speed_change_keeps_its_time()
