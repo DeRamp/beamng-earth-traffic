@@ -400,4 +400,21 @@ function S.semi_share_from_data()
   T.eq(usdata.demand({ data = data }, {}).truckShare, 0.4, 'capped at 40 %')
 end
 
+-- #107: a data road only near the player (on-ramps, the roadside) is taken, unless the caller turns it down (the
+-- player on another fast road beside it); one right under the player is always taken
+function S.near_road_can_be_turned_down()
+  local usdata = setup()
+  local lat = LAT0 + (LAT1 - LAT0) * 0.3
+  local east = 200 / (111320 * math.cos(math.rad(lat)))      -- 200 m east of I 5 northbound
+  local seen
+  local no = function(d) seen = d; return true end
+  T.ok(usdata.buildPack(lat, LON + east, 0, { ahead = 15000, behind = 5000 }), 'near road taken by default')
+  local pack, err = usdata.buildPack(lat, LON + east, 0, { ahead = 15000, behind = 5000, notNear = no })
+  T.ok(not pack and tostring(err):find('no motorway', 1, true), 'turned down, says no motorway: ' .. tostring(err))
+  T.near(seen, 200, 15, 'distance handed to the caller')
+  seen = nil
+  T.ok(usdata.buildPack(lat, LON, 0, { ahead = 15000, behind = 5000, notNear = no }), 'road under the player kept')
+  T.ok(seen == nil, 'not asked for the road under the player')
+end
+
 return S

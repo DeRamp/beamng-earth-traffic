@@ -496,15 +496,20 @@ function M.buildPack(lat, lon, heading, opts)
   opts = opts or {}
   local ok = M.available()
   if not ok then return nil, 'no US highway data installed (see docs/US_DATA.md)' end
-  local ch, s = M.pick(lat, lon, heading, opts.maxDist)
+  local ch, s, d = M.pick(lat, lon, heading, opts.maxDist)
+  local near = false
   -- a car parked or set down facing the other way (BeamNG.Earth's teleport keeps the old heading) is still on this
   -- road: take the nearest carriageway, the other one comes with it (I-90 Vantage, 2026-12-03: no traffic at all)
-  if not ch and heading then ch, s = M.pick(lat, lon, nil, opts.maxDist) end
+  if not ch and heading then ch, s, d = M.pick(lat, lon, nil, opts.maxDist) end
   -- 0.9.3 (owner: "getting on an on ramp, or near a highway but not on it, I can't see any traffic. Data should load
   -- within a players render distance"): no motorway right under the player, so the nearest one within NEAR_M
-  if not ch then ch, s = M.pick(lat, lon, heading, M.NEAR_M) end
-  if not ch then ch, s = M.pick(lat, lon, nil, M.NEAR_M) end
+  if not ch then ch, s, d = M.pick(lat, lon, heading, M.NEAR_M); near = ch ~= nil end
+  if not ch then ch, s, d = M.pick(lat, lon, nil, M.NEAR_M); near = ch ~= nil end
   if not ch then return nil, 'no motorway in the US data under the player' end
+  -- #107: the caller can turn down a data road that is only near (the player on another fast road beside it)
+  if near and opts.notNear and opts.notNear(d) then
+    return nil, string.format('no motorway in the US data under the player (one %.0f m away)', d)
+  end
   local L = ch.s[#ch.s]
   local s0, s1 = M.snap(L, s - (opts.behind or 5000), s + (opts.ahead or 15000), opts.grid)
   local pm = M.pointAt(ch, s)
