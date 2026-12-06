@@ -1528,7 +1528,8 @@ function M.uiState()
   }
   return {
     lods = lods,
-    version = config.VERSION, enabled = config.modEnabled and true or false, status = S.status,
+    version = config.VERSION, build = config.BUILD, drive = config.t.realDrive,
+    enabled = config.modEnabled and true or false, status = S.status,
     onCorridor = S.onCorridor and true or false, corridor = S.cor and S.cor.name or nil,
     cars = { real = n.real, near = n.near, puppets = n.puppet },
     near = { on = config.t.nearTier and true or false, built = nearbuild.stats.built + nearbuild.stats.cached,
