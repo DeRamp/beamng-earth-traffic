@@ -15,9 +15,9 @@ local S = {}
 -- a 1 km radius curve simplified like the packs (1 m tolerance): ~89 m chords, 5.1 degrees at each corner
 local function curveLine()
   local R, L = 1000, 89
-  local pts, a = {}, 0
+  local pts = {}
   for i = 0, 12 do
-    a = i * L / R
+    local a = i * L / R
     pts[#pts + 1] = { R * math.sin(a), R - R * math.cos(a), 0 }
   end
   return geo.polyline(pts)
