@@ -65,8 +65,15 @@ function M.loadUS()
   if not world.earthReady() then return nil, 'BeamNG.Earth is not ready (load the BeamNG.Earth level first)' end
   local p = world.pose()
   if not p then return nil, 'BeamNG.Earth gave no position' end
+  -- a data road found only near the player (usdata.NEAR_M, for on-ramps and the roadside) loses to a fast divided road
+  -- the player is on (#107, 2026-12-06: worldwide, a trunk expressway beside or across a motorway in the data must get
+  -- its own estimated traffic, not the motorway's)
+  local notNear = function(d)
+    return config.t.mapFallback and d > M.NEAR_DATA_M and (M.fastRoadHere()) == true
+  end
   local pack, err = u.buildPack(p.lat, p.lon, (not p.camera) and p.heading or nil,
-    { ahead = config.v.usAhead_m, behind = config.v.usBehind_m, h = p.alt and (p.alt - 1) or 0, grid = config.v.cell_m })
+    { ahead = config.v.usAhead_m, behind = config.v.usBehind_m, h = p.alt and (p.alt - 1) or 0, grid = config.v.cell_m,
+      notNear = notNear })
   if not pack then return nil, err end
   if M.readYield then M.readYield() end   -- soft load: building the pack and placing it in separate frames
   local cor, e2 = corridor.fromPack(pack, function(lat, lon, h) return world.toGame(lat, lon, h) end)
@@ -312,8 +319,23 @@ M.worldDemand = worldDemand
 -- pack has the road). BeamNG.Earth's graph has a speed on every link (the posted limit, else its road class's
 -- default) and calls a link of FAST_MS or more a fast road (navgraph FAST_HALO_MS: motorways, fast trunk roads); a
 -- one-way link that fast with 2+ lanes is a carriageway of a divided highway, not a town street or a ramp.
-M.FAST_MS = 24.5          -- m/s (55 mph, 88 km/h), BeamNG.Earth navgraph.FAST_HALO_MS
+-- #107 (2026-12-06, "they should work world wide"): 80 km/h, not Earth's 55 mph FAST_HALO_MS: Japan's and Korea's
+-- expressways, many European and Asian urban motorways and US 50 mph expressways are posted 80 km/h. The limit read is
+-- the posted one (legalSpeed), so bends and junction approaches no longer count.
+M.FAST_MS = 22.2          -- m/s (80 km/h, 50 mph)
 M.FAST_NEAR_M = 30        -- the player within this of the road (on the shoulder counts)
+M.NEAR_DATA_M = 60        -- a data road farther than this from the player is another road (loadUS notNear)
+-- A link's legal limit (m/s). BeamNG.Earth's link.speedLimit is what its AI drives: the posted limit lowered for a
+-- bend and on the approach to a junction (navgraph.py, target = min(legal, the curve's)); where that differs from the
+-- limit, link.posted holds the limit (negative when it is the road class's default, not mapped). #107 (AK-2 in
+-- Fairbanks, 2026-12-06): a 55 mph expressway reads 24.59 m/s on a straight, and any bend or junction approach puts it
+-- under FAST_MS, so the fast-road test must read the limit, not the AI's target.
+function M.legalSpeed(l)
+  local p = tonumber(l and l.posted)
+  if p and p ~= 0 then return math.abs(p) end
+  return tonumber(l and l.speedLimit) or 0
+end
+
 function M.fastRoadHere()
   local m = mapData()
   if not m then return false, 'no road graph' end
@@ -326,7 +348,7 @@ function M.fastRoadHere()
   local l = getLink(m, n1, n2)
   if not l then return false, 'no link' end
   if not l.oneWay then return false, 'a two-way road (not a divided highway)' end
-  local sp = tonumber(l.speedLimit) or 0
+  local sp = M.legalSpeed(l)
   if sp < M.FAST_MS then return false, string.format('a slow road (%.0f km/h)', sp * 3.6) end
   local a = l.inNode or n1
   local b = (a == n1) and n2 or n1

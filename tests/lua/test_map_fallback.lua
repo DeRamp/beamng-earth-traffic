@@ -49,9 +49,9 @@ local function noErrors()
   end
 end
 
-local function setSpeed(ms)
+local function setSpeed(ms, posted)
   for _, nd in pairs(map.getMap().nodes) do
-    for _, l in pairs(nd.links) do l.speedLimit = ms end
+    for _, l in pairs(nd.links) do l.speedLimit, l.posted = ms, posted end
   end
 end
 
@@ -144,6 +144,76 @@ function S.off_switch()
   noErrors()
   T.ok(not main.S.cor, 'no corridor with mapFallback off')
   cleanup(main)
+end
+
+-- #107 (AK-2, Fairbanks): Earth's link.speedLimit is its AI's target, lowered on bends and junction approaches; the
+-- posted limit (link.posted, negative when it is the class default) is what makes it a highway
+function S.posted_limit_counts_not_the_bend()
+  local E = require('engine_stub')
+  for _, posted in ipairs({ 24.6, -24.6 }) do
+    cleanup(require('hwTraffic/main'))
+    setSpeed(18, posted)
+    local main = require('hwTraffic/main')
+    earth(E, 64.82, -147.69)
+    main.onExtensionLoaded()
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 18)
+    run(E, main, 8)
+    noErrors()
+    T.ok(main.S.cor and main.S.cor.auto == 'map', 'estimated corridor, posted ' .. posted .. ': '
+      .. tostring(main.S.mapWhyLogged))
+    cleanup(main)
+  end
+end
+
+-- worldwide: an 80 km/h expressway (Japan, Korea, many urban motorways) counts; 70 km/h does not
+function S.eighty_kmh_expressway_counts()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  for _, c in ipairs({ { 22.22, true }, { 19.44, false } }) do
+    cleanup(main)
+    setSpeed(c[1])
+    earth(E, 35.6, 139.7)
+    main.onExtensionLoaded()
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 20)
+    run(E, main, 8)
+    noErrors()
+    T.eq(main.S.cor and main.S.cor.auto == 'map' or false, c[2], string.format('%.0f km/h', c[1] * 3.6))
+  end
+  cleanup(main)
+end
+
+-- #107: a corridor loaded earlier stays loaded when the player drives (or teleports) to a highway the data does not
+-- have; the fallback must still run there and replace it
+function S.left_corridor_is_replaced()
+  local E = require('engine_stub')
+  cleanup(require('hwTraffic/main'))
+  local usdata = require('hwTraffic/usdata')
+  usdata.DIRS = { DIR }
+  usdata.init(reader)
+  jsonReadFile = function(path) return reader(path) end
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  corridorLoad.usReload()
+  earth(E, LAT0 + 3, LON + 40)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 0)
+  T.ok(main.buildHere(500, 100), 'a short corridor loaded at y 2900-3500')
+  -- (the stub's road is one straight line: 9 km on, the player is past its end, in line with it)
+  local old = main.S.cor
+  old.auto = nil
+  E.player.pos = vec3(1.8, 9000, 0.5)
+  E.player.vel = vec3(0, 30, 0)
+  run(E, main, 3)
+  T.ok(not main.S.onCorridor, 'player has left it')
+  main.loadUSSoft()            -- as followUS does every 8 s off a data corridor
+  run(E, main, 3)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor ~= old and main.S.cor.auto == 'map',
+    'estimated corridor replaced the far one: ' .. tostring(main.S.cor and main.S.cor.name))
+  cleanup(main)
+  usdata.DIRS = { '/hwTraffic/us/', '/settings/hwTraffic/us/' }
+  usdata.init(function() return nil end)
+  corridorLoad.usReload()
 end
 
 return S

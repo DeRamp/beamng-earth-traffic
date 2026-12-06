@@ -217,8 +217,11 @@ local function stepUSSoft()
   end
   if job.cor then S.usWhyLogged = nil end
   if not job.cor then
-    -- no data road here: on a fast divided road, estimated traffic from the road graph instead
-    if not S.W and S.usWhy and S.usWhy:find('no motorway', 1, true) then mapFallback() end
+    -- no data road here: on a fast divided road, estimated traffic from the road graph instead. Also when a corridor
+    -- is loaded but the player has left it (#107, AK-2 in Fairbanks 2026-12-06: a data road loaded earlier stayed
+    -- loaded kilometres away and the fallback was never tried; mapFallback replaces it only once it has a road)
+    local left = S.W and not S.onCorridor and not (S.cor and S.cor.auto == 'map')
+    if (not S.W or left) and S.usWhy and S.usWhy:find('no motorway', 1, true) then mapFallback() end
     S.easeNext = nil
     return
   end
@@ -450,8 +453,12 @@ local function locatePlayer()
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
-    local s, lat = geo.project(cw.line, c.x, c.y, hint, 300)
+    local s, lat, d2 = geo.project(cw.line, c.x, c.y, hint, 300)
     if s then
+      -- past either end of the line the offset is the distance to that end, not across the road (#107: a player who
+      -- drove on past the end of a data road, where the road goes on as an expressway, counted as on it for good,
+      -- and the estimated-traffic fallback never ran)
+      if d2 and (s <= 0.01 or s >= cw.line.length - 0.01) then lat = (lat < 0 and -1 or 1) * math.sqrt(d2) end
       lat = lanefix.unmap(cw, s, lat)
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
       local along = math.abs(mx * dx + my * dy)
