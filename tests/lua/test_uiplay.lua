@@ -44,10 +44,10 @@ function S.fallback_when_no_fadeout_hook()
 end
 
 function S.leaves_other_ui_alone()
-  local calls = setup('career', 'menu.careerPause')
+  setup('career', 'menu.careerPause')
   uiplay.released(0)
   T.eq(uiplay.onFadeout(), 'not freeroam', 'career keeps its own UI flow')
-  calls = setup('freeroam', 'play')
+  local calls = setup('freeroam', 'play')
   uiplay.released(0)
   T.eq(uiplay.onFadeout(), 'already play', 'already on play: no navigate')
   T.eq(#calls, 0, 'nothing navigated')
