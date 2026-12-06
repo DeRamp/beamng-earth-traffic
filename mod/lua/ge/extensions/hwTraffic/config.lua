@@ -333,8 +333,10 @@ M.t = {
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor (never while
                                  -- worldTraffic runs with our own pool: those cars are the game's traffic off highways)
   worldTraffic = true,           -- the game's own traffic on every road that is not one of our highways (worldtraffic.lua)
-  earthLights = 'leave',         -- BeamNG.Earth's "Distant traffic lights" (earthlights.lua): 'leave' them alone (Aidan
-                                 -- 2026-12-05), 'ours' = off on our highways only, 'all' = off everywhere
+  earthLights = 'ours',          -- BeamNG.Earth's "Distant traffic lights" (earthlights.lua): 'ours' = off on our highways
+                                 -- only, built in and not in the menu (Aidan 2026-12-06: "it should be built in with off
+                                 -- on highways"); 'leave' / 'all' are for tests and the console only. Never read from
+                                 -- config.json, so an old saved 'leave' becomes 'ours'.
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   viewCull = true,               -- LOD 2 cars off screen (beyond 400 m) are not drawn: more range for the same time
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic

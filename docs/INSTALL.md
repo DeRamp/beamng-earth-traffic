@@ -55,7 +55,7 @@ window's **Data** tab shows the source and quality grade of the road you are on.
 
 Press **ESC**: the pause menu has a **Traffic** tab (0.6, BeamNG 0.40.6 or newer). Its three pages are
 **Traffic** (the on/off switch, Quality preset Low/Medium/High/Ultra, *Draw less when FPS drops*, game traffic on
-other roads, BeamNG.Earth's distant lights, bug reports and stats), **Advanced** (the numbers behind the preset:
+other roads, bug reports and stats; BeamNG.Earth's distant lights are always off on highways the mod covers), **Advanced** (the numbers behind the preset:
 physics cars, distant traffic, the FPS target, the car pool with a *Respawn pool* button, and what is drawn now) and
 **Debug** (debug mode with the debug window, the traffic map and labels on cars, car matching switches and swap
 statistics; with debug mode off none of the debug tools run at all). Every change is saved at once; changing a number

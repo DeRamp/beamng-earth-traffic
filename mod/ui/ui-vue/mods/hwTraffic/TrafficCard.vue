@@ -27,12 +27,6 @@
           Game traffic on non-highway roads
         </BngSwitch>
         <p class="hw-warn" v-if="worldErr">{{ worldErr }}</p>
-        <label>BeamNG.Earth distant lights</label>
-        <div class="hw-row">
-          <BngButton v-for="o in EARTH_LIGHTS" :key="o.value" :label="o.label"
-            :accent="v.earthLights === o.value ? ACCENTS.primary : undefined" @click="set('earthLights', o.value)" />
-        </div>
-        <p class="hw-note">{{ earthLightsNote }}</p>
       </template>
 
       <template v-if="state.privacy">
@@ -95,20 +89,6 @@ const statusLine = computed(() => {
   if (!s.onCorridor) return s.status || "Waiting for a highway."
   const c = s.cars || {}
   return `${s.corridor || "On a highway"}: ${(c.real || 0) + (c.near || 0) + (c.puppets || 0)} cars near you.`
-})
-
-const EARTH_LIGHTS = [
-  { value: "leave", label: "Earth decides" },
-  { value: "ours", label: "Off on highways" },
-  { value: "all", label: "Off" },
-]
-const earthLightsNote = computed(() => {
-  const s = state.value
-  const val = v.value.earthLights
-  if (val === "ours" && s && s.earthLights && s.earthLights.state === "missing") return "This BeamNG.Earth version has none to turn off."
-  if (val === "ours") return "No double lights on highways."
-  if (val === "all") return "Earth's distant lights are off everywhere."
-  return "If you see two sets of lights on highways, pick Off on highways."
 })
 
 const worldErr = computed(() => {

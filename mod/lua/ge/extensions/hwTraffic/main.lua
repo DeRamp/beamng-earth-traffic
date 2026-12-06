@@ -1231,7 +1231,8 @@ function M.onExtensionLoaded()
         and (sameVersion or keepV[k]) then config.v[k] = v end
     end
     for k, v in pairs(saved.t or {}) do
-      if config.t[k] ~= nil and type(v) == type(config.t[k]) and (sameVersion or keepT[k]) then config.t[k] = v end
+      if config.t[k] ~= nil and type(v) == type(config.t[k]) and (sameVersion or keepT[k])
+        and k ~= 'earthLights' then config.t[k] = v end   -- built in since 0.12: an old saved choice is dropped
     end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
@@ -1278,7 +1279,6 @@ local UI_SETTINGS = {
   ownPool = { 't', 'ownPool', 'bool' },
   autoTakeover = { 't', 'autoTakeover', 'bool' },
   worldTraffic = { 't', 'worldTraffic', 'bool' },
-  earthLights = { 't', 'earthLights', 'choice', { leave = true, ours = true, all = true } },
   worldMax = { 'v', 'worldMax', 'int', 0, 10, preset = true },
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10, preset = true },
 }

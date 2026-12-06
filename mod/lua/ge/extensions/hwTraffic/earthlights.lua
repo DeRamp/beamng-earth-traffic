@@ -7,8 +7,8 @@
 -- draws nothing. We wrap that one function: a route we cover gets 0, every other route keeps Earth's own count, so
 -- Earth still fills the side streets.
 --
--- Modes (config.t.earthLights, ESC > Traffic > Other roads): 'leave' (the default, Aidan 2026-12-05: Earth's lights
--- are left alone until the player picks another), 'ours' and 'all'. 'ours' hides a motorway / trunk / primary route
+-- Modes (config.t.earthLights): 'ours' is built in (Aidan 2026-12-06: not a menu setting, always off on our highways);
+-- 'leave' and 'all' remain for tests and the console. 'ours' hides a motorway / trunk / primary route
 -- whose sampled points lie, for at least COVER_FRACTION of them, on one of our loaded carriageways (within its lanes +
 -- MARGIN_M, heading within 30 degrees), however far away (Aidan: "just highways": every highway in our data, not only
 -- where cars are drawn now). 'all' hides every Earth route. 'leave' restores Earth's own function.
