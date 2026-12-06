@@ -86,6 +86,7 @@ FILE_AREAS = [
     (EXT + 'navgap.lua', ['road']),
     (EXT + 'earthroads.lua', ['road', 'data']),
     (EXT + 'mapstream.lua', ['data']),
+    (EXT + 'earthroutes.lua', ['road', 'data']),
     # loading traffic data and moving it with the player
     (EXT + 'corridorLoad.lua', ['data']),
     (EXT + 'usdata.lua', ['data']),

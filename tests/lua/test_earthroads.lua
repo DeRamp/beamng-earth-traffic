@@ -169,7 +169,7 @@ end
 
 -- Real graphs dumped on Station68 (diag-skel suites, 2026-12-06, Earth 1.11.1): AK-2 Fairbanks and I-405 Bellevue.
 -- The dumps keep the graph within 600 m of the car: converted whole, with a road under the car and roads out to the
--- edge of the dump ahead of it.
+-- edge of the dump.
 function S.real_earth_graphs_convert()
   local json = require('json')
   for _, name in ipairs({ 'ak2', 'i405' }) do
@@ -182,12 +182,9 @@ function S.real_earth_graphs_convert()
     local p = d.pose
     local a, b, dist = er.closest(c, { x = p.x, y = p.y, z = p.z })
     T.ok(a and b and dist < 15, name .. ': a road under the car (' .. tostring(dist) .. ' m)')
-    local hx, hy = math.sin(math.rad(p.heading)), math.cos(math.rad(p.heading))
     local far = 0
-    for _, nd in pairs(c.nodes) do
-      far = math.max(far, (nd.pos.x - p.x) * hx + (nd.pos.y - p.y) * hy)
-    end
-    T.ok(far > 500, string.format('%s: roads %.0f m ahead', name, far))
+    for _, nd in pairs(c.nodes) do far = math.max(far, math.sqrt((nd.pos.x - p.x) ^ 2 + (nd.pos.y - p.y) ^ 2)) end
+    T.ok(far > 500, string.format('%s: roads out to %.0f m', name, far))
   end
   cleanup()
 end

@@ -1347,6 +1347,12 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   pcall(uiplay.update, wall())
   pcall(tdscompat.update)
   pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
+  -- Earth's distant-traffic routes (earthroutes.lua): asked for only while a road with no data is loaded
+  if t - (S.routesT or 0) >= 1 then
+    S.routesT = t
+    diag.run('earthroutes', earthroads.routesUpdate, { on = config.t.earthRoutes, need = S.cor ~= nil and S.cor.auto == 'map',
+      off = not config.modEnabled })
+  end
   diag.run('usdata', followUS, t)
   diag.run('mapfallback', followMap, t)
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
@@ -1389,6 +1395,7 @@ function M.onNavgraphReloaded() real.onNavgraphReloaded() end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
   earthroads.rebased()   -- its converted graph is in the old game coordinates
+  pcall(earthroads.routesRebased)   -- route tiles stay (lat / lon); their game copies go
   S.lastPos = nil
   S.jumpT = world.now()   -- a long teleport rebases: the new place fills at once
   -- the lines are placed again from their latitude / longitude / height with the offset already measured, so a
@@ -1444,6 +1451,7 @@ local function teardown()
   pcall(lampglow.reset)
   local lu = package.loaded['hwTraffic/lineup']
   if lu then pcall(lu.clear) end
+  pcall(earthroads.routesUnload)      -- Earth's route functions restored and our ask stopped (the tiles stay)
   world.flush()
 end
 
@@ -1626,6 +1634,7 @@ function M.uiState()
     pauseTab = pausetab.lastErr,
     world = worldtraffic.summary(),
     earthLights = earthlights.summary(),
+    earthRoutes = earthroads.routesSummary(),
     privacy = M.privacyState(),
   }
 end

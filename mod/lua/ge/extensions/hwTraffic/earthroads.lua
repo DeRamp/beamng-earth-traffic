@@ -210,4 +210,15 @@ function M.status()
     lastErr = M.lastErr }
 end
 
+-- Stage 2: Earth's distant-traffic route tiles and the chains built on them (earthroutes.lua)
+local routes = require('hwTraffic/earthroutes')
+M.routes = routes
+M.routesUpdate = routes.update
+M.routesRebased = routes.rebased
+M.routesUnload = routes.unload
+M.routesSummary = routes.summary
+M.piecesNear = routes.piecesNear
+M.chainFrom = routes.chainFrom
+M.opposite = routes.opposite
+
 return M

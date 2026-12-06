@@ -422,6 +422,9 @@ M.t = {
   -- an estimated corridor grows on ahead with the traffic carried over (mapstream.lua), instead of being traced and
   -- loaded again near its end (every car round the player eased in again)
   mapGrow = true,
+  -- BeamNG.Earth's distant-traffic route tiles kept and chained into long roads (earthroutes.lua, plan Stage 2): off
+  -- until checked in game (it asks Earth's server for the tiles by day on roads with no data)
+  earthRoutes = false,
 }
 
 -- What players and the menus call each tier, nearest to farthest (Aidan, 2026-12-01). Internal names (car.tier,
