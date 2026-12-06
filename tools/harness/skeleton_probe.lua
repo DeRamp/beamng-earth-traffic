@@ -20,6 +20,7 @@
 --   g requests  every traffic_visuals net.send: enabled / reset and the caller (file:line)
 -- Everything inside pcall; each tile file is read at most once (by us, then handed on; or by Earth alone).
 local action = '@ACTION@'
+local TAG = '@TAG@'
 local clock = os.clockhp or os.clock
 local sqrt, floor, abs, min, max = math.sqrt, math.floor, math.abs, math.min, math.max
 local P = function(n) return package.loaded['hwTraffic/' .. n] end
@@ -287,6 +288,20 @@ if pose.speed and pose.speed > 3 and pose.ve and pose.vn then
       out.headingCheck.gameDegOff = floor(math.deg(math.acos(max(-1, min(1, (dir.x * hx + dir.y * hy) / l)))) * 10 + 0.5) / 10
     end
   end
+end
+
+if action == 'count' then
+  local n, nf = 0, 0
+  for _, tile in pairs(mem.tiles) do n = n + 1; if tile.far then nf = nf + 1 end end
+  local c = os.time()
+  local s = mem.settle
+  if not s then s = { t0 = c, n = -1, since = c }; mem.settle = s end
+  if n ~= s.n then s.n, s.since = n, c end
+  local stable = n > 0 and c - s.since >= 12
+  local done = stable or c - s.t0 >= 45
+  if done then mem.settle = nil end
+  return { done = done, tiles = n, near = n - nf, far = nf, waited = c - s.t0, stableS = c - s.since,
+    byTimeout = done and not stable or nil }
 end
 
 if action == 'parse_off' or action == 'parse_on' or action == 'lights' or action == 'stop' or action == 'request'
@@ -700,53 +715,79 @@ if action == 'sample_shape' or action == 'dump' then
 end
 
 -- ------------------------------------------------------------------ dump: fixtures for offline tests
+-- every tile held, all classes; points in the tile's own frame at cm; per path dM = its nearest point to the car (m,
+-- through the tile's affine map; nil when the map failed). Lat/lon of frames and pose also as %.17g strings
+-- (diag.json writes numbers at 8 significant digits, ~0.1 m in latitude)
 if action == 'dump' then
-  local dump = { pose = out.pose, graph = nil, tiles = {} }
+  local function full(t)
+    if type(t) ~= 'table' then return t ~= nil and string.format('%.17g', t) or nil end
+    local r = {}
+    for k, v in pairs(t) do r[k] = type(v) == 'number' and string.format('%.17g', v) or v end
+    return r
+  end
+  local H = rawget(_G, 'hwTrafficDev_harness') or package.loaded['hwTrafficDev/harness']
+  local key = H and H.st and H.st.key
+  local file = H and key and H.path('runs/' .. key .. '/skel_dump_' .. TAG .. '.json')
+  local fh = file and H.openAny(file, 'w')
+  if not fh then out.err = 'dump: no file (' .. tostring(file) .. ')'; return finish(out) end
+  local J = require('hwTraffic/diag').json
+  local graph
   if g and g.nodes and g.edges then
     local keep, nodes, edges = {}, {}, {}
     for name, n in pairs(g.nodes) do
       if sqrt((n[1] - cx) ^ 2 + (n[2] - cy) ^ 2) < 1500 then keep[name] = true; nodes[tostring(name)] = n end
     end
     for _, e in ipairs(g.edges) do if keep[e[1]] and keep[e[2]] then edges[#edges + 1] = e end end
-    dump.graph = { anchor = g.anchor, serial = g.serial, nodes = nodes, edges = edges, mph = g.mph }
+    graph = { anchor = g.anchor, anchorFull = full(g.anchor), serial = g.serial, nodes = nodes, edges = edges, mph = g.mph }
   end
-  local list = {}
+  fh:write('{"pose":', J(out.pose), ',"poseFull":', J({ lat = full(pose.lat), lon = full(pose.lon),
+    anchorLat = full(pose.anchorLat), anchorLon = full(pose.anchorLon) }), ',"graph":', J(graph or false), ',"tiles":[')
+  local sum = { tiles = 0, near = 0, far = 0, paths = 0, points = 0, cls = {}, clsNear = {}, clsFar = {}, noAffine = 0 }
+  local first = true
+  -- points are written by hand (diag.json sorts the keys of every table: too slow for ~10^5 points)
+  local fmt, concat = string.format, table.concat
+  local function splice(obj, key, raw)        -- '{...}' + ',"key":raw' before the closing brace
+    local js = J(obj)
+    return js:sub(1, -2) .. (js == '{}' and '' or ',') .. '"' .. key .. '":' .. raw .. '}'
+  end
   for _, tile in pairs(mem.tiles) do
     local f = affine(tile)
-    if f then
-      local tx, ty = apply(f, 0, 0, f[13])
-      list[#list + 1] = { tile = tile, d = sqrt((tx - cx) ^ 2 + (ty - cy) ^ 2) }
-    end
-  end
-  table.sort(list, function(a, b) return a.d < b.d end)
-  local nNear, nFar = 0, 0
-  for _, it in ipairs(list) do
-    local tile = it.tile
-    local take = (tile.far and nFar < 8) or (not tile.far and nNear < 12)
-    if take then
-      local ps, minor = {}, 0
-      for _, p in ipairs(tile.paths) do
-        if MAJOR[p.roadClass] then
-          local q = {}
-          for k, v in pairs(p) do if k ~= 'points' then q[k] = v end end
-          local pts = {}
-          for i, v in ipairs(p.points or {}) do
-            pts[i] = { floor(v[1] * 100 + 0.5) / 100, floor(v[2] * 100 + 0.5) / 100, floor((v[3] or 0) * 100 + 0.5) / 100 }
-          end
-          q.points = pts
-          ps[#ps + 1] = q
-        else
-          minor = minor + 1
+    local ps = {}
+    for _, p in ipairs(tile.paths) do
+      local q = {}
+      for k, v in pairs(p) do if k ~= 'points' then q[k] = v end end
+      local pts, dmin = {}, nil
+      for i, v in ipairs(p.points or {}) do
+        local z = v[3] or 0
+        pts[i] = fmt('[%.2f,%.2f,%.2f]', v[1], v[2], z)
+        if f then
+          local x, y = apply(f, v[1], v[2], z)
+          local d = (x - cx) ^ 2 + (y - cy) ^ 2
+          if not dmin or d < dmin then dmin = d end
         end
       end
-      if #ps > 0 then
-        if tile.far then nFar = nFar + 1 else nNear = nNear + 1 end
-        dump.tiles[#dump.tiles + 1] = { key = tile.wire, far = tile.far, frame = tile.frame, pivot = tile.pivot, v = tile.v,
-          paths = ps, minorPaths = minor, distM = floor(it.d), affine = { apply(affine(tile), 0, 0, tile.pivot or 0) } }
-      end
+      q.dM = dmin and floor(sqrt(dmin)) or nil
+      ps[#ps + 1] = splice(q, 'points', '[' .. concat(pts, ',') .. ']')
+      local c = tostring(p.roadClass)
+      sum.paths = sum.paths + 1
+      sum.points = sum.points + #pts
+      sum.cls[c] = (sum.cls[c] or 0) + 1
+      local side = tile.far and sum.clsFar or sum.clsNear
+      side[c] = (side[c] or 0) + 1
     end
-    if nNear >= 12 and nFar >= 8 then break end
+    local tx, ty
+    if f then tx, ty = apply(f, 0, 0, f[13]) else sum.noAffine = sum.noAffine + 1 end
+    local rec = { key = tile.wire, far = tile.far, frame = tile.frame, frameFull = full(tile.frame), pivot = tile.pivot,
+      v = tile.v, distM = tx and floor(sqrt((tx - cx) ^ 2 + (ty - cy) ^ 2)) or nil,
+      affine = f and { apply(f, 0, 0, tile.pivot or 0) } or nil }
+    fh:write(first and '' or ',', splice(rec, 'paths', '[' .. concat(ps, ',') .. ']'))
+    first = false
+    sum.tiles = sum.tiles + 1
+    if tile.far then sum.far = sum.far + 1 else sum.near = sum.near + 1 end
   end
-  out.dump = dump
+  fh:write(']}')
+  fh:close()
+  sum.file = 'skel_dump_' .. TAG .. '.json'
+  out.dumpSummary = sum
 end
 return finish(out)

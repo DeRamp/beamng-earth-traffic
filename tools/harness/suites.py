@@ -1540,7 +1540,9 @@ _SKEL_RESET = ("local m = rawget(_G, '__hwtSkel'); if m then "
 
 
 def _skel(action, name, timeout=60):
-    return {'do': 'lua', 'code': _SKEL.replace('@ACTION@', action), 'timeout': timeout, 'save': f'skel_{name}'}
+    tag = name.rsplit('_', 1)[0]
+    return {'do': 'lua', 'code': _SKEL.replace('@ACTION@', action).replace('@TAG@', tag), 'timeout': timeout,
+            'save': f'skel_{name}'}
 
 
 def skel_steps(tag, every=10, night_hour=21.5, park=True):
@@ -1570,11 +1572,32 @@ def skel_steps(tag, every=10, night_hour=21.5, park=True):
 
 
 _SHORTGRAPH = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shortgraph_probe.lua'), encoding='utf-8').read()
-# done when the mod has a corridor or 60 s after the first poll (the suite goes on either way)
-_CORRIDOR_OR_60S = ("local m = rawget(_G, 'hwTraffic_main'); local S = m and m.S; local c = os.time(); "
-                    "local t0 = rawget(_G, '__hwtCorWait') or c; rawset(_G, '__hwtCorWait', t0); "
-                    "local has = S and S.cor ~= nil; if has or c - t0 > 60 then rawset(_G, '__hwtCorWait', nil) end "
-                    "return { done = has or c - t0 > 60, corridor = has, name = S and S.cor and S.cor.name, waited = c - t0 }")
+# done when the mod has a corridor or 60 s after the first poll (the suite goes on either way); with the corridor:
+# each carriageway's length and its start-to-end bearing (deg from north, game x east / y north), and why the map
+# walks stopped (#123: pass = 300 m or more, carriageway A eastbound like the one-way)
+_CORRIDOR_OR_60S = """
+local m = rawget(_G, 'hwTraffic_main'); local S = m and m.S; local c = os.time()
+local t0 = rawget(_G, '__hwtCorWait') or c; rawset(_G, '__hwtCorWait', t0)
+local cor = S and S.cor
+local has = cor ~= nil
+if has or c - t0 > 60 then rawset(_G, '__hwtCorWait', nil) end
+local cws = {}
+if cor and cor.order then
+  for _, id in ipairs(cor.order) do
+    local cw = cor.cways and cor.cways[id]
+    local l = cw and cw.line
+    if l and l.n and l.n >= 2 then
+      local dx, dy = l.xs[l.n] - l.xs[1], l.ys[l.n] - l.ys[1]
+      cws[#cws + 1] = { id = id, name = cw.name, lengthM = math.floor(l.length + 0.5),
+        bearing = math.floor((math.deg(math.atan2(dx, dy)) % 360) + 0.5) }
+    end
+  end
+end
+local meta = cor and cor.meta
+return { done = has or c - t0 > 60, corridor = has, name = cor and cor.name, waited = c - t0, cws = cws,
+  from = meta and meta.from, stops = meta and meta.stops }
+"""
+
 SUITES['diag-skel-ak2'] = {
     'earth': True,
     # no corridor wait: the AK-2 spot's game graph stayed at 60-100 m for 300 s on 2026-12-06 11:04 (run
@@ -1591,4 +1614,32 @@ SUITES['diag-skel-ak2'] = {
 SUITES['diag-skel-i405'] = {
     'earth': True,
     'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + skel_steps('i405'),
+}
+
+
+# Stage 2 fixtures (Aidan 2026-12-06 19:43): every route tile Earth holds, all road classes, full-precision frames,
+# after the near and far rings stop growing (or 45 s); the car stays where it is. skel_report.py --fixtures writes
+# tests/lua/fixtures/earthroads/<tag>.json from the run folder's skel_dump_<tag>.json.
+def skel_dump_steps(tag):
+    return [{'do': 'lua', 'code': _SKEL_RESET, 'timeout': 30}, {'do': 'perf', 'on': True}, {'mark': 'request'},
+            _skel('request', f'{tag}_req'),
+            {'poll': _SKEL.replace('@ACTION@', 'count').replace('@TAG@', tag), 'every': 3, 'max_s': 75,
+             'save': f'skel_{tag}_count'},
+            _skel('dump', f'{tag}_dump', timeout=240),
+            _skel('stop', f'{tag}_stop'), {'do': 'perf', 'on': False}, {'mark': 'end'}]
+
+
+# One launch for both (run as --suite diag-skel-dump-ak2,diag-skel-dump-i405): the #123 check at the original AK-2
+# spawn (shortgraph before and after the 60 s corridor wait), then the dump; then the dump at I-405
+SUITES['diag-skel-dump-ak2'] = {
+    'earth': True,
+    'steps': earth_start(**dict(AK2_FAIRBANKS, corridor=False)) + [
+        {'do': 'lua', 'code': _SHORTGRAPH, 'timeout': 60, 'save': 'shortgraph_before'},
+        {'poll': _CORRIDOR_OR_60S, 'every': 2, 'max_s': 90, 'save': 'corridor_wait'},
+        {'do': 'lua', 'code': _SHORTGRAPH, 'timeout': 60, 'save': 'shortgraph_after'},
+    ] + skel_dump_steps('ak2'),
+}
+SUITES['diag-skel-dump-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + skel_dump_steps('i405'),
 }
