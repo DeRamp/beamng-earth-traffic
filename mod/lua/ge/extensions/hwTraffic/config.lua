@@ -405,6 +405,9 @@ M.t = {
   -- on BeamNG.Earth, a fast divided road with no data (2026-12-06: Canada outside Quebec got no traffic at all) gets
   -- a corridor traced from Earth's road graph with the world model's volume (main.mapFallback)
   mapFallback = true,
+  -- roads read from BeamNG.Earth's whole road graph (earthroads.lua: traced 1.1-1.5 km ahead, where the game's clipped
+  -- map gives a few hundred metres) for the estimated corridors, lane fitting and road heights; off: the game's map
+  earthRoads = true,
 }
 
 -- What players and the menus call each tier, nearest to farthest (Aidan, 2026-12-01). Internal names (car.tier,

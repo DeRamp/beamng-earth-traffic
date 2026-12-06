@@ -65,6 +65,10 @@ local function cleanup(main)
     for _, l in pairs(nd.links) do if l.wasOneWay ~= nil then l.oneWay, l.wasOneWay = l.wasOneWay, nil end end
   end
   rawset(_G, 'beamngEarth_api', nil)
+  if S.gameMap then rawset(_G, 'map', S.gameMap); S.gameMap = nil end
+  package.loaded['beamngEarth/navgraph'] = nil
+  require('hwTraffic/earthroads').reset()
+  require('hwTraffic/config').t.earthRoads = true
 end
 
 -- data installed (the US fixture) but the player on a highway far from any of it, as in Ontario
@@ -322,6 +326,87 @@ function S.fast_two_way_highway()
     if got then
       T.eq(#main.S.cor.order, 2, 'both directions')
       T.eq(main.S.cor.cways.A.spec.demand.tier, 4, 'estimated volume')
+    end
+  end
+  cleanup(main)
+end
+
+-- Reach ahead, Stage 1 (2026-12-06, Aidan: "roads using in game generated data often don't extend far from the
+-- player"). On BeamNG.Earth the game's map is Earth's graph clipped to the 1 km terrain block round the player; Earth's
+-- own whole graph (beamngEarth/navgraph graph(), +-1100 m and more) is converted by earthroads.lua and the road is
+-- traced on that. Here: the game's map is the stub highway clipped to 1 km round the player, Earth's graph the whole of
+-- it; the traced corridor must reach past the clipped end.
+local function clippedGame(y0, half)
+  local full = map.getMap().nodes
+  local nodes = {}
+  for name, nd in pairs(full) do
+    if math.abs(nd.pos.y - y0) <= half then nodes[name] = { pos = nd.pos, radius = nd.radius, links = {} } end
+  end
+  for name, nd in pairs(nodes) do
+    for b, l in pairs(full[name].links) do if nodes[b] then nd.links[b] = l end end
+  end
+  local full0 = map
+  return {
+    getMap = function() return { nodes = nodes } end,
+    findClosestRoad = function(p)
+      local a, b, d = full0.findClosestRoad(p)
+      if a and nodes[a] and nodes[b] then return a, b, d end
+      return nil
+    end,
+  }
+end
+
+-- the stub's whole graph in Earth's server format ({ a, b, oneWay, out, back, speed, drivability, inRadius })
+local function earthGraphOf(m, serial)
+  local g = { nodes = {}, edges = {}, serial = serial or 1, anchor = 1 }
+  local seen = {}
+  for name, nd in pairs(m.nodes) do
+    g.nodes[name] = { nd.pos.x, nd.pos.y, nd.pos.z or 0, nd.radius }
+    for b, l in pairs(nd.links) do
+      local a = l.inNode or name
+      local o = a == name and b or name
+      if not seen[a .. '|' .. o] and not seen[o .. '|' .. a] then
+        seen[a .. '|' .. o] = true
+        local lanes = math.max(1, math.floor(2 * nd.radius / 3.65 + 0.3))
+        g.edges[#g.edges + 1] = { a, o, l.oneWay and 1 or 0, l.oneWay and lanes or 1, l.oneWay and 0 or 1,
+          l.speedLimit or 29, 1, nd.radius }
+      end
+    end
+  end
+  return g
+end
+
+function S.estimated_road_reaches_past_the_clipped_map()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local config = require('hwTraffic/config')
+  local function ahead()
+    local cw = main.S.cor and main.S.playerCw and main.S.cor.cways[main.S.playerCw]
+    return cw and (cw.line.length - main.S.player.s) or 0
+  end
+  for _, on in ipairs({ false, true }) do
+    cleanup(main)
+    local whole = earthGraphOf(map.getMap())
+    S.gameMap = map
+    rawset(_G, 'map', clippedGame(3000, 500))
+    package.loaded['beamngEarth/navgraph'] = { graph = function() return whole end, rules = { rightHandDrive = false } }
+    config.t.earthRoads = on
+    earth(E, 64.0, -149.0)
+    main.onExtensionLoaded()
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+    run(E, main, 4)
+    noErrors()
+    T.ok(main.S.cor and main.S.cor.auto == 'map', 'estimated corridor (' .. tostring(on) .. '): '
+      .. tostring(main.S.mapWhyLogged))
+    local er = require('hwTraffic/earthroads').status()
+    if on then
+      T.eq(er.source, 'earth graph', 'roads from Earth\'s whole graph')
+      T.ok(ahead() > 3000, string.format('traced well past the clipped map: %.0f m ahead', ahead()))
+      T.eq(#main.S.cor.order, 2, 'the other carriageway found on the same graph')
+      T.ok(main.S.cor.cways.B.line.length > 3000, 'and it is long too')
+    else
+      T.eq(er.source, 'game map', 'switched off: the game\'s map')
+      T.ok(ahead() < 600, string.format('the clipped map ends ~500 m ahead: %.0f m', ahead()))
     end
   end
   cleanup(main)

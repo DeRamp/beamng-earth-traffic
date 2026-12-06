@@ -310,6 +310,14 @@ local function dataTab(S, main)
   check('quality overlay', config.o, 'quality')
   im.SameLine()
   check('estimated traffic where no data', config.t, 'mapFallback')
+  im.SameLine()
+  check("Earth's whole road graph", config.t, 'earthRoads')
+  do
+    local er = require('hwTraffic/earthroads').status()
+    ctxt(GREY, string.format('Roads from: %s (%d nodes, %d links; converted %d times, last %.1f ms, max %.1f ms%s)',
+      er.source, er.nodes or 0, er.links or 0, er.builds or 0, er.lastMs or 0, er.maxMs or 0,
+      (er.errors or 0) > 0 and (', errors: ' .. tostring(er.lastErr)) or ''))
+  end
   if S.usWhy then ctxt(GREY, 'Last try: ' .. tostring(S.usWhy)) end
   if S.mapWhyLogged then ctxt(GREY, 'No estimated traffic here: ' .. tostring(S.mapWhyLogged)) end
   if not S.W then txt('No corridor.'); return end

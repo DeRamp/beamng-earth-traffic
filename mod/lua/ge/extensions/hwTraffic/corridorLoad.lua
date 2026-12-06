@@ -10,6 +10,7 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local usdata = require('hwTraffic/usdata')
 local worldflow = require('hwTraffic/worldflow')
+local earthroads = require('hwTraffic/earthroads')
 
 local M = {}
 
@@ -151,9 +152,13 @@ function M.calibrateZ(cor, x, y, z)
 end
 
 -- ------------------------------------------------------------------ build from the game's road graph
+-- The road graph and the map object it came from (findClosestRoad must ask the same one): BeamNG.Earth's whole graph
+-- (earthroads.lua: roads traced 1.1-1.5 km ahead where the game's clipped one gave 0.06-0.7 km), else the game's.
 local function mapData()
-  local ok, m = pcall(function() return map.getMap() end)
-  if ok and m and m.nodes then return m end
+  local mp = earthroads.map()
+  if not (mp and mp.getMap and mp.findClosestRoad) then return nil end
+  local ok, m = pcall(mp.getMap)
+  if ok and m and m.nodes then return m, mp end
   return nil
 end
 
@@ -342,12 +347,12 @@ function M.legalSpeed(l)
 end
 
 function M.fastRoadHere()
-  local m = mapData()
+  local m, mp = mapData()
   if not m then return false, 'no road graph' end
   local veh = world.playerVehicle()
   if not veh then return false, 'no player vehicle' end
   local p = world.vehPose(veh)
-  local okR, n1, n2, dist = pcall(map.findClosestRoad, p)
+  local okR, n1, n2, dist = pcall(mp.findClosestRoad, p)
   if not okR or not n1 or not n2 then return false, 'no road near the player' end
   if dist and dist > M.FAST_NEAR_M then return false, 'no road within ' .. M.FAST_NEAR_M .. ' m' end
   local l = getLink(m, n1, n2)
@@ -373,12 +378,12 @@ end
 -- (the other side of a two-way road, or a parallel one-way road within 45 m to the left).
 function M.buildHere(ahead, behind)
   ahead, behind = ahead or 8000, behind or 3000
-  local m = mapData()
+  local m, mp = mapData()
   if not m then return nil, 'no road graph (map.getMap() is empty)' end
   local veh = world.playerVehicle()
   if not veh then return nil, 'no player vehicle' end
   local p, _, d = world.vehPose(veh)
-  local okR, n1, n2 = pcall(map.findClosestRoad, p)
+  local okR, n1, n2 = pcall(mp.findClosestRoad, p)
   if not okR or not n1 or not n2 then return nil, 'no road near the player' end
   local p1, p2 = nodePos(m, n1), nodePos(m, n2)
   if (p2.x - p1.x) * d.x + (p2.y - p1.y) * d.y < 0 then n1, n2 = n2, n1 end
@@ -427,7 +432,7 @@ function M.buildHere(ahead, behind)
     local left = vec3(-d.y, d.x, 0):normalized()
     for _, off in ipairs({ 14, 20, 26, 34, 44 }) do
       local q = p + left * off
-      local ok2, m1, m2 = pcall(map.findClosestRoad, q)
+      local ok2, m1, m2 = pcall(mp.findClosestRoad, q)
       if ok2 and m1 and m2 and m1 ~= n1 and m1 ~= n2 then
         local q1, q2 = nodePos(m, m1), nodePos(m, m2)
         local dot = ((q2.x - q1.x) * d.x + (q2.y - q1.y) * d.y) / math.max(1e-6, (q2 - q1):length())

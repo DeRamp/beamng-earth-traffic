@@ -9,6 +9,7 @@
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
 local config = require('hwTraffic/config')
+local earthroads = require('hwTraffic/earthroads')   -- Earth's whole road graph, else the game's map
 
 local M = {}
 
@@ -125,7 +126,7 @@ M.GRAPH_DZ = 3
 -- GRAPH_COS against the line direction ldx, ldy).
 M.GRAPH_COS = 0.85
 function M.graphZ(x, y, z, ldx, ldy)
-  local mp = rawget(_G, 'map')
+  local mp = earthroads.map()
   if not (mp and mp.findClosestRoad and mp.getMap) then return nil end
   local ok, n1, n2 = pcall(mp.findClosestRoad, vec3(x, y, z))
   if not ok or not n1 or not n2 then return nil end

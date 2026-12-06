@@ -41,6 +41,7 @@ local report = require('hwTraffic/report')
 local welcome = require('hwTraffic/welcome')
 local helperinstall = require('hwTraffic/helperinstall')
 local scrub = require('hwTraffic/scrub')
+local earthroads = require('hwTraffic/earthroads')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -165,6 +166,7 @@ M.MAP_MIN_M = 300          -- a traced road shorter than this is not loaded
 M.MAP_END_M = 250          -- rebuilt when the player is this close to the end of their carriageway
 local function mapFallback(quiet)
   if not (config.t.mapFallback and world.earthReady()) then return false end
+  if earthroads.pending() then return false end   -- Earth's whole graph is a moment away: trace on it, not the clipped map
   local ok, why = corridorLoad.fastRoadHere()
   if not ok then
     if why ~= S.mapWhyLogged then S.mapWhyLogged = why; diag.log('I', 'corridor', 'no map fallback here: %s', why) end
@@ -1264,6 +1266,9 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   local t = world.now()
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
   S.lastFrameT = t
+  -- Earth's whole road graph for the traced roads, lane fitting and road heights (earthroads.lua), a slice a frame
+  earthroads.ON = config.t.earthRoads ~= false
+  diag.run('earthroads', earthroads.update, earthroads.BUDGET_MS)
   tryAutoLoad()
   pcall(earthcompat.update)
   pcall(tdscompat.update)
@@ -1309,6 +1314,7 @@ function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onNavgraphReloaded() real.onNavgraphReloaded() end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
+  earthroads.rebased()   -- its converted graph is in the old game coordinates
   S.lastPos = nil
   S.jumpT = world.now()   -- a long teleport rebases: the new place fills at once
   -- the lines are placed again from their latitude / longitude / height with the offset already measured, so a
