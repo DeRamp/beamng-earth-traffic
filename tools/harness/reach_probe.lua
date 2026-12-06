@@ -41,7 +41,10 @@ if action == 'request' and tv and not mem.orig then
         if mem.tiles[key] then mem.tiles[key] = nil; mem.drops = mem.drops + 1 end
       elseif msg.type == 'traffic_tile' or msg.type == 'traffic_far_tile' then
         local data = msg.data
-        if not data and type(msg.path) == 'string' then data = jsonReadFile(msg.path) end
+        if not data and type(msg.path) == 'string' then
+          data = jsonReadFile(msg.path)
+          if type(data) == 'table' then msg.data = data end     -- handed on: Earth does not read the file again
+        end
         if type(data) == 'table' and type(data.paths) == 'table' and type(data.frame) == 'table' then
           mem.first = mem.first or clock()
           if far then mem.far = mem.far + 1 else mem.near = mem.near + 1 end

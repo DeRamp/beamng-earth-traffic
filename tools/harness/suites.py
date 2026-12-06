@@ -1515,3 +1515,50 @@ SUITES['diag-reach-quick'] = {
     'earth': True,
     'steps': earth_start(**AK2_FAIRBANKS) + reach_steps('ak2q', base=3, asked=6, ai=True),
 }
+
+
+# Step 0 of docs/plan-road-skeleton.md (Aidan 2026-12-06 "Build step 0"): measure Earth's road skeleton (its
+# distant-traffic route tiles) with tools/harness/skeleton_probe.lua, no mod change. The game's AI drives, as in
+# diag-reach-quick (our autopilot needs a corridor; on AK-2 the estimated one ends after ~400 m). By day: a base
+# sample, then the tiles asked for, 60 s of samples with the tap parsing each tile once (and handing it on to Earth),
+# 20 s with the tap not parsing (Earth reads the files itself: item e), 30 s parsing again, a dump for the offline
+# fixtures, then Earth's own lights on and the clock at night for 30 s (items f, g: do Earth's lights still get
+# tiles, who sends enabled / reset), then everything restored.
+_SKEL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'skeleton_probe.lua'), encoding='utf-8').read()
+
+
+def _skel(action, name, timeout=60):
+    return {'do': 'lua', 'code': _SKEL.replace('@ACTION@', action), 'timeout': timeout, 'save': f'skel_{name}'}
+
+
+def skel_steps(tag, every=10, night_hour=21.5):
+    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtSkel', nil) return true", 'timeout': 30},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'base'},
+             {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100},
+             {'sleep': every}, _skel('sample', f'{tag}_base'),
+             {'mark': 'request'}, _skel('request', f'{tag}_req')]
+    for k in range(6):
+        steps += [{'sleep': every}, _skel('sample_shape' if k == 5 else 'sample', f'{tag}_r{k:02d}')]
+    steps += [{'mark': 'parse_off'}, _skel('parse_off', f'{tag}_parse_off')]
+    for k in range(2):
+        steps += [{'sleep': every}, _skel('sample', f'{tag}_o{k:02d}')]
+    steps += [{'mark': 'parse_on'}, _skel('parse_on', f'{tag}_parse_on')]
+    for k in range(3):
+        steps += [{'sleep': every}, _skel('sample_shape' if k == 2 else 'sample', f'{tag}_p{k:02d}')]
+    steps += [_skel('dump', f'{tag}_dump', timeout=120),
+              {'mark': 'night'}, _skel('lights', f'{tag}_lights'),
+              {'do': 'setTime', 'hour': night_hour, 'play': False}]
+    for k in range(6):
+        steps += [{'sleep': 5}, _skel('sample_shape' if k == 5 else 'sample', f'{tag}_n{k:02d}')]
+    return steps + [_skel('stop', f'{tag}_stop'), {'do': 'drive', 'mode': 'stop'}, {'do': 'perf', 'on': False},
+                    {'mark': 'end'}]
+
+
+SUITES['diag-skel-ak2'] = {
+    'earth': True,
+    'steps': earth_start(**AK2_FAIRBANKS) + skel_steps('ak2'),
+}
+SUITES['diag-skel-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + skel_steps('i405'),
+}
