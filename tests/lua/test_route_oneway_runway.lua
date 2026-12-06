@@ -69,4 +69,45 @@ function S.no_new_route_that_reaches_no_farther()
   if not ok then error(err, 0) end
 end
 
+-- #116 follow-up (Station68 I-40 EB: badWhy 'other level' 6-9 a plan; our height profile sat 2-6 m off the game's
+-- graph, so same-road nodes were refused and cars cut the curves on 150-300 m chords). Heights are judged from the
+-- car and the last node taken: a profile that is off does not refuse the road, a road at another level still is.
+local function routeWith(profileZ, nodeZ)
+  local E = require('engine_stub')
+  local corridor = require('hwTraffic/corridor')
+  local real = require('hwTraffic/real')
+  local ground = require('hwTraffic/ground')
+  local cw = corridor.buildCarriageway({ id = 'NB', points = { { 0, 0, 0 }, { 0, 10000, 0 } }, lanes = 3, speed_kmh = 100, ramps = {} })
+  local veh = E.newVehicle(vec3(0, 4000, 0.5), vec3(0, 1, 0), 27)
+  local nodes = map.getMap().nodes
+  local saved = {}
+  for i = 41, 48 do
+    local n = nodes['nb' .. i]
+    saved[i] = n.pos
+    n.pos = vec3(n.pos.x, n.pos.y, nodeZ)
+  end
+  local gat = ground.at
+  ground.at = function() return profileZ end
+  real.badWhy = {}
+  local car = { s = 4000, len = 4.6, lane = 1, v = 27, v0f = 1 }
+  local e = { vid = veh.id, car = car, routeT = -1e9 }
+  local ok, err = pcall(real.route, e, cw, true)
+  ground.at = gat
+  for i, p in pairs(saved) do nodes['nb' .. i].pos = p end
+  if not ok then error(err, 0) end
+  return e, real.badWhy['other level'] or 0
+end
+
+function S.profile_off_the_graph_keeps_the_road()
+  local e, lvl = routeWith(5, 0)                    -- our profile 5 m above the game's road
+  T.eq(lvl, 0, 'same-road nodes refused as another level: ' .. lvl)
+  T.ok(e.routeKey and not e.routeErr, 'the car gets a route: ' .. tostring(e.routeErr))
+end
+
+function S.road_on_another_level_is_still_refused()
+  local e, lvl = routeWith(0, 9)                    -- the road found is 9 m above the car and our profile
+  T.ok(lvl > 0, 'a road 9 m up is another level')
+  T.ok(not e.routeKey, 'and gives no route: ' .. tostring(e.routeKey))
+end
+
 return S

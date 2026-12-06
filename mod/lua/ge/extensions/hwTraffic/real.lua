@@ -929,6 +929,9 @@ local function aheadNode(m, line, n1, n2, sHint)
   return n2
 end
 
+M.ROUTE_LEVEL_M = 4        -- a route node this far above or below the car / the last node taken is another road
+M.ROUTE_GRADE = 0.02       -- ... plus this per metre along, for where our height profile's shape is off too,
+M.ROUTE_SHAPE_MAX_M = 2    -- ... up to this much (a deck 8-9 m above stays out however far along it is)
 M.ROUTE_EXTEND_M = 100      -- a new plan is sent only when it reaches this much farther than the one being driven
 function M.route(e, cw, force)
   if config.t.freezeRoutes and not force then return end
@@ -951,6 +954,12 @@ function M.route(e, cw, force)
   -- tiers.lua hands a car to the model before it reaches one.
   local gapS = navgap.first(cw, car.s, car.s + 760)
   e.gapAhead = gapS
+  -- (#116 follow-up, Station68 I-40 EB: our height profile there sat 2-6 m off the game's graph, so the 'other level'
+  -- test refused same-road nodes, the route kept 150-300 m chords and cars cut the curves off the road.) Heights are
+  -- judged against the car itself, then against the last node taken, with room for a grade (ROUTE_GRADE) on the way:
+  -- a road above or below ours stays out, a road whose height we have wrong does not.
+  local refZ, refS = nil, car.s
+  pcall(function() local p = veh:getPosition(); refZ = p and p.z end)
   for _, d in ipairs({ 150, 300, 450, 600, 750 }) do
     local s = math.min(cw.line.length - 5, car.s + d)
     if gapS and s > gapS - 20 then break end
@@ -967,7 +976,14 @@ function M.route(e, cw, force)
         why = 'off our road'
         -- a crossing road on an overpass lies right above our line in plan view: v1 took its nodes, and the AI
         -- turned 90 degrees to reach them. Reject nodes at another height and edges not running along our road.
-        if good and math.abs(node.pos.z - zRoad) > 4 then good, why = false, 'other level' end
+        if good then
+          -- expected: the reference height moved by our profile's own rise between the two points (its shape is
+          -- right where its level is off), with a little slack per metre for the shape too
+          local zRefRoad = ground.at(cw, refS)
+          local zExp = refZ and zRefRoad and (refZ + (zRoad - zRefRoad)) or refZ or zRoad
+          local allow = M.ROUTE_LEVEL_M + math.min(M.ROUTE_SHAPE_MAX_M, M.ROUTE_GRADE * math.abs(s - refS))
+          if math.abs(node.pos.z - zExp) > allow then good, why = false, 'other level' end
+        end
         local a, b = m.nodes[n1], m.nodes[n2]
         if good and a and b and a.pos and b.pos then
           local ex, ey = b.pos.x - a.pos.x, b.pos.y - a.pos.y
@@ -996,6 +1012,7 @@ function M.route(e, cw, force)
         M.badWhy[why] = (M.badWhy[why] or 0) + 1
       elseif n ~= last then
         wps[#wps + 1] = n; last = n; firstS = firstS or s; lastS = s
+        refZ, refS = m.nodes[n].pos.z, s
         local np = m.nodes[n].pos
         wpPos[#wpPos + 1] = { math.floor(np.x), math.floor(np.y), math.floor(np.z), math.floor(s) }
       end
