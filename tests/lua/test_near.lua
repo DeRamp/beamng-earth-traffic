@@ -214,6 +214,25 @@ function S.catalogue_groups_configs_by_body_and_skips_special_ones()
   T.eq(fleet.pickSimple({ 'nothing' }, 1, cat), nil, 'none: full model fallback')
 end
 
+-- issue #82: liveried configs keep their livery over the swap's plain paint, so they are left out where the body has a
+-- plain config; a body with only liveried ones keeps them
+function S.catalogue_leaves_out_liveries()
+  local fleet = require('hwTraffic/fleet')
+  local pcs = {
+    van_a = { simple_traffic_model = 'simple_traffic_van' },
+    van_delivery = { simple_traffic_model = 'simple_traffic_van' },
+    van_b = { simple_traffic_model = 'simple_traffic_van', simple_traffic_van_skin = 'simple_traffic_van_skin_acme' },
+    van_c = { simple_traffic_model = 'simple_traffic_van', simple_traffic_van_skin = '' },
+    bus_taxi = { simple_traffic_model = 'simple_traffic_bus' },
+  }
+  local names = {}
+  for k in pairs(pcs) do names[#names + 1] = k end
+  table.sort(names)
+  local cat = fleet.buildCatalogue(names, function(n) return { parts = pcs[n] } end)
+  T.eq(table.concat(cat.van, ','), 'van_a,van_c', 'plain vans only (named delivery and skinned left out)')
+  T.eq(table.concat(cat.bus, ','), 'bus_taxi', 'only liveried: kept')
+end
+
 -- 0.9.2 (run 20261203_054930_loadi405, I-405 jam): a car 5 m beside the player, off screen, gets a LOD 0 slot ahead of
 -- on-screen cars farther away (slots go nearest first), and its camera distance is kept for the LOD 1 choice
 function S.near_slots_go_nearest_first_in_a_jam()
