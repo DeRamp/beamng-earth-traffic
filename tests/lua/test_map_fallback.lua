@@ -503,7 +503,6 @@ function S.estimated_road_grows_on_for_a_player_on_b()
   T.ok(cor and cor.cways.B, 'estimated corridor both ways: ' .. tostring(main.S.mapWhyLogged))
   -- now on B, driving south along it
   local B = cor.cways.B
-  local geo = require('hwTraffic/geo')
   local s = geo.project(B.line, 1.8, 3000)
   local x, y, _, dx, dy = geo.sample(B.line, s, 0)
   E.player.pos, E.player.dir, E.player.vel = vec3(x, y, 0.5), vec3(dx, dy, 0), vec3(dx * 30, dy * 30, 0)
