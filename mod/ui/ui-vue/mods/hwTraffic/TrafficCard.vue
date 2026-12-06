@@ -85,7 +85,7 @@ const PRESET_NOTE = {
   Medium: "Most PCs. The default.",
   High: "Fast PCs: more cars, drawn further.",
   Ultra: "Top PCs: 10 physics cars, most traffic.",
-  Custom: "Custom: changed on the Advanced page. Pick a preset to reset.",
+  Custom: "Custom: changed on the Advanced page. Pick a preset to go back.",
 }
 const presetNote = computed(() => PRESET_NOTE[state.value && state.value.preset] || "")
 

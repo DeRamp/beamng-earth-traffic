@@ -1349,6 +1349,7 @@ function M.uiSet(key, value)
   if key == 'enabled' then M.setEnabled(value and true or false); return M.uiState() end
   if key == 'preset' then config.applyPreset(tostring(value)); M.saveConfig(true); return M.uiState() end
   if key == 'respawnPool' then M.respawnPool(); return M.uiState() end
+  if key == 'resetDefaults' then M.resetDefaults(); return M.uiState() end
   if key == 'stats' then stats.setConsent(value and true or false); return M.uiState() end
   if key == 'installHelper' then helperinstall.start(helper); return M.uiState() end
   if key == 'helperNever' then stats.setHelperPrompt(value and 'never' or nil); return M.uiState() end
@@ -1369,6 +1370,21 @@ function M.uiSet(key, value)
   M.saveConfig(true)
   if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
   return M.uiState()
+end
+
+-- Reset to defaults (#72, approved by Aidan 2026-12-06): every setting and tunable back to the mod's default and the
+-- default preset. Leaves the on/off switch, the stats answer and the helper choice alone (those are not settings).
+function M.resetDefaults()
+  local D = M.DEFAULTS
+  if not D then return false end
+  local pool = config.v.poolSize
+  for k, v in pairs(D.v) do config.v[k] = v end
+  for k, v in pairs(D.t) do config.t[k] = v end
+  config.applyPreset(config.DEFAULT_PRESET)
+  M.saveConfig(true)
+  if config.v.poolSize ~= pool then fleet.resize() end
+  msg('settings reset to defaults')
+  return true
 end
 
 -- delete our pool and spawn it again (after a pool size change)

@@ -59,7 +59,8 @@ other roads, BeamNG.Earth's distant lights, bug reports and stats), **Advanced**
 physics cars, distant traffic, the FPS target, the car pool with a *Respawn pool* button, and what is drawn now) and
 **Debug** (debug mode with the debug window, the traffic map and labels on cars, car matching switches and swap
 statistics; with debug mode off none of the debug tools run at all). Every change is saved at once; changing a number
-on Advanced makes the preset Custom, and picking a preset again resets them.
+on Advanced makes the preset Custom, and picking a preset again resets them. *Reset all to defaults* on Advanced
+puts every setting back (the on/off switch and the stats answer stay as they are).
 
 Turning the mod on spawns the mod's own pool of real cars (17 by default, 11 to 40 on the Advanced page: every kind the mod draws, a semi with its
 trailer included) once you are on a highway; turning it off deletes them and gives the game's own traffic back.

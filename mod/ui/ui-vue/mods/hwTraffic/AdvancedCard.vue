@@ -5,6 +5,16 @@
     <BngCardHeading type="ribbon">Advanced</BngCardHeading>
     <div class="hw-body" v-if="state">
       <p class="hw-note">Quality: {{ state.preset }}. Changing a number here makes it Custom.</p>
+      <div class="hw-row" v-if="!confirmReset">
+        <BngButton label="Reset all to defaults" @click="confirmReset = true" />
+      </div>
+      <template v-else>
+        <p>Reset every traffic setting to its default?</p>
+        <div class="hw-row">
+          <BngButton label="Reset" @click="set('resetDefaults', true); confirmReset = false" />
+          <BngButton label="Cancel" @click="confirmReset = false" />
+        </div>
+      </template>
 
       <BngCardHeading>Physics cars</BngCardHeading>
       <label>Near you on highways: {{ v.realSlots }}</label>
@@ -69,11 +79,12 @@
 </template>
 
 <script setup>
-import { computed } from "vue"
+import { computed, ref } from "vue"
 import { BngButton, BngCard, BngCardHeading, BngSlider } from "@/common/components/base"
 import { useTraffic, KIND_LABEL } from "./useTraffic.js"
 
 const { state, set } = useTraffic()
+const confirmReset = ref(false)
 // the slider's change event may not carry the value: keep the last one it reported
 const last = {}
 const num = (x, k) => (typeof x === "number" ? x : last[k])
@@ -96,6 +107,7 @@ const poolLine = computed(() => {
 .hw-card { width: 100%; }
 .hw-body { padding: 1em; display: flex; flex-direction: column; gap: 0.5em; }
 .hw-note { opacity: 0.7; font-size: 0.9em; }
+.hw-row { display: flex; flex-wrap: wrap; gap: 0.5em; }
 .hw-warn { color: #ffb84d; font-size: 0.9em; }
 .hw-table { border-collapse: collapse; }
 .hw-table th, .hw-table td { text-align: left; padding: 0.15em 1em 0.15em 0; }

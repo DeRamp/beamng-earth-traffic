@@ -78,6 +78,21 @@ function S.main_runs_on_fake_engine()
   main.uiSet('realSlots', 10)
   T.eq(main.uiSet('puppetCap', 80).values.puppetCap, 80, 'max LOD 1 models set')
   T.eq(main.uiState().preset, 'Custom', 'preset shows Custom after a hand change')
+  do -- reset to defaults (#72): settings back, on/off untouched
+    local keepV, keepT, keepPreset = {}, {}, config.preset
+    for k, x in pairs(config.v) do keepV[k] = x end
+    for k, x in pairs(config.t) do keepT[k] = x end
+    main.uiSet('debugMode', not main.DEFAULTS.t.debugMode)
+    local r = main.uiSet('resetDefaults', true)
+    T.eq(r.preset, config.DEFAULT_PRESET, 'reset: default preset')
+    T.eq(r.values.realSlots, config.PRESETS[config.DEFAULT_PRESET].realSlots, 'reset: physics cars back')
+    T.eq(r.values.puppetCap, config.PRESETS[config.DEFAULT_PRESET].puppetCap, 'reset: model cars back')
+    T.eq(r.values.debugMode, main.DEFAULTS.t.debugMode, 'reset: debug mode back')
+    T.ok(r.enabled, 'reset leaves the mod on')
+    for k, x in pairs(keepV) do config.v[k] = x end   -- the rest of this test runs on its own settings
+    for k, x in pairs(keepT) do config.t[k] = x end
+    config.preset = keepPreset
+  end
   T.eq(config.puppetBudget(), math.floor(80 * math.max(config.PUPPET_FLOOR, config.auto.scale) + 0.5), 'LOD 1 budget follows the setting')
   main.uiSet('preset', 'High')
   T.eq(config.v.puppetCap, 150, 'preset puts it back')
