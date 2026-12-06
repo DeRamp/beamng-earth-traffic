@@ -49,9 +49,9 @@ local function noErrors()
   end
 end
 
-local function setSpeed(ms)
+local function setSpeed(ms, posted)
   for _, nd in pairs(map.getMap().nodes) do
-    for _, l in pairs(nd.links) do l.speedLimit = ms end
+    for _, l in pairs(nd.links) do l.speedLimit, l.posted = ms, posted end
   end
 end
 
@@ -61,6 +61,9 @@ local function cleanup(main)
   main.S.mapWhyLogged, main.S.usWhy = nil, nil
   require('hwTraffic/config').t.mapFallback = true
   setSpeed(29)
+  for _, nd in pairs(map.getMap().nodes) do
+    for _, l in pairs(nd.links) do if l.wasOneWay ~= nil then l.oneWay, l.wasOneWay = l.wasOneWay, nil end end
+  end
   rawset(_G, 'beamngEarth_api', nil)
 end
 
@@ -98,6 +101,90 @@ function S.unknown_highway_gets_estimated_traffic()
   cleanup(main)
 end
 
+-- Bug report 7e9c8f1f (2026-12-06, Aidan, AK 2 in Fairbanks): teleported from I-405 to a divided highway no pack
+-- knows. The rebase placed the I-405 corridor again (in the new game coordinates, far away), so a corridor was still
+-- loaded, the fallback only ran with none, and nothing loaded there at all ("no motorway in the US data" for 20 min).
+function S.teleport_from_data_road_to_unknown_highway()
+  local E = require('engine_stub')
+  cleanup(require('hwTraffic/main'))
+  local usdata = require('hwTraffic/usdata')
+  usdata.DIRS = { DIR }
+  usdata.init(reader)
+  jsonReadFile = function(path) return reader(path) end
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  corridorLoad.usReload()
+  earth(E, LAT0, LON)              -- on the fixture's I 5
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  run(E, main, 12)
+  noErrors()
+  local S2 = main.S
+  T.ok(S2.cor and S2.cor.us, 'data corridor first: ' .. tostring(S2.status) .. ' / ' .. tostring(S2.usWhy))
+  -- the teleport: Earth's origin moves far away (the player keeps his game position on the new map's road)
+  earth(E, LAT0 + 3, LON + 40)
+  main.onBeamNGEarthRebased({ purpose = 'teleport' })
+  run(E, main, 12)
+  noErrors()
+  T.ok(S2.usWhy and S2.usWhy:find('no motorway', 1, true), 'no data road here: ' .. tostring(S2.usWhy))
+  T.ok(S2.cor and S2.cor.auto == 'map', 'estimated corridor replaced the far data one: ' .. tostring(S2.status)
+    .. ' / ' .. tostring(S2.cor and S2.cor.name))
+  T.ok(S2.W and S2.onCorridor, 'model running, player on it')
+  cleanup(main)
+end
+
+-- the same teleport to a place with no highway at all: the far data corridor is dropped, not kept running
+function S.teleport_from_data_road_to_no_highway()
+  local E = require('engine_stub')
+  cleanup(require('hwTraffic/main'))
+  local usdata = require('hwTraffic/usdata')
+  usdata.DIRS = { DIR }
+  usdata.init(reader)
+  jsonReadFile = function(path) return reader(path) end
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  corridorLoad.usReload()
+  earth(E, LAT0, LON)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  run(E, main, 12)
+  local S2 = main.S
+  T.ok(S2.cor and S2.cor.us, 'data corridor first')
+  earth(E, LAT0 + 3, LON + 40)
+  setSpeed(13)                     -- a town street here
+  main.onBeamNGEarthRebased({ purpose = 'teleport' })
+  run(E, main, 12)
+  noErrors()
+  T.ok(not S2.cor, 'far data corridor dropped: ' .. tostring(S2.cor and S2.cor.name))
+  cleanup(main)
+end
+
+-- off the data road but near it (a side road 600 m away): the data corridor stays, no map corridor, no drop
+function S.teleport_near_data_road_keeps_data_corridor()
+  local E = require('engine_stub')
+  cleanup(require('hwTraffic/main'))
+  local usdata = require('hwTraffic/usdata')
+  usdata.DIRS = { DIR }
+  usdata.init(reader)
+  jsonReadFile = function(path) return reader(path) end
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  corridorLoad.usReload()
+  earth(E, LAT0, LON)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  run(E, main, 12)
+  local S2 = main.S
+  local first = S2.cor
+  T.ok(first and first.us, 'data corridor first')
+  E.player.pos, E.player.vel = vec3(1200, 3000, 0.5), vec3(0, 0, 0)
+  main.onBeamNGEarthRebased({ purpose = 'teleport' })
+  run(E, main, 15)
+  noErrors()
+  T.ok(S2.cor == first, 'data corridor kept 1.2 km off it: ' .. tostring(S2.cor and S2.cor.name))
+  cleanup(main)
+end
+
 -- no data installed at all: the same fallback
 function S.no_data_installed_gets_estimated_traffic()
   local E = require('engine_stub')
@@ -130,6 +217,21 @@ function S.slow_road_gets_nothing()
   cleanup(main)
 end
 
+-- 55 mph (AK 2 in Fairbanks) and 80 km/h divided highways count; 70 km/h does not
+function S.speed_threshold_55mph_and_80kmh()
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  for _, c in ipairs({ { 55 * 0.44704, true }, { 80 / 3.6, true }, { 50 * 0.44704, true }, { 70 / 3.6, false } }) do
+    local E = require('engine_stub')
+    cleanup(require('hwTraffic/main'))
+    setSpeed(c[1])
+    earth(E, 45.0, -75.0)
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 20)
+    local ok, why = corridorLoad.fastRoadHere()
+    T.eq(ok, c[2], string.format('%.0f km/h: %s', c[1] * 3.6, tostring(why)))
+  end
+  cleanup(require('hwTraffic/main'))
+end
+
 -- switched off: nothing loads
 function S.off_switch()
   local E = require('engine_stub')
@@ -143,6 +245,85 @@ function S.off_switch()
   run(E, main, 8)
   noErrors()
   T.ok(not main.S.cor, 'no corridor with mapFallback off')
+  cleanup(main)
+end
+
+-- #107 (AK-2, Fairbanks): Earth's link.speedLimit is its AI's target, lowered on bends and junction approaches; the
+-- posted limit (link.posted, negative when it is the class default) is what makes it a highway
+function S.posted_limit_counts_not_the_bend()
+  local E = require('engine_stub')
+  for _, posted in ipairs({ 24.6, -24.6 }) do
+    cleanup(require('hwTraffic/main'))
+    setSpeed(18, posted)
+    local main = require('hwTraffic/main')
+    earth(E, 64.82, -147.69)
+    main.onExtensionLoaded()
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 18)
+    run(E, main, 8)
+    noErrors()
+    T.ok(main.S.cor and main.S.cor.auto == 'map', 'estimated corridor, posted ' .. posted .. ': '
+      .. tostring(main.S.mapWhyLogged))
+    cleanup(main)
+  end
+end
+
+-- #107: a corridor loaded earlier stays loaded when the player drives (or teleports) to a highway the data does not
+-- have; the fallback must still run there and replace it
+function S.left_corridor_is_replaced()
+  local E = require('engine_stub')
+  cleanup(require('hwTraffic/main'))
+  local usdata = require('hwTraffic/usdata')
+  usdata.DIRS = { DIR }
+  usdata.init(reader)
+  jsonReadFile = function(path) return reader(path) end
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  corridorLoad.usReload()
+  earth(E, LAT0 + 3, LON + 40)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 0)
+  T.ok(main.buildHere(500, 100), 'a short corridor loaded at y 2900-3500')
+  -- (the stub's road is one straight line: 9 km on, the player is past its end, in line with it)
+  local old = main.S.cor
+  old.auto = nil
+  E.player.pos = vec3(1.8, 9000, 0.5)
+  E.player.vel = vec3(0, 30, 0)
+  run(E, main, 3)
+  T.ok(not main.S.onCorridor, 'player has left it')
+  main.loadUSSoft()            -- as followUS does every 8 s off a data corridor
+  run(E, main, 3)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor ~= old and main.S.cor.auto == 'map',
+    'estimated corridor replaced the far one: ' .. tostring(main.S.cor and main.S.cor.name))
+  cleanup(main)
+  usdata.DIRS = { '/hwTraffic/us/', '/settings/hwTraffic/us/' }
+  usdata.init(function() return nil end)
+  corridorLoad.usReload()
+end
+
+-- Aidan 2026-12-06 (rural Alaska, NZ SH1): an undivided highway at 95 km/h or more gets estimated traffic both ways;
+-- a slower two-way road does not
+function S.fast_two_way_highway()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  for _, c in ipairs({ { 100 / 3.6, true }, { 65 * 0.44704, true }, { 55 * 0.44704, false } }) do
+    cleanup(main)
+    setSpeed(c[1])
+    for _, nd in pairs(map.getMap().nodes) do
+      for _, l in pairs(nd.links) do if l.wasOneWay == nil then l.wasOneWay, l.oneWay = l.oneWay, false end end
+    end
+    earth(E, 64.0, -149.0)
+    main.onExtensionLoaded()
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+    run(E, main, 8)
+    noErrors()
+    local got = main.S.cor and main.S.cor.auto == 'map' or false
+    T.eq(got, c[2], string.format('%.0f km/h two-way: %s', c[1] * 3.6, tostring(main.S.mapWhyLogged)))
+    if got then
+      T.eq(#main.S.cor.order, 2, 'both directions')
+      T.eq(main.S.cor.cways.A.spec.demand.tier, 4, 'estimated volume')
+    end
+  end
   cleanup(main)
 end
 

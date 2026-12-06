@@ -75,6 +75,9 @@ function S.lod2_range_adapts_to_traffic()
   -- frame times: on a slow CI runner that cut the cap to 480 (CI 2026-12-06). This test is about the cap logic alone.
   local scale0 = config.auto.scale
   config.auto.scale = 1.0
+  -- the same for the time cap: a slow runner's draw time sets impostors.stats.softCap (CI 2026-12-06: 478 cars)
+  local timeCap0 = impostors.TIME_CAP_MS
+  impostors.TIME_CAP_MS, impostors.stats.softCap = 1e9, nil
   local function run(aadt, hour)
     local cw = T.straightCorridor(24000, 3, {}, { demand = { aadt = aadt } })
     local cor = corridor.new('r' .. aadt, 'r' .. aadt)
@@ -92,6 +95,7 @@ function S.lod2_range_adapts_to_traffic()
   config.v.impostorCap, config.v.impostorRangeDay_m = cap0, rng0
   config.t.viewCull = cull0
   config.auto.scale = scale0
+  impostors.TIME_CAP_MS = timeCap0
   print(string.format('      LOD 2 range: busy road %.1f km (%d cars), quiet road %.1f km (%d cars)', cityR / 1000, cityN,
     ruralR / 1000, ruralN))
   T.ok(cityR < 8000 and cityN <= 600 and cityN > 500, string.format('busy road: range pulled in to fit the cap (%.0f m, %d cars)', cityR, cityN))
@@ -140,6 +144,25 @@ function S.lod2_draws_only_what_the_camera_sees()
   T.eq(b1, 0, 'with culling nothing far behind the camera')
   T.ok(a1 >= a0, string.format('and at least as much ahead: %d (was %d)', a1, a0))
   T.ok(b2 > 10, 'looking down: nothing culled')
+end
+
+-- these tests drive the route mode ('path'); the default is the game's traffic mode since 0.12.1
+local PATH_TESTS = {
+  'route_skips_the_overpass_node',
+  'impostors_do_not_jump_when_speed_changes',
+  'lod2_range_adapts_to_traffic',
+  'lod2_draws_only_what_the_camera_sees',
+}
+for _, name in ipairs(PATH_TESTS) do
+  local f = S[name]
+  S[name] = function()
+    local config = require('hwTraffic/config')
+    local old = config.t.realDrive
+    config.t.realDrive = 'path'
+    local ok, err = pcall(f)
+    config.t.realDrive = old
+    if not ok then error(err, 0) end
+  end
 end
 
 return S

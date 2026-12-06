@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.12.0'
+M.VERSION = '0.12.1'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -199,6 +199,9 @@ M.v = {
   screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
   laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
   lcMaxSlope = 0.18,              -- sideways speed at most this x forward speed (~10 deg) while changing lane (owner 2026-12-06: cars slid sideways)
+  lcSlopeCrawl = 0.5,             -- ... rising to this (~27 deg) at a standstill: a crawl turns tighter
+  lcCreep_ms = 0.3,               -- ... a car boxed in at the front of the lane it is leaving edges out this fast
+  lcOldGap_m = 0.5,               -- a car changing lane keeps this bumper gap to the car ahead in the lane it leaves (#103)
   lcCooldown_s = 10,              -- pause after a lane change before the next discretionary one (x0.7..1.3)
   lcNoReturn_s = 30,              -- no discretionary change back to the lane just left within this time
 
@@ -356,10 +359,12 @@ M.t = {
   recolourSoftBody = true,       -- the stand-in soft body takes the puppet's paint at the swap (real.repaint)
   matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
   -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):
-  --   'path'        ai.driveUsingPath on our route (v1 default)
+  --   'path'        ai.driveUsingPath on our route (the default up to 0.12.0)
   --   'pathNoAvoid' the same with avoidCars off (the AI does not swerve round other cars)
-  --   'traffic'     the game's traffic mode (its own lane keeping and lane changes; may take an exit)
-  realDrive = 'path',
+  --   'traffic'     the game's traffic mode (its own lane keeping and lane changes; may take an exit). Default since
+  --                 0.12.1 (Aidan's drive 2026-12-06). ESC > Traffic > Debug switches traffic / path (kept across
+  --                 updates; 0.12.0 never saved its 'path' default, so older players get 'traffic').
+  realDrive = 'traffic',
   takeoverMode = 'remove',       -- 'remove' (out of gameplay_traffic) | 'protect' (claim flags, stays listed)
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
   puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)

@@ -187,6 +187,19 @@ local function mapFallback(quiet)
 end
 M.mapFallback = mapFallback
 
+-- Is the player over FAR_DATA_M from every carriageway line of the loaded corridor (teleported away, or long gone)?
+M.FAR_DATA_M = 2000
+local function farFromCorridor()
+  local veh = world.playerVehicle()
+  if not (veh and S.cor) then return false end
+  local c = world.vehCentre(veh)
+  for _, id in ipairs(S.cor.order) do
+    local _, _, d2 = geo.project(S.cor.cways[id].line, c.x, c.y)
+    if d2 and d2 < M.FAR_DATA_M * M.FAR_DATA_M then return false end
+  end
+  return true
+end
+
 local function stepUSSoft()
   local job = S.usJob
   if not job then return end
@@ -217,8 +230,15 @@ local function stepUSSoft()
   end
   if job.cor then S.usWhyLogged = nil end
   if not job.cor then
-    -- no data road here: on a fast divided road, estimated traffic from the road graph instead
-    if not S.W and S.usWhy and S.usWhy:find('no motorway', 1, true) then mapFallback() end
+    -- no data road here: on a fast divided road, estimated traffic from the road graph instead. Also when a corridor
+    -- is loaded but the player has left it (#107, AK-2 in Fairbanks 2026-12-06: a data road loaded earlier stayed
+    -- loaded kilometres away and the fallback was never tried; mapFallback replaces it only once it has a road)
+    -- With no highway there either, a data corridor over FAR_DATA_M away is dropped (a teleport: the rebase places
+    -- the old corridor again, far off, and it ran on for nothing); a shoulder stop or side road near it keeps it.
+    local left = S.W and not S.onCorridor and not (S.cor and S.cor.auto == 'map')
+    if (not S.W or left) and S.usWhy and S.usWhy:find('no motorway', 1, true) then
+      if not mapFallback() and left and S.cor.us and farFromCorridor() then M.unloadCorridor(true) end
+    end
     S.easeNext = nil
     return
   end
@@ -450,8 +470,12 @@ local function locatePlayer()
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
-    local s, lat = geo.project(cw.line, c.x, c.y, hint, 300)
+    local s, lat, d2 = geo.project(cw.line, c.x, c.y, hint, 300)
     if s then
+      -- past either end of the line the offset is the distance to that end, not across the road (#107: a player who
+      -- drove on past the end of a data road, where the road goes on as an expressway, counted as on it for good,
+      -- and the estimated-traffic fallback never ran)
+      if d2 and (s <= 0.01 or s >= cw.line.length - 0.01) then lat = (lat < 0 and -1 or 1) * math.sqrt(d2) end
       lat = lanefix.unmap(cw, s, lat)
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
       local along = math.abs(mx * dx + my * dy)
@@ -1281,6 +1305,8 @@ end
 -- ------------------------------------------------------------------ hooks
 function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then probes.onReset(vid) end end
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
+-- the game's road graph was rebuilt (BeamNG.Earth: every 150 m the player moves): soft bodies lost their routes
+function M.onNavgraphReloaded() real.onNavgraphReloaded() end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
   S.lastPos = nil
@@ -1417,8 +1443,9 @@ function M.onExtensionLoaded()
         and (sameVersion or keepV[k]) then config.v[k] = v end
     end
     for k, v in pairs(saved.t or {}) do
+      local ch = M.PLAYER_SETTINGS[k] and M.PLAYER_SETTINGS[k][3] == 'choice' and M.PLAYER_SETTINGS[k][4]
       if config.t[k] ~= nil and type(v) == type(config.t[k]) and (sameVersion or keepT[k])
-        and k ~= 'earthLights' then config.t[k] = v end   -- built in since 0.12: an old saved choice is dropped
+        and k ~= 'earthLights' and (not ch or ch[v]) then config.t[k] = v end   -- earthLights: built in since 0.12
     end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
@@ -1467,6 +1494,8 @@ local UI_SETTINGS = {
   worldTraffic = { 't', 'worldTraffic', 'bool' },
   worldMax = { 'v', 'worldMax', 'int', 0, 10, preset = true },
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10, preset = true },
+  -- how soft bodies drive (0.12.1, Aidan: "both work great"): the game's traffic AI or our routes. Debug page.
+  realDrive = { 't', 'realDrive', 'choice', { traffic = true, path = true } },
 }
 M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
@@ -1555,6 +1584,7 @@ function M.uiSet(key, value)
   if d.preset then config.preset = 'Custom' end      -- a preset value changed by hand
   M.saveConfig(true)
   if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
+  if key == 'realDrive' then real.driveModeChanged() end   -- cars already driving switch now
   return M.uiState()
 end
 

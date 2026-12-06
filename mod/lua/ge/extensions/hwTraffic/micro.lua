@@ -13,6 +13,7 @@ local lanefix = require('hwTraffic/lanefix')
 local M = {}
 
 local min, max, abs, floor, huge, sqrt = math.min, math.max, math.abs, math.floor, math.huge, math.sqrt
+local GOLD = 0.6180339887          -- impostors.lua's per-cell offset (the same cars in LOD 2 and in the window)
 
 function M.new(cw, seed)
   return { cw = cw, cars = {}, by = {}, t = 0, r = cars.rng(seed or 7), blocks = {}, slow = {},
@@ -113,6 +114,14 @@ local function idm(d, v, s, vl, v0)
 end
 M.idm = idm
 
+-- the lane a car changing lane is still partly in (#103), or nil
+function M.leavingLane(ms, c)
+  local pl = c.lcT and c.lcPrevLane
+  if pl and pl ~= c.lane and pl >= 0 and ms.cw and c.lat
+    and abs(c.lat - M.laneLat(ms.cw, pl, c.s)) < (config.v.laneWidth_m + (c.width or 1.9)) / 2 then return pl end
+  return nil
+end
+
 -- lane lists sorted by s
 function M.sortLanes(ms)
   local by = ms.by
@@ -122,6 +131,17 @@ function M.sortLanes(ms)
       local l = by[c.lane]
       if not l then l = {}; by[c.lane] = l end
       l[#l + 1] = c
+      -- (#103 owner 2026-12-06, stop and go: "some models can pass through each other"): a car changing lane is still
+      -- partly in the lane it left until the change is done, so it stays in that lane's list too: the car behind it
+      -- there keeps following it (with the lateral speed tied to forward speed, #100, a change at a crawl takes long)
+      -- (only while its body still reaches into that lane: a ghost to the end of the change put it in the old lane's
+      -- list 3.4 m clear of it, test_shoulder_probe)
+      local pl = M.leavingLane(ms, c)
+      if pl then
+        local o = by[pl]
+        if not o then o = {}; by[pl] = o end
+        o[#o + 1] = c
+      end
     end
   end
   for _, l in pairs(by) do table.sort(l, function(a, b) return a.s < b.s end) end
@@ -430,6 +450,9 @@ local function tryInsert(ms, lane, s, vIns, bunched, by, car)
   d.lat = M.laneLat(ms.cw, lane, s)
   d.latPrev = d.lat
   d.born = ms.t
+  -- (a car just put on the road holds its lane a moment: one that changed lane in its first step was drawn with no
+  -- lateral rate to start from, a kink, test_smooth; urgent merges are not held, see mobil)
+  d.lcCool = max(d.lcCool or 0, 1.0)
   d.cwId = ms.cw.id
   ms.cars[#ms.cars + 1] = d
   if arr then
@@ -504,7 +527,7 @@ local function macroSetWindow(ms, st)
   local cnt = countCells(ms)
   local c = ms.cw.cells
   st.windowA, st.windowB = ms.wa, ms.wb
-  for i = ms.wa, ms.wb do st.k[i] = (cnt[i] or 0) / c.len end
+  for i = ms.wa, ms.wb do st.k[i] = max(0, cnt[i] or 0) / c.len end   -- (a ghost can be < 0: spawnCell's offset)
 end
 M.macroSetWindow = macroSetWindow
 
@@ -513,7 +536,13 @@ local function spawnCell(ms, st, i, by, env, fresh)
   local cw = ms.cw
   local c = cw.cells
   local n = st.k[i] * c.len
-  local whole = floor(n + 0.5)
+  -- (owner 2026-12-06, 200 mph: "I see far distance cars, but they go away before I get near them"): LOD 2 draws a
+  -- quiet cell's cars with a fixed per-cell offset (impostors.lua: floor(n + (i x GOLD) mod 1) whole cars), but a
+  -- cell entering the window rounded to the nearest whole car: under half a car per cell (a quiet road) every cell
+  -- came in empty, and at 90 m/s the player only ever met cells that entered ahead of him. The same offset now, so
+  -- the window gets the cars LOD 2 showed, and, at its moving edge, on the same spots (impostors' phase).
+  local u = (i * GOLD) % 1
+  local whole = floor(n + u)
   local lanes = c.lanes[i]
   local s0 = (i - 1) * c.len
   local vCell = st.v[i] or 25
@@ -526,6 +555,16 @@ local function spawnCell(ms, st, i, by, env, fresh)
   if whole > spawnN then ms.stats.capped = ms.stats.capped + whole - spawnN end
   local perLane = spawnN / lanes
   local placed = 0
+  local imp = package.loaded['hwTraffic/impostors']
+  local ph = not fresh and imp and imp.phase and imp.phase[st] and imp.phase[st][i]
+  if ph and spawnN > 0 then
+    -- where LOD 2 drew them (impostors.lua: car k in lane (k - 1) mod lanes at ((k x GOLD) + phase) mod 1 of the cell)
+    for k = 1, spawnN do
+      local s = s0 + (((k * GOLD) + ph) % 1) * c.len
+      if tryInsert(ms, (k - 1) % lanes, s, vCell, true, by) then placed = placed + 1 end
+    end
+    spawnN, perLane = 0, 0
+  end
   for l = 0, lanes - 1 do
     local nl = floor(perLane + (l < spawnN - floor(perLane) * lanes and 1 or 0))
     for k = 1, nl do
@@ -658,7 +697,22 @@ function M.step(ms, st, dt, env)
   local nDelay = floor(v.reaction_s / dt + 0.5)
   for _, d in ipairs(ms.cars) do
     if not d.pinned then
-      local a = accIn(ms, d, d.lane, d.s, d.v, by, true) + noise * ms.r.normal() * sqrt(0.2 / dt)
+      local a = accIn(ms, d, d.lane, d.s, d.v, by, true)
+      -- (#103: still partly in the lane it is leaving, it keeps clear of the car ahead there too)
+      -- Only a no-touch limit there (bumper gap lcOldGap_m, braking at 4 m/s^2), not the full following distance: a car
+      -- stopped behind a block or a queue must still be able to creep forward while it turns out of the lane.
+      local pl = d.lcT and M.leavingLane(ms, d)
+      d.lcStuck = nil
+      if pl then
+        local lead = neigh(by[pl], d.s, d)
+        if lead then
+          local g = lead.s - lead.len - d.s - (v.lcOldGap_m or 0.5)
+          local cv = max(0, d.v - (lead.v or 0))              -- (closing speed: a leader driving on is no threat)
+          if g < cv * cv / 8 + 0.2 then a = min(a, g <= 0 and -9 or max(-9, -(cv * cv) / (2 * max(g, 0.1)))) end
+          if g < 0.6 and d.v < 0.5 then d.lcStuck = true end
+        end
+      end
+      a = a + noise * ms.r.normal() * sqrt(0.2 / dt)
       local cmd = a
       if nDelay > 0 then
         local q = d.accQ
@@ -690,9 +744,18 @@ function M.step(ms, st, dt, env)
         -- the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
         local span = abs(target - (d.lcFrom or d.lat))
         local peak = 1.5 * span / lcDur
-        local lk = peak > 1e-6 and min(1, d.v * (v.lcMaxSlope or 1e9) / peak) or 1
+        -- (a crawl turns tighter: up to lcSlopeCrawl at a standstill; one boxed in at the front of its old lane
+        -- (lcStuck) still edges out at lcCreep_ms, or a blocked lane would never empty)
+        -- (judged on a speed eased over lcEase_s: a hard brake for the car ahead must not step the drawn sideways
+        -- rate, test_smooth)
+        local ek = min(1, dt / (v.lcEase_s or 0.6))
+        d.lcVs = (d.lcVs or d.v) + (d.v - (d.lcVs or d.v)) * ek
+        d.lcCk = (d.lcCk or 0) + ((d.lcStuck and 1 or 0) - (d.lcCk or 0)) * ek
+        local vs = d.lcVs
+        local slope = (v.lcMaxSlope or 1e9) + max(0, (v.lcSlopeCrawl or 0) - (v.lcMaxSlope or 0)) * max(0, 1 - vs / 8)
+        local lk = peak > 1e-6 and min(1, (vs * slope + d.lcCk * (v.lcCreep_ms or 0)) / peak) or 1
         d.lcT = d.lcT + dt / lcDur * lk
-        if d.lcT >= 1 then d.lcT = nil; d.lat = target; d.latV = 0
+        if d.lcT >= 1 then d.lcT = nil; d.lat = target; d.latV = 0; d.lcVs, d.lcCk = nil, nil
         else
           local u = d.lcT
           local w = u * u * (3 - 2 * u)
@@ -840,7 +903,8 @@ end
 function M.advance(d)
   local ds = d.s - d.sPrev
   -- (standing still: no lateral rate to carry on, contrarian on the round 2 code #6)
-  d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or 0
+  -- (#103: a car stopped half way through a lane change keeps its angle instead of snapping straight)
+  d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or (d.lcT and d.kPrev) or 0
   d.sPrev, d.latPrev = d.s, d.lat
   -- the speeds the step starts with (pose: the drawn motion between steps)
   d.vPrev, d.latVPrev = d.v, d.latV
@@ -939,7 +1003,7 @@ function M.poseLinear(ms, d, alpha)
     local kNow = (d.lat - d.latPrev) / ds
     local kPrev = d.kPrev or kNow
     k = kPrev + (kNow - kPrev) * alpha
-  end
+  elseif d.lcT then k = d.kPrev or 0 end
   k = kl * k + (lanefix.map(cw, s + 1, lat) - lanefix.map(cw, s - 1, lat)) / 2
   if k ~= 0 then
     local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
