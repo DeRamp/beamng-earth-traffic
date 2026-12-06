@@ -580,18 +580,27 @@ local function spawnCell(ms, st, i, by, env, fresh)
     -- (PR 131 review) The nearest free spot to where LOD 2 drew it (not anywhere in the cell: a car seen at one spot
     -- must not jump up to a cell away), its own lane first, never where nothing may appear near the camera
     -- (env.noSpawnNear).
+    -- One car per missed spot, made once (a failed try makes no new car, id or style of its other mod), and at most
+    -- 4 tries per car the cell holds in all (frame cost when cells enter fast).
     local near = env and env.noSpawnNear
+    local budget = 4 * spawnN
     for _, m in ipairs(missed) do
+      if budget <= 0 then break end
+      local semi = ms.r() < (ms.truckShare or config.v.truckShare)
+      local d = cars.newCar(ms.r, semi and config.t.semis)
       local done = false
       for j = 1, M.SPOT_TRIES do
         local off = (j % 2 == 1 and 1 or -1) * floor((j + 1) / 2) * M.SPOT_STEP_M
         local s = m[2] + off
         if s >= s0 and s < s0 + c.len and not (near and near(cw, s)) then
           for dl = 0, lanes - 1 do
-            if tryInsert(ms, (m[1] + dl) % lanes, s, vCell, true, by) then done = true; break end
+            budget = budget - 1
+            if tryInsert(ms, (m[1] + dl) % lanes, s, vCell, true, by, d) then done = true; break end
+            if budget <= 0 then break end
           end
         end
         if done then placed = placed + 1; break end
+        if budget <= 0 then break end
       end
     end
     spawnN, perLane = 0, 0

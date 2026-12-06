@@ -427,7 +427,8 @@ M.t = {
   -- 3-6.6 km ahead, no errors, frame time as with it off)
   earthRoutes = true,
   -- Traffic driver styles' drivers in our traffic (tdscompat.lua: their add-on, or the same styles built into
-  -- BeamNG.Earth when its trafficStyles setting is on). Off: hwTraffic drives as it does without them (PR 131)
+  -- BeamNG.Earth when its trafficStyles setting is on). Off: new cars and soft bodies bound from then on drive as
+  -- without them; cars already styled keep their driver until they leave (PR 131)
   driverStyles = true,
 }
 
