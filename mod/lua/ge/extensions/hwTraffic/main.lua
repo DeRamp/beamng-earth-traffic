@@ -855,9 +855,9 @@ local function update(dtReal, dtSim)
     if steerNow then real.wreckBlocks(msOf) end      -- a wreck blocks the lanes its body covers (drive-i5-am)
     -- a stopped vehicle that is not ours (or the player, stopped) blocks the lanes its body covers (#63, #66)
     if steerNow then
-      local pv = world.playerVehicle()
-      local pc = pv and world.vehCentre(pv)
-      obstacles.scan({ px = pc and pc.x, py = pc and pc.y, playerVid = pv and pv:getID(),
+      local plv = world.playerVehicle()
+      local pc = plv and world.vehCentre(plv)
+      obstacles.scan({ px = pc and pc.x, py = pc and pc.y, playerVid = plv and plv:getID(),
         ownVid = function(id) return real.byVid[id] ~= nil or real.byTrailer[id] ~= nil end,
         skipVid = function(id) return worldtraffic.parked[id] ~= nil end })
       obstacles.applyBlocks(S.W.mic, real.footprintLanes)

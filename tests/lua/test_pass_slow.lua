@@ -1,7 +1,6 @@
 -- Issue #71 (player: "a fake car stuck behind a slow heavy hauler, no overtaking"). Following a slower car at a steady
 -- gap, IDM's acceleration is ~0 in either lane, so a car 20-30 km/h slower than a driver wanted was never passed.
 -- micro.mobil now gives a driver held below his desired speed a passing bonus when the lane beside is faster or free.
-local config = require('hwTraffic/config')
 local corridor = require('hwTraffic/corridor')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')

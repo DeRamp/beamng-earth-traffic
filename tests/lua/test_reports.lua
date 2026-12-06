@@ -443,7 +443,6 @@ end
 -- long run of name characters, so a long unbroken token in a log took minutes (32 KB: over a minute) and froze the game
 -- in Send. Now from the start of a run only, and log lines are cut at scrub.LINE_MAX.
 function S.scrub_is_fast_on_long_tokens()
-  local scrub = require('hwTraffic/scrub')
   local t = os.clock()
   local out = scrub.clean(string.rep('a', 200000) .. '\n' .. string.rep('Zm9v', 20000) .. '@x\nmail me: joe.b+x@ex-ample.co.uk')
   T.ok(os.clock() - t < 0.5, string.format('200 KB of one token cleaned in %.2f s', os.clock() - t))
