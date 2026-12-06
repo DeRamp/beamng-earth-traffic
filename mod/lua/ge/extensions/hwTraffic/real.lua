@@ -1584,6 +1584,14 @@ function M.onNavgraphReloaded()
   M.stats.navReloads = (M.stats.navReloads or 0) + 1
 end
 
+-- config.t.realDrive changed (ESC > Traffic > Debug): every bound car is driven again in the new mode next update
+function M.driveModeChanged()
+  local t = now()
+  for _, e in ipairs(M.pool) do
+    if e.state == 'bound' then e.routeKey, e.wpEnd, e.trafficOn, e.reRouteAt = nil, nil, nil, t end
+  end
+end
+
 -- the vehicle-side extension reports here (see hwTrafficVE.lua)
 function M.onPrimeReport(vid, msg)
   for i = #M.swaps, 1, -1 do

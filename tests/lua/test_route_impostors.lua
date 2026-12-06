@@ -143,7 +143,13 @@ function S.lod2_draws_only_what_the_camera_sees()
 end
 
 -- these tests drive the route mode ('path'); the default is the game's traffic mode since 0.12.1
-for _, name in ipairs({'route_skips_the_overpass_node', 'impostors_do_not_jump_when_speed_changes', 'lod2_range_adapts_to_traffic', 'lod2_draws_only_what_the_camera_sees'}) do
+local PATH_TESTS = {
+  'route_skips_the_overpass_node',
+  'impostors_do_not_jump_when_speed_changes',
+  'lod2_range_adapts_to_traffic',
+  'lod2_draws_only_what_the_camera_sees',
+}
+for _, name in ipairs(PATH_TESTS) do
   local f = S[name]
   S[name] = function()
     local config = require('hwTraffic/config')

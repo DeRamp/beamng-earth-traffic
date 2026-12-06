@@ -95,7 +95,13 @@ function S.falling_car_does_not_refuse_the_road()
 end
 
 -- these tests drive the route mode ('path'); the default is the game's traffic mode since 0.12.1
-for _, name in ipairs({'route_is_sent_again_when_the_graph_reloads', 'another_mode_forgets_the_route', 'reload_plans_bound_cars_again', 'falling_car_does_not_refuse_the_road'}) do
+local PATH_TESTS = {
+  'route_is_sent_again_when_the_graph_reloads',
+  'another_mode_forgets_the_route',
+  'reload_plans_bound_cars_again',
+  'falling_car_does_not_refuse_the_road',
+}
+for _, name in ipairs(PATH_TESTS) do
   local f = S[name]
   S[name] = function()
     local config = require('hwTraffic/config')

@@ -362,8 +362,8 @@ M.t = {
   --   'path'        ai.driveUsingPath on our route (the default up to 0.12.0)
   --   'pathNoAvoid' the same with avoidCars off (the AI does not swerve round other cars)
   --   'traffic'     the game's traffic mode (its own lane keeping and lane changes; may take an exit). Default since
-  --                 0.12.1 (Aidan's drive 2026-12-06). Not a menu setting, so a config.json from an older version
-  --                 never carries 'path' over (main.loadConfig keeps only PLAYER_SETTINGS across versions).
+  --                 0.12.1 (Aidan's drive 2026-12-06). ESC > Traffic > Debug switches traffic / path (kept across
+  --                 updates; 0.12.0 never saved its 'path' default, so older players get 'traffic').
   realDrive = 'traffic',
   takeoverMode = 'remove',       -- 'remove' (out of gameplay_traffic) | 'protect' (claim flags, stays listed)
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)

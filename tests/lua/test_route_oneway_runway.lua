@@ -111,7 +111,14 @@ function S.road_on_another_level_is_still_refused()
 end
 
 -- these tests drive the route mode ('path'); the default is the game's traffic mode since 0.12.1
-for _, name in ipairs({'motorway_node_has_runway', 'real_dead_end_is_still_caught', 'no_new_route_that_reaches_no_farther', 'profile_off_the_graph_keeps_the_road', 'road_on_another_level_is_still_refused'}) do
+local PATH_TESTS = {
+  'motorway_node_has_runway',
+  'real_dead_end_is_still_caught',
+  'no_new_route_that_reaches_no_farther',
+  'profile_off_the_graph_keeps_the_road',
+  'road_on_another_level_is_still_refused',
+}
+for _, name in ipairs(PATH_TESTS) do
   local f = S[name]
   S[name] = function()
     local config = require('hwTraffic/config')

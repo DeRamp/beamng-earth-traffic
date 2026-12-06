@@ -1443,8 +1443,9 @@ function M.onExtensionLoaded()
         and (sameVersion or keepV[k]) then config.v[k] = v end
     end
     for k, v in pairs(saved.t or {}) do
+      local ch = M.PLAYER_SETTINGS[k] and M.PLAYER_SETTINGS[k][3] == 'choice' and M.PLAYER_SETTINGS[k][4]
       if config.t[k] ~= nil and type(v) == type(config.t[k]) and (sameVersion or keepT[k])
-        and k ~= 'earthLights' then config.t[k] = v end   -- built in since 0.12: an old saved choice is dropped
+        and k ~= 'earthLights' and (not ch or ch[v]) then config.t[k] = v end   -- earthLights: built in since 0.12
     end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
@@ -1493,6 +1494,8 @@ local UI_SETTINGS = {
   worldTraffic = { 't', 'worldTraffic', 'bool' },
   worldMax = { 'v', 'worldMax', 'int', 0, 10, preset = true },
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10, preset = true },
+  -- how soft bodies drive (0.12.1, Aidan: "both work great"): the game's traffic AI or our routes. Debug page.
+  realDrive = { 't', 'realDrive', 'choice', { traffic = true, path = true } },
 }
 M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
@@ -1581,6 +1584,7 @@ function M.uiSet(key, value)
   if d.preset then config.preset = 'Custom' end      -- a preset value changed by hand
   M.saveConfig(true)
   if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
+  if key == 'realDrive' then real.driveModeChanged() end   -- cars already driving switch now
   return M.uiState()
 end
 

@@ -11,6 +11,12 @@
         <BngSwitch :modelValue="!!v.showOverlays" @update:modelValue="x => set('showOverlays', x)">Labels on cars</BngSwitch>
       </template>
 
+      <BngCardHeading>Soft body driving</BngCardHeading>
+      <BngSwitch :modelValue="v.realDrive !== 'path'" @update:modelValue="x => set('realDrive', x ? 'traffic' : 'path')">
+        {{ v.realDrive === 'path' ? "Our routes" : "Game traffic mode" }}
+      </BngSwitch>
+      <p class="hw-note">On: the game's traffic AI drives soft bodies. Off: they follow the mod's routes.</p>
+
       <BngCardHeading>Car matching</BngCardHeading>
       <BngSwitch :modelValue="!!v.matchCars" @update:modelValue="x => set('matchCars', x)">
         Swap in the same kind of car
