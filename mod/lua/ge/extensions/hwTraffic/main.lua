@@ -42,6 +42,7 @@ local welcome = require('hwTraffic/welcome')
 local helperinstall = require('hwTraffic/helperinstall')
 local scrub = require('hwTraffic/scrub')
 local earthroads = require('hwTraffic/earthroads')
+local mapstream = require('hwTraffic/mapstream')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -174,6 +175,9 @@ local function mapFallback(quiet)
   end
   local cor, err = corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
   local cw = cor and cor.cways[cor.order[1]]
+  -- whole cells long, so it can grow on later with the traffic carried over (mapstream.lua)
+  if cw and cw.line.length >= M.MAP_MIN_M and not mapstream.snap(cor) then cw = nil end
+  cw = cw and cor.cways[cor.order[1]]
   if not cw or cw.line.length < M.MAP_MIN_M then
     local e = cor and string.format('road graph only %.0f m long', cw and cw.line.length or 0) or tostring(err)
     if e ~= S.mapWhyLogged then S.mapWhyLogged = e; diag.log('I', 'corridor', 'no map fallback here: %s', e) end
@@ -251,10 +255,21 @@ end
 
 -- Moves the corridor on by one chunk (stream.lua) with everything on it carried over. The outside fix-ups for each
 -- carriageway: the road height profile, the bound real cars' route bookkeeping (their s), the impostor phases.
+local moveEnv
 local function moveCorridor(job)
   local ncor, npack = corridorLoad.usWindow(S.cor, job.s0, job.s1)
   if not ncor then return false, npack end
-  local ok, info = stream.apply(S.cor, S.W, job, ncor, npack, { onRemove = onRemove,
+  local ok, info = stream.apply(S.cor, S.W, job, ncor, npack, moveEnv())
+  if not ok then return false, info end
+  diag.event('corridorMove', { s0 = job.s0, s1 = job.s1, ms = info.ms, warm_ms = info.warmMs, carried = info.carried,
+    dropped = info.dropped })
+  diag.log('I', 'corridor', 'moved on to %.1f-%.1f km of the chain: %d cars carried, %.1f ms (+%.1f ms warming)',
+    job.s0 / 1000, job.s1 / 1000, info.carried, info.ms, info.warmMs)
+  return true
+end
+
+moveEnv = function()
+  return { onRemove = onRemove,
     onMoved = function(id, off, cw, oldLine)
       ground.shift(cw, oldLine, off)
       if S.groundSeed then S.groundSeed[id] = nil end
@@ -272,13 +287,7 @@ local function moveCorridor(job)
         for i, x in pairs(ph) do n2[i - dc] = x end
         impostors.phase[st] = n2
       end
-    end })
-  if not ok then return false, info end
-  diag.event('corridorMove', { s0 = job.s0, s1 = job.s1, ms = info.ms, warm_ms = info.warmMs, carried = info.carried,
-    dropped = info.dropped })
-  diag.log('I', 'corridor', 'moved on to %.1f-%.1f km of the chain: %d cars carried, %.1f ms (+%.1f ms warming)',
-    job.s0 / 1000, job.s1 / 1000, info.carried, info.ms, info.warmMs)
-  return true
+    end }
 end
 
 -- Keeps a US-data corridor under the player. Every frame on the corridor: once the player has driven usChunk_m the
@@ -357,6 +366,52 @@ local function followUS(now)
   end
 end
 
+-- Grows a map-fallback corridor on ahead with the traffic carried over (mapstream.lua): within MAP_GROW_M of its end
+-- the road is traced again from the player, every MAP_GROW_S s until the new trace reaches MAP_GAIN_M further; the new
+-- road is warmed over the frames (usPrewarmBudget_ms), then the model moves onto it. True while it has this in hand
+-- (a move planned or done); false: followMap rebuilds near the end as before (no trace, lines that do not line up).
+M.MAP_GROW_M = 900
+M.MAP_GROW_S = 2
+M.MAP_GAIN_M = 400
+local function growMap(now, left)
+  if not config.t.mapGrow then return false end
+  local job = S.mapJob
+  if job then
+    if not job.done then mapstream.step(job, config.v.usPrewarmBudget_ms) end
+    -- close to the end: finish the warm-up now rather than run off the road
+    if job.done or left < M.MAP_END_M then
+      S.mapJob = nil
+      local ok, info = mapstream.apply(S.cor, S.W, job, moveEnv())
+      if not ok then
+        diag.log('W', 'corridor', 'could not grow the estimated road on (%s)', tostring(info))
+        return false
+      end
+      diag.event('mapGrow', { s0 = job.s0, s1 = job.s1, ms = info.ms, warm_ms = info.warmMs, carried = info.carried,
+        dropped = info.dropped })
+      diag.log('I', 'corridor', 'estimated road grown on to %.1f km: %d cars carried, %.1f ms (+%.1f ms warming)',
+        job.s1 / 1000, info.carried, info.ms, info.warmMs)
+    end
+    return true
+  end
+  if left > M.MAP_GROW_M then return true end
+  if now - (S.mapGrowT or 0) < M.MAP_GROW_S then return left >= M.MAP_END_M end
+  S.mapGrowT = now
+  local p = S.lastPos
+  local ncor = p and corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
+  if not ncor then return left >= M.MAP_END_M end
+  local job2, why = mapstream.prepare(S.cor, S.W, ncor, p.x, p.y)
+  if not job2 then
+    if why ~= S.mapGrowWhy then S.mapGrowWhy = why; diag.log('I', 'corridor', 'estimated road not grown: %s', why) end
+    return false
+  end
+  local o = S.cor.cways[S.playerCw].spec.chain
+  local n = job2.cways[S.playerCw] and job2.cways[S.playerCw].spec.chain
+  -- not worth a move yet (Earth's graph reaches no further): try again in MAP_GROW_S
+  if not n or n.s1 - o.s1 < M.MAP_GAIN_M then return left >= M.MAP_END_M end
+  S.mapJob, S.mapGrowWhy = job2, nil
+  return true
+end
+
 -- Keeps a map-fallback corridor under the player: built again (easing in) near the end of the traced road, after
 -- leaving it for a few seconds, and after a BeamNG.Earth rebase (its lines are game coordinates, with no latitude /
 -- longitude to place again); every few seconds the data is asked again, and a data road found replaces it.
@@ -370,6 +425,7 @@ local function followMap(now)
   end
   local cw = S.playerCw and S.cor.cways[S.playerCw]
   local near = S.onCorridor and cw and S.player and cw.line.length - S.player.s < M.MAP_END_M
+  if S.onCorridor and cw and S.player and growMap(now, cw.line.length - S.player.s) then S.mapOffT = nil; return end
   if S.onCorridor and not near then S.mapOffT = nil; return end
   S.mapOffT = S.mapOffT or now
   if near or now - S.mapOffT > 3 then
@@ -387,6 +443,7 @@ function M.buildHere(ahead, behind)
 end
 
 function M.unloadCorridor(quiet)
+  S.mapJob = nil
   if S.W then
     for _, id in ipairs(S.W.cor.order) do
       for _, c in ipairs(S.W.mic[id].cars) do if c.vid then real.unbind(c) end end

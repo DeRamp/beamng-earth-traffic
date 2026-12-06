@@ -357,15 +357,15 @@ local function clippedGame(y0, half)
 end
 
 -- the stub's whole graph in Earth's server format ({ a, b, oneWay, out, back, speed, drivability, inRadius })
-local function earthGraphOf(m, serial)
+local function earthGraphOf(m, serial, keep)
   local g = { nodes = {}, edges = {}, serial = serial or 1, anchor = 1 }
   local seen = {}
   for name, nd in pairs(m.nodes) do
-    g.nodes[name] = { nd.pos.x, nd.pos.y, nd.pos.z or 0, nd.radius }
+    if not keep or keep(nd.pos) then g.nodes[name] = { nd.pos.x, nd.pos.y, nd.pos.z or 0, nd.radius } end
     for b, l in pairs(nd.links) do
       local a = l.inNode or name
       local o = a == name and b or name
-      if not seen[a .. '|' .. o] and not seen[o .. '|' .. a] then
+      if g.nodes[a] and g.nodes[o] and not seen[a .. '|' .. o] and not seen[o .. '|' .. a] then
         seen[a .. '|' .. o] = true
         local lanes = math.max(1, math.floor(2 * nd.radius / 3.65 + 0.3))
         g.edges[#g.edges + 1] = { a, o, l.oneWay and 1 or 0, l.oneWay and lanes or 1, l.oneWay and 0 or 1,
@@ -409,6 +409,59 @@ function S.estimated_road_reaches_past_the_clipped_map()
       T.ok(ahead() < 600, string.format('the clipped map ends ~500 m ahead: %.0f m', ahead()))
     end
   end
+  cleanup(main)
+end
+
+-- Stage 1b: Earth's graph only reaches ~1.1 km round a centre that moves with the player, so the estimated corridor
+-- must grow on ahead as he drives. Before, followMap unloaded it near its end and started a new model (every car round
+-- the player dropped and eased in again); now the same model moves onto the new trace with its cars carried over.
+function S.estimated_road_grows_on_with_its_traffic()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local mapstream = require('hwTraffic/mapstream')
+  cleanup(main)
+  local full = map.getMap()
+  local serial, centre, graph = 0, nil, nil
+  local function graphNow()
+    local y = E.player and E.player.pos.y or 3000
+    if not centre or math.abs(y - centre) > 200 then
+      centre, serial = y, serial + 1
+      local c = centre + 300                       -- Earth's centre leads the car
+      graph = earthGraphOf(full, serial, function(p) return math.abs(p.y - c) <= 1100 end)
+    end
+    return graph
+  end
+  S.gameMap = map
+  rawset(_G, 'map', clippedGame(3000, 500))         -- (the game's own map is not used: Earth's graph is converted)
+  package.loaded['beamngEarth/navgraph'] = { graph = graphNow, rules = { rightHandDrive = false } }
+  earth(E, 64.0, -149.0)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  E.player.vel = vec3(0, 30, 0)
+  local grown0 = mapstream.stats.grown
+  run(E, main, 4)
+  noErrors()
+  local cor, W = main.S.cor, main.S.W
+  T.ok(cor and cor.auto == 'map' and W, 'estimated corridor: ' .. tostring(main.S.mapWhyLogged))
+  local cells = cor.cways.A.cells
+  T.ok(math.abs(cells.len - require('hwTraffic/config').v.cell_m) < 0.01, 'whole cells: ' .. cells.len)
+  local end0 = cor.cways.A.spec.chain.s1
+  local maxCars = 0
+  for _ = 1, 12 do
+    run(E, main, 5)
+    noErrors()
+    T.ok(main.S.cor == cor and main.S.W == W, string.format('the same corridor and model at y %.0f (not loaded again)',
+      E.player.pos.y))
+    T.ok(main.S.onCorridor, 'player on it at y ' .. math.floor(E.player.pos.y))
+    maxCars = math.max(maxCars, #W.mic.A.cars)
+  end
+  T.ok(mapstream.stats.grown - grown0 >= 2, 'grown on ' .. (mapstream.stats.grown - grown0) .. ' times; failed '
+    .. mapstream.stats.failed .. ' ' .. tostring(mapstream.stats.lastWhy) .. ' / ' .. tostring(main.S.mapGrowWhy))
+  T.ok(cor.cways.A.spec.chain.s1 > end0 + 1000, 'the road reaches on ahead')
+  local A = cor.cways.A
+  T.ok(A.line.length - main.S.player.s > 300, string.format('road ahead of the player: %.0f m', A.line.length - main.S.player.s))
+  T.ok(maxCars > 0, 'cars on the road round the player')
+  T.ok(cor.cways.B, 'the other carriageway grew on too')
   cleanup(main)
 end
 

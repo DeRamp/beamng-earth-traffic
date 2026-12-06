@@ -408,6 +408,9 @@ M.t = {
   -- roads read from BeamNG.Earth's whole road graph (earthroads.lua: traced 1.1-1.5 km ahead, where the game's clipped
   -- map gives a few hundred metres) for the estimated corridors, lane fitting and road heights; off: the game's map
   earthRoads = true,
+  -- an estimated corridor grows on ahead with the traffic carried over (mapstream.lua), instead of being traced and
+  -- loaded again near its end (every car round the player eased in again)
+  mapGrow = true,
 }
 
 -- What players and the menus call each tier, nearest to farthest (Aidan, 2026-12-01). Internal names (car.tier,
