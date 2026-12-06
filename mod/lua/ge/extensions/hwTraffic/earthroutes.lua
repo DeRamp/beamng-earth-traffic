@@ -122,7 +122,7 @@ local function capStore(keep)
   local list = {}
   for key, t in pairs(tiles) do
     if key ~= keep then
-      local d = 0
+      local d
       if lat and t.frame then
         local dy = (t.frame[1] - lat) * 111320
         local dx = (t.frame[2] - lon) * 111320 * math.cos(math.rad(lat))
