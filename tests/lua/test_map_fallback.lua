@@ -3,6 +3,7 @@
 -- with or without data installed; a slow road does not; a rebase drops the traced corridor and traces it again.
 -- The fake engine's road graph is a divided highway along +y (engine_stub.lua), 29 m/s links.
 local json = require('json')
+local geo = require('hwTraffic/geo')
 
 local S = {}
 local DIR = HW_ROOT .. '/tests/golden/us/'
@@ -516,6 +517,85 @@ function S.trunk_two_way_by_class()
   noErrors()
   T.ok(main.S.cor and main.S.cor.auto == 'map', '90 km/h trunk loads: ' .. tostring(main.S.mapWhyLogged))
   cleanup(main)
+end
+
+-- Plan step 3 (Aidan 2026-12-06, "go for step 3"): with Earth's distant routes on, an estimated corridor goes on along
+-- them kilometres past Earth's road graph (here: the graph reaches 1.1 km round a centre near the player; the routes
+-- carry the whole highway, in 1 km pieces whose ids never continue, as Earth sends them).
+function S.estimated_road_runs_on_along_earths_routes()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local config = require('hwTraffic/config')
+  local routes = require('hwTraffic/earthroutes')
+  local geodesy = require('beamngEarth/geodesy')
+  cleanup(main)
+  routes._reset()
+  local LAT, LONG = 64.0, -149.0
+  local game = geodesy.newAnchor(LAT, LONG)
+  local full = map.getMap()
+  local serial, centre, graph = 0, nil, nil
+  local function graphNow()
+    local y = E.player and E.player.pos.y or 3000
+    if not centre or math.abs(y - centre) > 200 then
+      centre, serial = y, serial + 1
+      local c = centre + 300
+      graph = earthGraphOf(full, serial, function(p) return math.abs(p.y - c) <= 1100 end)
+    end
+    return graph
+  end
+  S.gameMap = map
+  rawset(_G, 'map', clippedGame(3000, 500))
+  package.loaded['beamngEarth/navgraph'] = { graph = graphNow, rules = { rightHandDrive = false } }
+  package.loaded['beamngEarth/geodesy'] = geodesy
+  local tv = { onMessage = function() end, status = function() return { capable = true, requested = false } end }
+  package.loaded['beamngEarth/trafficvisuals'] = tv
+  rawset(_G, 'beamngEarth_api', {
+    version = function() return 1 end, ready = function() return true end,
+    toGame = function(lat, lon, h) return game:geodeticToWorld(lat, lon, h) end,
+    pose = function()
+      local p = E.player and E.player.pos or { x = 0, y = 3000, z = 0 }
+      local lat, lon = game:worldToGeodetic(p.x, p.y, 0)
+      return { lat = lat, lon = lon, alt = p.z, heading = 0, camera = false, anchorLat = LAT, anchorLon = LONG }
+    end,
+  })
+  config.t.earthRoutes = true
+  main.onExtensionLoaded()
+  -- Earth's tiles: northbound at x = 0 and southbound at x = -25 (their direction lines), y -5 to +25 km, 1 km pieces
+  local paths = {}
+  for k = -5, 24 do
+    local nb, sb = {}, {}
+    for j = 0, 10 do nb[#nb + 1] = { 1.2, k * 1000 + j * 100, 0 } end
+    for j = 10, 0, -1 do sb[#sb + 1] = { -26.2, k * 1000 + j * 100, 0 } end
+    paths[#paths + 1] = { id = 'nb' .. k .. ':g0c0:1', roadClass = 'motorway', speed = 28, points = nb }
+    paths[#paths + 1] = { id = 'sb' .. k .. ':g0c0:1', roadClass = 'motorway', speed = 28, points = sb }
+  end
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  run(E, main, 1.5)                     -- (the tap is installed within a second)
+  tv.onMessage({ type = 'traffic_tile', key = 't', data = { key = 't', frame = { LAT, LONG }, pivot = 0, paths = paths } })
+  run(E, main, 4)
+  noErrors()
+  local S2 = main.S
+  T.ok(S2.cor and S2.cor.auto == 'map', 'estimated corridor: ' .. tostring(S2.mapWhyLogged))
+  local rs = routes.summary()
+  T.ok(rs.pieces == #paths, 'route pieces kept: ' .. rs.pieces)
+  local A = S2.cor.cways.A
+  local ahead = A.line.length - S2.player.s
+  T.ok(ahead > 4500, string.format('runs on along the routes: %.0f m ahead (Earth\'s graph gives ~1.4 km)', ahead))
+  local B = S2.cor.cways.B
+  T.ok(B and B.line.length > 4500, string.format('the other way too: %.0f m', B and B.line.length or 0))
+  local bx, by = geo.sample(B.line, 0, 0)
+  T.ok(by > 4500 and math.abs(bx + 25) < 3, string.format('B starts far ahead on the southbound line (%.0f, %.0f)', bx, by))
+  -- driving on: never reloaded
+  local cor = S2.cor
+  for _ = 1, 4 do
+    run(E, main, 5)
+    noErrors()
+    T.ok(S2.cor == cor, 'the same corridor at y ' .. math.floor(E.player.pos.y))
+  end
+  cleanup(main)
+  routes._reset()
+  config.t.earthRoutes = false
+  package.loaded['beamngEarth/trafficvisuals'] = nil
 end
 
 return S

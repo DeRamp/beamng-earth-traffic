@@ -166,6 +166,14 @@ end
 -- road found again takes over. Off with config.t.mapFallback.
 M.MAP_MIN_M = 300          -- a traced road shorter than this is not loaded
 M.MAP_END_M = 250          -- rebuilt when the player is this close to the end of their carriageway
+function M.extendRoutes(cor)
+  local ok, err = pcall(mapstream.extendFromRoutes, cor, earthroads.routes)
+  if not ok and tostring(err) ~= S.routesErr then
+    S.routesErr = tostring(err)
+    diag.log('W', 'corridor', 'could not carry the estimated road on along Earth\'s routes: %s', S.routesErr)
+  end
+end
+
 local function mapFallback(quiet)
   if not (config.t.mapFallback and world.earthReady()) then return false end
   if earthroads.pending() then return false end   -- Earth's whole graph is a moment away: trace on it, not the clipped map
@@ -176,6 +184,8 @@ local function mapFallback(quiet)
     return false
   end
   local cor, err = corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
+  -- on along Earth's far routes, kilometres past its road graph (plan step 3; earthroutes.lua)
+  if cor and config.t.earthRoutes then M.extendRoutes(cor) end
   local cw = cor and cor.cways[cor.order[1]]
   -- whole cells long, so it can grow on later with the traffic carried over (mapstream.lua)
   if cw and cw.line.length >= M.MAP_MIN_M and not mapstream.snap(cor) then cw = nil end
@@ -385,6 +395,7 @@ end
 M.MAP_GROW_M = 900
 M.MAP_GROW_S = 2
 M.MAP_GAIN_M = 400
+M.MAP_ROUTES_GROW_M = 3000
 local function growMap(now, left)
   if not config.t.mapGrow then return false end
   local job = S.mapJob
@@ -405,12 +416,17 @@ local function growMap(now, left)
     end
     return true
   end
-  if left > M.MAP_GROW_M then return true end
+  -- with Earth's routes the road can reach kilometres on, so it is grown well before its end (and as soon as the
+  -- first route tiles come in after the load)
+  local growAt = M.MAP_GROW_M
+  if config.t.earthRoutes and (earthroads.routesSummary().pieces or 0) > 0 then growAt = M.MAP_ROUTES_GROW_M end
+  if left > growAt then return true end
   if now - (S.mapGrowT or 0) < M.MAP_GROW_S then return left >= M.MAP_END_M end
   S.mapGrowT = now
   local p = S.lastPos
   local ncor = p and corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
   if not ncor then return left >= M.MAP_END_M end
+  if config.t.earthRoutes then M.extendRoutes(ncor) end
   local job2, why = mapstream.prepare(S.cor, S.W, ncor, p.x, p.y)
   if not job2 then
     if why ~= S.mapGrowWhy then S.mapGrowWhy = why; diag.log('I', 'corridor', 'estimated road not grown: %s', why) end

@@ -202,4 +202,106 @@ function M.apply(cor, W, job, env)
   return ok, info
 end
 
+-- ------------------------------------------------------------------ plan step 3: on along Earth's far routes
+-- A freshly traced corridor (corridorLoad.buildHere, before snap) reaches only as far as Earth's road graph, ~1.1 km.
+-- Earth's distant-traffic routes (earthroutes.lua chains) go on for kilometres: carriageway A is carried on along the
+-- chain from its end, and B (the other way, whose start is ahead) gets the opposite chain put in front of it.
+-- The added road keeps the lanes and speed of the traced road's end (the routes carry no lanes; Earth caps their speed
+-- at 100 km/h). JOIN_SKIP_M of the chain is left out at the joint (the route line lies up to ~2 m from ours).
+-- Returns the metres added ahead on A (0 when no route went on).
+M.JOIN_SKIP_M = 20
+M.EXTEND_M = 6000
+
+local function lastOf(t) return type(t) == 'table' and t[#t] or t end
+local function firstOf(t) return type(t) == 'table' and t[1] or t end
+
+local function rebuilt(cw, spec)
+  local ncw = corridor.buildCarriageway(spec)
+  if ncw then ncw.opposite = cw.opposite end
+  return ncw
+end
+
+function M.extendFromRoutes(cor, routes)
+  local A = cor.cways[cor.order[1]]
+  if not (A and routes and routes.chainFrom) then return 0 end
+  local L = A.line
+  local ex, ey = geo.sample(L, L.length, 0)
+  local bx, by = geo.sample(L, math.max(0, L.length - 40), 0)
+  local ch = routes.chainFrom(ex, ey, ex - bx, ey - by, { maxM = M.EXTEND_M + M.JOIN_SKIP_M })
+  if not ch or ch.length < M.JOIN_SKIP_M + 200 then return 0 end
+  -- A: the chain after JOIN_SKIP_M
+  local spec = A.spec
+  local pts, lanes, speeds = {}, {}, {}
+  for k, p in ipairs(spec.points) do pts[k] = p end
+  for k, v in ipairs(type(spec.lanes) == 'table' and spec.lanes or {}) do lanes[k] = v end
+  for k, v in ipairs(type(spec.speed_kmh) == 'table' and spec.speed_kmh or {}) do speeds[k] = v end
+  local lane, speed = lastOf(spec.lanes) or 2, lastOf(spec.speed_kmh) or 100
+  local added = 0
+  for k = 1, ch.n do
+    if ch.ss[k] >= M.JOIN_SKIP_M then
+      pts[#pts + 1] = { ch.xs[k], ch.ys[k], ch.zs[k] }
+      if type(spec.lanes) == 'table' then lanes[#pts - 1] = lane end
+      if type(spec.speed_kmh) == 'table' then speeds[#pts - 1] = speed end
+      added = ch.ss[k]
+    end
+  end
+  if added <= 0 then return 0 end
+  local na = {}
+  for k, v in pairs(spec) do na[k] = v end
+  na.points = pts
+  if type(spec.lanes) == 'table' then na.lanes = lanes end
+  if type(spec.speed_kmh) == 'table' then na.speed_kmh = speeds end
+  local nA = rebuilt(A, na)
+  if not nA then return 0 end
+  cor.cways[A.id] = nA
+  local gained = nA.line.length - L.length
+  -- B: the opposite chain in front of it, up to where it meets B's start
+  local B = A.opposite and cor.cways[A.opposite]
+  local o = B and routes.opposite and routes.opposite(ch)
+  if o and o.n >= 2 then
+    local ol = geo.polyline((function() local t = {} for k = 1, o.n do t[k] = { o.xs[k], o.ys[k], o.zs[k] } end return t end)())
+    local bx0, by0 = geo.sample(B.line, 0, 0)
+    local sB, lat
+    if ol then sB, lat = geo.project(ol, bx0, by0) end
+    if sB and lat and abs(lat) < 40 and sB > M.JOIN_SKIP_M + 200 then
+      local bs = B.spec
+      local front = {}
+      for k = 1, o.n do if o.ss[k] <= sB - M.JOIN_SKIP_M then front[#front + 1] = { o.xs[k], o.ys[k], o.zs[k] } end end
+      if #front >= 2 then
+        local nb = {}
+        for k, v in pairs(bs) do nb[k] = v end
+        local p2 = {}
+        for _, p in ipairs(front) do p2[#p2 + 1] = p end
+        for _, p in ipairs(bs.points) do p2[#p2 + 1] = p end
+        nb.points = p2
+        local fl = geo.polyline(front)
+        local x1, y1 = front[#front][1], front[#front][2]
+        local shift = (fl and fl.length or 0) + math.sqrt((bs.points[1][1] - x1) ^ 2 + (bs.points[1][2] - y1) ^ 2)
+        local function prefixed(t, v)
+          if type(t) ~= 'table' then return t end
+          local out = {}
+          for _ = 1, #front do out[#out + 1] = v end
+          for _, x in ipairs(t) do out[#out + 1] = x end
+          return out
+        end
+        nb.lanes = prefixed(bs.lanes, firstOf(bs.lanes) or 2)
+        nb.speed_kmh = prefixed(bs.speed_kmh, firstOf(bs.speed_kmh) or 100)
+        local ramps = {}
+        for _, r in ipairs(bs.ramps or {}) do
+          local c = {}
+          for k, v in pairs(r) do c[k] = v end
+          c.s_m = (r.s_m or 0) + shift
+          ramps[#ramps + 1] = c
+        end
+        nb.ramps = ramps
+        local nB = rebuilt(B, nb)
+        if nB then cor.cways[B.id] = nB end
+      end
+    end
+  end
+  M.stats.extended = (M.stats.extended or 0) + 1
+  M.stats.lastExtendM = gained
+  return gained
+end
+
 return M
