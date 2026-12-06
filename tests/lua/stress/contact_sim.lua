@@ -344,7 +344,7 @@ function R.run(P)
         for _, c in ipairs(ms.cars) do
           if c ~= main.S.player and not c.guest then
             local x, y = ctx.posOf(c, cwId)
-            local f = flick[c]
+            local f = flick[c]   -- luacheck: ignore 421 (the frame counter f is not used in this loop)
             if x and (x - E.player.pos.x) ^ 2 + (y - E.player.pos.y) ^ 2 < FLICKER_M * FLICKER_M then
               local tier = c.tier == 'real' and 'real' or c.tier
               if not f then flick[c] = { tier = tier, prev = nil, at = t }

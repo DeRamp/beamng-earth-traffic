@@ -207,30 +207,35 @@ M.BLINK_S = 0.75
 
 -- Lamps drawn with the debug drawer (puppets and LOD 0 models): brake (decelerating > 1 m/s2), indicators while
 -- changing lane, head and tail lights at night. x, y, z = centre on the ground, dx, dy = direction of travel.
-function M.drawLights(car, x, y, z, dx, dy, len, width, tailZ, headZ, night, frameT)
+-- gp, gr: the body's slopes (ground.carTilt), so the lamps stay on a tilted body: a lamp `along` m ahead of the
+-- centre and `side` m to its right is gp x along + gr x side higher.
+function M.drawLights(car, x, y, z, dx, dy, len, width, tailZ, headZ, night, frameT, gp, gr)
+  gp, gr = gp or 0, gr or 0
   local rx, ry = dy, -dx                      -- right of travel
   local half, back = width * 0.38, len * 0.5 + 0.05
   local bx, by = x - dx * back, y - dy * back
-  local h = z + tailZ + 0.06
+  local h = z + tailZ + 0.06 - gp * back
+  local hf = z + headZ + 0.06 + gp * back
   local braking = (car.acc or 0) < -1.0
   if braking or night then
     local c = braking and LAMP_BRAKE or LAMP_TAIL
-    world.drawLamp(bx + rx * half, by + ry * half, h, 0.09, c)
-    world.drawLamp(bx - rx * half, by - ry * half, h, 0.09, c)
+    world.drawLamp(bx + rx * half, by + ry * half, h + gr * half, 0.09, c)
+    world.drawLamp(bx - rx * half, by - ry * half, h - gr * half, 0.09, c)
   end
   -- blink by the clock, not the frame count (40 frames was 0.3 s at 120 fps, 1.3 s at 30); M.BLINK_S a cycle
   if car.lcT and (world.now() % M.BLINK_S) < M.BLINK_S / 2 then
     local side = car.lcDir or 1
     local fx2, fy2 = x + dx * back, y + dy * back
     local amber = LAMP_AMBER
-    world.drawLamp(bx + rx * half * side * 1.1, by + ry * half * side * 1.1, h, 0.08, amber)
-    world.drawLamp(fx2 + rx * half * side * 1.1, fy2 + ry * half * side * 1.1, z + headZ + 0.06, 0.08, amber)
+    local o = half * side * 1.1
+    world.drawLamp(bx + rx * o, by + ry * o, h + gr * o, 0.08, amber)
+    world.drawLamp(fx2 + rx * o, fy2 + ry * o, hf + gr * o, 0.08, amber)
   end
   if night then
     local fx2, fy2 = x + dx * back, y + dy * back
     local wc = LAMP_HEAD
-    world.drawLamp(fx2 + rx * half, fy2 + ry * half, z + headZ + 0.06, 0.1, wc)
-    world.drawLamp(fx2 - rx * half, fy2 - ry * half, z + headZ + 0.06, 0.1, wc)
+    world.drawLamp(fx2 + rx * half, fy2 + ry * half, hf + gr * half, 0.1, wc)
+    world.drawLamp(fx2 - rx * half, fy2 - ry * half, hf - gr * half, 0.1, wc)
   end
 end
 
@@ -239,6 +244,7 @@ end
 local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
   local x, y, z, dx, dy, sC = poseOf(car)
   local frozen = not x
+  local gp, gr = it.gp or 0, it.gr or 0
   if not x then
     if not it.x then return false end
     x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
@@ -246,7 +252,9 @@ local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
     -- ground: the road profile under the car (ground.lua) plus a small per-car correction refreshed now and
     -- then (round robin by id). Never a free ray from high up: that found overpasses and gantries.
     local refresh = frameT and (car.id + frameT) % 20 == 0
-    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh, nil, sC)
+    local cw = cwOf and cwOf(car)
+    z = ground.carZ(cw, car, x, y, z, refresh, nil, sC)
+    gp, gr = ground.carTilt(cw, car, x, y, z, dx, dy, sC, refresh)
   end
   local o = scenetree.findObjectById(it.id)
   if not o then return false end
@@ -278,14 +286,16 @@ local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
   if it.x and cam and not fading then
     local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2 + (z - cam.z) ^ 2)
     local m = math.sqrt((x - it.x) ^ 2 + (y - it.y) ^ 2 + (z - it.z) ^ 2) + 2 * math.abs(dx - it.dx) + 2 * math.abs(dy - it.dy)
+      + 2 * math.abs(gp - (it.gp or 0)) + 2 * math.abs(gr - (it.gr or 0))
     moved = m * v.screenPxPerRad / math.max(d, 1) >= v.puppetPixelSkip
   end
   if moved then
-    local fx, fy = dx, dy
-    if flip then fx, fy = -dx, -dy end
-    local q = quatFromDir(vec3(fx, fy, 0), vec3(0, 0, 1))
+    -- tilted with the ground under its wheels (ground.carTilt; level when off): +Y along F, +Z along U
+    local fx, fy, fz, _, _, _, ux, uy, uz = ground.frame(dx, dy, gp, gr)
+    if flip then fx, fy, fz = -fx, -fy, -fz end
+    local q = quatFromDir(vec3(fx, fy, fz), vec3(ux, uy, uz))
     o:setPosRot(x, y, z, q.x, q.y, q.z, q.w)
-    it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
+    it.x, it.y, it.z, it.dx, it.dy, it.gp, it.gr = x, y, z, dx, dy, gp, gr
     if fading then fade.apply(o, it, a, x, y, z, cam) end
     local ia = fade.instanceAlpha(a)
     if it.color ~= car.color or it.ia ~= ia then
@@ -355,7 +365,8 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
       if ok then
         shown = shown + 1
         if config.t.puppetLights then
-          M.drawLights(car, x, y, z, dx, dy, car.len or vr.len, car.width or vr.width, vr.tailZ, vr.headZ, night, frameT)
+          M.drawLights(car, x, y, z, dx, dy, car.len or vr.len, car.width or vr.width, vr.tailZ, vr.headZ, night, frameT,
+            M.byCar[car] and M.byCar[car].gp, M.byCar[car] and M.byCar[car].gr)
         end
       end
     end

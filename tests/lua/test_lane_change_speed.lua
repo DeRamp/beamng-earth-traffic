@@ -30,7 +30,7 @@ end
 
 -- a car told to change lane at a crawl moves over no faster than its forward speed allows
 local function changeAt(v0)
-  local cw, ms, car, step = setup()
+  local cw, _, car, step = setup()
   local d = car(1, 3000, v0)
   d.lane, d.lcFrom, d.lcT, d.lcDir = 2, d.lat, 0, -1
   local worst, t = 0, 0

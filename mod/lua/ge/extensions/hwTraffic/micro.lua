@@ -687,7 +687,8 @@ function M.step(ms, st, dt, env)
         local lead = neigh(by[pl], d.s, d)
         if lead then
           local g = lead.s - lead.len - d.s - (v.lcOldGap_m or 0.5)
-          if g < d.v * d.v / 8 + 0.2 then a = min(a, g <= 0 and -9 or -(d.v * d.v) / (2 * max(g, 0.1))) end
+          local cv = max(0, d.v - (lead.v or 0))              -- (closing speed: a leader driving on is no threat)
+          if g < cv * cv / 8 + 0.2 then a = min(a, g <= 0 and -9 or max(-9, -(cv * cv) / (2 * max(g, 0.1)))) end
           if g < 0.6 and d.v < 0.5 then d.lcStuck = true end
         end
       end
@@ -714,28 +715,39 @@ function M.step(ms, st, dt, env)
       d.s = d.s + (d.v + vn) / 2 * dt
       d.acc, d.v = d.accCmd, vn
       -- lateral: lane-change profile (smoothstep over lcDur), otherwise ease to the lane centre (lane drops)
+      -- latV: the lateral rate at the end of the step (micro.pose draws a smooth curve through the steps with it)
       local target = M.laneLat(cw, d.lane, d.s)
       if d.lcT then
         -- (owner 2026-12-06: "cars should only be able to merge when they have enough forward speed, they awkwardly
         -- slide sideways"): the sideways speed never exceeds lcMaxSlope x the forward speed, so a car turns into the
-        -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off: the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
+        -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off:
+        -- the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
         local span = abs(target - (d.lcFrom or d.lat))
         local peak = 1.5 * span / lcDur
         -- (a crawl turns tighter: up to lcSlopeCrawl at a standstill; one boxed in at the front of its old lane
         -- (lcStuck) still edges out at lcCreep_ms, or a blocked lane would never empty)
-        local slope = (v.lcMaxSlope or 1e9) + max(0, (v.lcSlopeCrawl or 0) - (v.lcMaxSlope or 0)) * max(0, 1 - d.v / 8)
-        local k = peak > 1e-6 and min(1, (d.v * slope + (d.lcStuck and (v.lcCreep_ms or 0) or 0)) / peak) or 1
-        d.lcT = d.lcT + dt / lcDur * k
-        if d.lcT >= 1 then d.lcT = nil; d.lat = target
+        -- (judged on a speed eased over lcEase_s: a hard brake for the car ahead must not step the drawn sideways
+        -- rate, test_smooth)
+        local ek = min(1, dt / (v.lcEase_s or 0.6))
+        d.lcVs = (d.lcVs or d.v) + (d.v - (d.lcVs or d.v)) * ek
+        d.lcCk = (d.lcCk or 0) + ((d.lcStuck and 1 or 0) - (d.lcCk or 0)) * ek
+        local vs = d.lcVs
+        local slope = (v.lcMaxSlope or 1e9) + max(0, (v.lcSlopeCrawl or 0) - (v.lcMaxSlope or 0)) * max(0, 1 - vs / 8)
+        local lk = peak > 1e-6 and min(1, (vs * slope + d.lcCk * (v.lcCreep_ms or 0)) / peak) or 1
+        d.lcT = d.lcT + dt / lcDur * lk
+        if d.lcT >= 1 then d.lcT = nil; d.lat = target; d.latV = 0; d.lcVs, d.lcCk = nil, nil
         else
           local u = d.lcT
           local w = u * u * (3 - 2 * u)
           d.lat = d.lcFrom + (target - d.lcFrom) * w
+          d.latV = (target - d.lcFrom) * 6 * u * (1 - u) / lcDur * lk
         end
       else
         local dl = (target - d.lat) * min(1, dt / 1.5)
-        local cap = (d.v * (v.lcMaxSlope or 1e9) + 0.1) * dt        -- (the same limit; 0.1 m/s lets a stopped car settle)
+        local capV = d.v * (v.lcMaxSlope or 1e9) + 0.1       -- (the same limit; 0.1 m/s lets a stopped car settle)
+        local cap = capV * dt
         d.lat = d.lat + max(-cap, min(cap, dl))
+        d.latV = dt < 1.5 and max(-capV, min(capV, (target - d.lat) / 1.5)) or 0
       end
       -- leaving: off-ramp done, past the window end, or past the corridor end
       if d.lane == -1 then
@@ -823,6 +835,7 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   local t = wm and wm.now and wm.now()
   if not (t and d.pinT and t == d.pinT) then
     d.sPrev, d.latPrev = d.s, d.lat
+    d.vPrev, d.latV, d.latVPrev = nil, nil, nil      -- a pinned car is drawn straight between pins (pose)
     if t and d.pinT and t > d.pinT then d.latDt = t - d.pinT end
     d.pinT = t
   end
@@ -873,9 +886,88 @@ function M.advance(d)
   -- (#103: a car stopped half way through a lane change keeps its angle instead of snapping straight)
   d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or (d.lcT and d.kPrev) or 0
   d.sPrev, d.latPrev = d.s, d.lat
+  -- the speeds the step starts with (pose: the drawn motion between steps)
+  d.vPrev, d.latVPrev = d.v, d.latV
 end
 
+-- 0.11.x smooth motion (owner 2026-12-06: "the LOD models still move in a choppy way, they arent butter smooth").
+-- Between two model steps (5 Hz) the drawn car went in a straight line at the step's mean speed, so its speed and its
+-- sideways rate changed in a jump every 0.2 s. Now:
+--   along: the step's own motion, constant acceleration from the speed it started with to the one it ended with
+--          (exactly what step() integrated), so speed is continuous from step to step. A car moved by anything else
+--          (separate(), a spawn) has no step speed or a zero step and goes straight, never backwards.
+--   across: a cubic through the two lateral positions with the lateral rates at both ends (latV), continuous too.
+--   heading: the direction the drawn car really moves (its lateral rate over its speed), on the rounded line
+--          (geo.sampleSmooth), so it neither snaps at a corner of the line nor crabs.
+-- config.t.smoothMotion = false draws as 0.11.0 did.
+M.YAW_V_MIN = 2.0      -- m/s: below this the sideways rate turns the car less (a car at a standstill does not yaw)
+M.YAW_K_MAX = 0.35     -- the most the lane-change yaw turns a car (about 19 degrees)
 function M.pose(ms, d, alpha)
+  alpha = alpha or 1
+  if not config.t.smoothMotion then return M.poseLinear(ms, d, math.max(0, math.min(1, alpha))) end
+  local a = alpha
+  local mdt = 1 / config.v.microHz
+  local ds = d.s - d.sPrev
+  -- outside the step (main.drawClock: this frame's physics time can fall past this step's end): carried on from the
+  -- step's start or end at the speed it had there, so the motion stays continuous
+  local ext = 0
+  if a < 0 then ext, a = a, 0 elseif a > 1 then ext, a = a - 1, 1 end
+  -- along
+  local c = 0
+  if d.vPrev and not d.pinned and ds > 0 then
+    c = (d.vPrev - d.v) * mdt / 2
+    if c > ds then c = ds elseif c < -ds then c = -ds end      -- monotone: never drawn going backwards
+  end
+  local sOff = ds * a + c * a * (1 - a)
+  local sRate = ds + c * (1 - 2 * a)                               -- d s / d alpha
+  if ext ~= 0 then sOff = sOff + max(0, sRate) * ext end
+  local s = d.sPrev + sOff - d.len / 2
+  -- across
+  local l0, l1 = d.latPrev, d.lat
+  local dl = l1 - l0
+  local lat, latRate
+  if ext ~= 0 and d.latVPrev and d.latV and not d.pinned then
+    -- (the same cubic's rate at the end it carries on from)
+    local m = (ext < 0 and d.latVPrev or d.latV) * mdt
+    local cap = max(3 * math.abs(dl), 0.02)
+    m = max(-cap, min(cap, m))
+    lat, latRate = (ext < 0 and l0 or l1) + m * ext, m
+  elseif d.latVPrev and d.latV and not d.pinned then
+    local cap = max(3 * math.abs(dl), 0.02)
+    local m0 = max(-cap, min(cap, d.latVPrev * mdt))
+    local m1 = max(-cap, min(cap, d.latV * mdt))
+    local a2, a3 = a * a, a * a * a
+    lat = (2 * a3 - 3 * a2 + 1) * l0 + (a3 - 2 * a2 + a) * m0 + (-2 * a3 + 3 * a2) * l1 + (a3 - a2) * m1
+    latRate = (6 * a2 - 6 * a) * l0 + (3 * a2 - 4 * a + 1) * m0 + (-6 * a2 + 6 * a) * l1 + (3 * a2 - 2 * a) * m1
+  else
+    lat = l0 + dl * a
+    if ext ~= 0 then lat = lat + dl * ext end
+  end
+  local cw = ms.cw
+  local gl, kl = lanefix.mapK(cw, s, lat)
+  local x, y, z, dx, dy = geo.sampleSmooth(cw.line, s, gl)
+  local k = 0
+  if latRate then
+    k = latRate / max(sRate, M.YAW_V_MIN * mdt)
+    if k > M.YAW_K_MAX then k = M.YAW_K_MAX elseif k < -M.YAW_K_MAX then k = -M.YAW_K_MAX end
+  elseif ds > 0.05 then
+    -- no step rates (a pinned car, a car placed by hand): the step's lateral slope blended from the last one's
+    local kNow = dl / ds
+    local kPrev = d.kPrev or kNow
+    k = kPrev + (kNow - kPrev) * a
+  end
+  -- (right of lane 0 in a game ramp zone the map is steeper, lanefix.mapK)
+  k = kl * k + (lanefix.map(cw, s + 1, lat) - lanefix.map(cw, s - 1, lat)) / 2
+  if k ~= 0 then
+    -- rotate (dx, dy) toward the right (dy, -dx) by atan(k)
+    local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
+    dx, dy = dx * cs + dy * sn, dy * cs - dx * sn
+  end
+  return x, y, z, dx, dy, s, lat
+end
+
+-- 0.11.0's pose: straight lines between steps on the sharp-cornered line
+function M.poseLinear(ms, d, alpha)
   alpha = alpha or 1
   local s = d.sPrev + (d.s - d.sPrev) * alpha - d.len / 2
   local lat = d.latPrev + (d.lat - d.latPrev) * alpha
@@ -892,10 +984,8 @@ function M.pose(ms, d, alpha)
     local kPrev = d.kPrev or kNow
     k = kPrev + (kNow - kPrev) * alpha
   elseif d.lcT then k = d.kPrev or 0 end
-  -- (right of lane 0 in a game ramp zone the map is steeper, lanefix.mapK)
   k = kl * k + (lanefix.map(cw, s + 1, lat) - lanefix.map(cw, s - 1, lat)) / 2
   if k ~= 0 then
-    -- rotate (dx, dy) toward the right (dy, -dx) by atan(k)
     local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
     dx, dy = dx * cs + dy * sn, dy * cs - dx * sn
   end

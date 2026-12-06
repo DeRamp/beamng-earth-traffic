@@ -295,7 +295,7 @@ function S.near_set_cap_range_hysteresis()
   config.auto.scale = 0.2
   T.eq(config.nearBudget(), 10, 'auto mode does not trim LOD 0')
   config.auto.scale = 1
-  config.applyPreset('High')
+  config.applyPreset(config.DEFAULT_PRESET)
 end
 
 -- the swap prefers the soft body of exactly the model and config the car is drawn with

@@ -17,6 +17,7 @@ local match = require('hwTraffic/match')
 local paints = require('hwTraffic/paints')
 local navgap = require('hwTraffic/navgap')
 local lanefix = require('hwTraffic/lanefix')
+local tdscompat = require('hwTraffic/tdscompat')
 local obstacles = require('hwTraffic/obstacles')
 
 local M = {}
@@ -50,6 +51,7 @@ end
 -- ------------------------------------------------------------------ takeover
 local function ensureVE(veh)
   veh:queueLuaCommand('extensions.load("hwTrafficVE")')
+  veh:queueLuaCommand(tdscompat.CLEAR_CMD)     -- Traffic driver styles' yellow-light flag off (tdscompat.lua)
 end
 
 -- What the game says about a vehicle: body style and type (model info, UNVERIFIED key names "Body Style" / "Type",
@@ -203,7 +205,8 @@ function M.takeover()
   for _, id in ipairs(gt.getTrafficList() or {}) do list[#list + 1] = id end
   local n = 0
   for _, id in ipairs(list) do
-    if id ~= me and not M.byVid[id] then take(id); n = n + 1 end
+    -- (Traffic driver styles' mod cars are its own: tdscompat.lua)
+    if id ~= me and not M.byVid[id] and not tdscompat.isTheirModCar(id) then take(id); n = n + 1 end
   end
   M.taken = #M.pool > 0
   M.gameTaken = true
@@ -1450,7 +1453,9 @@ local function watchdog(t)
   if M.gameTaken and gt and gt.getTrafficList then
     local me = be:getPlayerVehicleID(0)
     for _, id in ipairs(gt.getTrafficList() or {}) do
-      if id ~= me and not M.byVid[id] then take(id); M.stats.lateTakeovers = M.stats.lateTakeovers + 1 end
+      if id ~= me and not M.byVid[id] and not tdscompat.isTheirModCar(id) then
+        take(id); M.stats.lateTakeovers = M.stats.lateTakeovers + 1
+      end
     end
   end
 end

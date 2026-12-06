@@ -93,6 +93,7 @@ FILE_AREAS = [
     ('mod/hwTraffic/*', ['data']),
     # the game's own traffic off our highways
     (EXT + 'worldtraffic.lua', ['world']),
+    (EXT + 'tdscompat.lua', ['world', 'swap']),     # beside Traffic driver styles: unpark out of sight, its mod cars
     # BeamNG.Earth's distant traffic lights off on our highways (0.11.0)
     (EXT + 'earthlights.lua', ['earthlights']),
     # menus, windows, reports, stats: smoke loads them; the report button is checked by hand (CLAUDE.md)
@@ -176,7 +177,7 @@ AREA_SUITES = {
     'welcome': ['welcome'],
 }
 # never picked by a change, and left out of --release: setup-only suites to look round by hand
-MANUAL = {'setup', 'i405-setup'}
+MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trace, no pass/fail
 
 
 def git(*args):

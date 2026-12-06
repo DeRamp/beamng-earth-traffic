@@ -455,7 +455,7 @@ local CHOICES = { isolate = { 'none', 'real', 'near', 'puppets', 'impostors', 'm
 
 local function configTab(main)
   txt('Preset:')
-  for _, name in ipairs({ 'Low', 'Medium', 'High' }) do
+  for _, name in ipairs(config.PRESET_ORDER) do
     im.SameLine()
     if im.Button(name .. (config.preset == name and ' *' or '')) then config.applyPreset(name) end
   end

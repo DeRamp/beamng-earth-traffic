@@ -7,6 +7,7 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
+local tdscompat = require('hwTraffic/tdscompat')
 local earthlights = require('hwTraffic/earthlights')
 local lampglow = require('hwTraffic/lampglow')
 local gpsarrows = require('hwTraffic/gpsarrows')
@@ -402,7 +403,7 @@ M.cwOf = cwOf
 local function poseOf(car)
   local ms = msOf(car)
   if not ms then return nil end
-  return micro.pose(ms, car, S.W.alpha)
+  return micro.pose(ms, car, S.drawAlpha or S.W.alpha)
 end
 M.poseOf = poseOf
 
@@ -867,6 +868,13 @@ local function stepPuppets(cam, dt)
     end
     S.puppetSet, S.nearSet, S.lod1Set, S.farSet = set, near, lod1, far
   end
+  -- the model cars are placed after the game's physics this frame (onPreRender), when the engine calls it
+  if config.t.drawPreRender and S.preRenderSeen then S.drawPending = dt
+  else M.drawModels(cam, dt) end
+end
+
+-- Place every LOD 0 / LOD 1 model car (and their lamps) for this frame.
+function M.drawModels(cam, dt)
   local iso = config.t.isolate
   if capture.running() then guard.clear() else guard.update(dt) end
   lampglow.begin(cam)
@@ -875,6 +883,42 @@ local function stepPuppets(cam, dt)
   nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)
   pcall(lampglow.finish)
   fade.update(dt)
+end
+
+-- ------------------------------------------------------------------ the drawn clock (0.11.x)
+-- Owner 2026-12-06: "the cars still dont move smooth ... like they are running at a lower FPS" and, after two
+-- guesses, "cars still shake ... research this problem deeply". Measured in game (harness suite frames-i405,
+-- tools/harness/frames_probe.lua, 2026-12-06): each frame runs onUpdate(dtSim) -> physics -> onPreRender(dtSim), and
+-- the physics moves the player's car (so the camera) by onPreRender's dtSim, which is the NEXT onUpdate's dtSim
+-- (player's move matched it to 0.03 ms rms over ~800 frames; onUpdate's own dtSim was 1-1.5 ms off). onUpdate's dtSim
+-- is the time of the frame BEFORE. The model, stepped in onUpdate, so moved by last frame's time while he moved by this
+-- frame's: on uneven frames (14, 19, 23 ms ...) the cars beside him were drawn a few cm to 0.3 m back and forth.
+-- The cars are now drawn in onPreRender at the model's time plus this frame's dtSim: frame to frame the drawn time moves
+-- by exactly the time physics moved him. (Without onPreRender the frame's time is not known yet: drawn as 0.11.0.)
+-- config.t.drawPreRender / config.t.playerClock off: as 0.11.0.
+M.CLOCK_LEAD_MAX = 0.1      -- s: a longer frame (a hitch) is not carried past the step
+
+function M.drawClock(dtSim)
+  local W = S.W
+  if not W then return nil end
+  local lead = math.min(M.CLOCK_LEAD_MAX, math.max(0, dtSim or 0)) * (config.v.timeScale or 1)
+  -- past the last model step the pose carries on at the step's end speed (micro.pose), never held still
+  local mdt = 1 / config.v.microHz
+  return (W.accMicro + lead) / mdt
+end
+
+function M.onPreRender(dtReal, dtSim, dtRaw)
+  if not S.alive or not config.modEnabled then return end
+  S.preRenderSeen = true
+  local dt = S.drawPending
+  if not dt then return end
+  S.drawPending = nil
+  S.drawAlpha = config.t.playerClock and M.drawClock(dtSim) or nil
+  diag.begin('puppets')
+  local ok, err = pcall(M.drawModels, world.camera(), dt)
+  diag.stop('puppets')
+  S.drawAlpha = nil
+  if not ok then diag.log('E', 'puppets', 'drawing in onPreRender: %s', tostring(err)) end
 end
 
 -- the debug modules (window, map, overlays) are loaded the first time debug mode is on, never for normal play
@@ -1037,6 +1081,10 @@ local function coverEnd(why)
   diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
   diag.event('poolCover', { why = S.cover.why, spawned = fleet.stats.spawned, s = wall() - S.cover.t0, ended = why })
   S.cover = nil
+  diag.driveStarts()     -- spikes and perf summaries from here on are the drive's own
+  local t = config.t
+  diag.log('I', 'puppets', 'model motion: smoothMotion %s, modelTilt %s, drawPreRender %s, playerClock %s',
+    tostring(t.smoothMotion), tostring(t.modelTilt), tostring(t.drawPreRender), tostring(t.playerClock))
 end
 M.coverStart, M.coverEnd = coverStart, coverEnd
 
@@ -1181,12 +1229,20 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     if not ok then diag.log('W', 'report', 'reports / stats: %s', tostring(err)) end
   end
   if not S.alive or not config.modEnabled then return end
+  if S.drawPending then
+    -- onPreRender did not come after the last onUpdate: draw here as before, and stop waiting for it
+    S.preRenderSeen = false
+    local dt = S.drawPending
+    S.drawPending = nil
+    pcall(M.drawModels, world.camera(), dt)
+  end
   lazy()
   local t = world.now()
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
   S.lastFrameT = t
   tryAutoLoad()
   pcall(earthcompat.update)
+  pcall(tdscompat.update)
   pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
   diag.run('usdata', followUS, t)
   diag.run('mapfallback', followMap, t)
@@ -1344,7 +1400,8 @@ function M.onExtensionLoaded()
   local saved = world.readJson(world.userPath('config.json'))
   if type(saved) == 'table' then
     if saved.modEnabled == false then config.modEnabled = false end
-    if saved.preset then config.applyPreset(saved.preset) end
+    local preset = config.savedPreset(saved)
+    if preset then config.applyPreset(preset) end
     -- 0.8: the pool default went from 17 to 24 (LOD 0 finds its exact soft body 85 % of the time instead of 58 %);
     -- a file saved before 0.8 (no version) that holds the old default takes the new one
     local old = saved.version == nil
@@ -1360,7 +1417,8 @@ function M.onExtensionLoaded()
         and (sameVersion or keepV[k]) then config.v[k] = v end
     end
     for k, v in pairs(saved.t or {}) do
-      if config.t[k] ~= nil and type(v) == type(config.t[k]) and (sameVersion or keepT[k]) then config.t[k] = v end
+      if config.t[k] ~= nil and type(v) == type(config.t[k]) and (sameVersion or keepT[k])
+        and k ~= 'earthLights' then config.t[k] = v end   -- built in since 0.12: an old saved choice is dropped
     end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
@@ -1377,7 +1435,7 @@ function M.saveConfig(quiet)
   for k, v in pairs(config.v) do if D.v[k] ~= v then dv[k] = v end end
   for k, v in pairs(config.t) do if D.t[k] ~= v then dt[k] = v end end
   local ok = world.writeJson(world.userPath('config.json'),
-    { version = config.VERSION, modEnabled = config.modEnabled, preset = config.preset, v = dv, t = dt })
+    { version = config.VERSION, modEnabled = config.modEnabled, preset = config.preset, presetsV = config.PRESETS_V, v = dv, t = dt })
   if not quiet or not ok then msg(ok and 'settings saved' or 'could not save settings') end
 end
 
@@ -1385,8 +1443,8 @@ end
 -- uiState: everything the three cards show, as plain tables (sent to the Vue cards as JSON).
 local UI_SETTINGS = {
   -- key = { table, field, kind, min, max }
-  realSlots = { 'v', 'realSlots', 'int', 1, 10 },
-  standby = { 'v', 'standby', 'int', 0, 4 },
+  realSlots = { 'v', 'realSlots', 'int', config.MIN_SLOTS, 10, preset = true },   -- below 5 lets the player reach a model
+  standby = { 'v', 'standby', 'int', 0, 4, preset = true },
   poolSize = { 'v', 'poolSize', 'int', 11, 40 },
   puppetRange_m = { 'v', 'puppetRange_m', 'num', 150, 600 },
   puppetCap = { 'v', 'puppetCap', 'int', 10, 300, preset = true },
@@ -1407,9 +1465,8 @@ local UI_SETTINGS = {
   ownPool = { 't', 'ownPool', 'bool' },
   autoTakeover = { 't', 'autoTakeover', 'bool' },
   worldTraffic = { 't', 'worldTraffic', 'bool' },
-  earthLights = { 't', 'earthLights', 'choice', { leave = true, ours = true, all = true } },
-  worldMax = { 'v', 'worldMax', 'int', 0, 10 },
-  worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10 },
+  worldMax = { 'v', 'worldMax', 'int', 0, 10, preset = true },
+  worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10, preset = true },
 }
 M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
@@ -1452,7 +1509,7 @@ function M.uiState()
       failed = nearbuild.lod1Stats.failed, shown = nearmodels.stats.farShown or 0 },
     pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
       failed = fleet.stats.failed, missing = missing },
-    preset = config.preset, presets = { 'Low', 'Medium', 'High' }, values = vals,
+    preset = config.preset, presets = config.PRESET_ORDER, values = vals,
     frameMs = S.frameMs or 0, autoScale = config.auto.scale,
     match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
       avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },
@@ -1478,6 +1535,7 @@ function M.uiSet(key, value)
   if key == 'enabled' then M.setEnabled(value and true or false); return M.uiState() end
   if key == 'preset' then config.applyPreset(tostring(value)); M.saveConfig(true); return M.uiState() end
   if key == 'respawnPool' then M.respawnPool(); return M.uiState() end
+  if key == 'resetDefaults' then M.resetDefaults(); return M.uiState() end
   if key == 'stats' then stats.setConsent(value and true or false); return M.uiState() end
   if key == 'installHelper' then helperinstall.start(helper); return M.uiState() end
   if key == 'helperNever' then stats.setHelperPrompt(value and 'never' or nil); return M.uiState() end
@@ -1498,6 +1556,21 @@ function M.uiSet(key, value)
   M.saveConfig(true)
   if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
   return M.uiState()
+end
+
+-- Reset to defaults (#72, approved by Aidan 2026-12-06): every setting and tunable back to the mod's default and the
+-- default preset. Leaves the on/off switch, the stats answer and the helper choice alone (those are not settings).
+function M.resetDefaults()
+  local D = M.DEFAULTS
+  if not D then return false end
+  local pool = config.v.poolSize
+  for k, v in pairs(D.v) do config.v[k] = v end
+  for k, v in pairs(D.t) do config.t[k] = v end
+  config.applyPreset(config.DEFAULT_PRESET)
+  M.saveConfig(true)
+  if config.v.poolSize ~= pool then fleet.resize() end
+  msg('settings reset to defaults')
+  return true
 end
 
 -- delete our pool and spawn it again (after a pool size change)

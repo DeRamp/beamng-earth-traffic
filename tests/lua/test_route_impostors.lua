@@ -71,6 +71,10 @@ function S.lod2_range_adapts_to_traffic()
   world.drawBox, world.drawSphere = function() end, function() end
   local cap0, rng0 = config.v.impostorCap, config.v.impostorRangeDay_m
   config.v.impostorCap, config.v.impostorRangeDay_m = 600, 10000
+  -- the engine-stub test above runs main's frames, and auto mode trims config.auto.scale from their real (os.clock)
+  -- frame times: on a slow CI runner that cut the cap to 480 (CI 2026-12-06). This test is about the cap logic alone.
+  local scale0 = config.auto.scale
+  config.auto.scale = 1.0
   local function run(aadt, hour)
     local cw = T.straightCorridor(24000, 3, {}, { demand = { aadt = aadt } })
     local cor = corridor.new('r' .. aadt, 'r' .. aadt)
@@ -87,6 +91,7 @@ function S.lod2_range_adapts_to_traffic()
   world.drawBox, world.drawSphere = box, sph
   config.v.impostorCap, config.v.impostorRangeDay_m = cap0, rng0
   config.t.viewCull = cull0
+  config.auto.scale = scale0
   print(string.format('      LOD 2 range: busy road %.1f km (%d cars), quiet road %.1f km (%d cars)', cityR / 1000, cityN,
     ruralR / 1000, ruralN))
   T.ok(cityR < 8000 and cityN <= 600 and cityN > 500, string.format('busy road: range pulled in to fit the cap (%.0f m, %d cars)', cityR, cityN))

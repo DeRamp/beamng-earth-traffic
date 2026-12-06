@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.11.0'
+M.VERSION = '0.12.0'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -15,12 +15,12 @@ M.modEnabled = true
 -- Tunables. Units in the names: _s seconds, _m metres, _ms m/s (speeds) unless noted, _kmh, _vkl (veh/km/lane).
 M.v = {
   -- real cars (tier 1)
-  realSlots = 10,
+  realSlots = 5,                  -- set by the preset
   -- the game's own traffic off the highways (worldtraffic.lua, config.t.worldTraffic). Aidan: physics cars are always
   -- capped at 10, so our soft bodies and the game's active traffic cars share physicsCap (the mod first on highways)
   physicsCap = 10,
-  worldMax = 8,                   -- the game's traffic cars active away from our highways
-  worldNearHighway = 2,           -- ... at most this many while the player is on or beside one of our highways
+  worldMax = 2,                   -- (preset) the game's traffic cars active away from our highways
+  worldNearHighway = 2,           -- (preset) ... at most this many while the player is on or beside one of our highways
   worldLaneMargin_m = 1.5,        -- a game car within the lanes + this of one of our carriageways is on our highway
   worldAlongCos = 0.85,           -- ... when it heads along it (|cos| above this: not a bridge or a crossing road)
   worldOnHighway_s = 1.0,         -- ... for this long: then it is parked (out of the game's traffic) at a hidden moment
@@ -106,8 +106,9 @@ M.v = {
   laneChange_s = 3.0,
   candidateRange_m = 600,
   maxPromotionsPerFrame = 1,
-  standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap (1 tried in
-                                  -- 0.8.2: the exact LOD 0 model fell from 92 % to 61 % of swaps, kept 2)
+  standby = 1,                    -- (preset) real vehicles kept active + reset out of sight, ready for an instant swap
+                                  -- (0.8.2: with 1 the exact LOD 0 model fell from 92 % to 61 % of swaps; Medium takes 1
+                                  -- anyway, one fewer physics car, as RyanT77 ran it; High and Ultra keep 2)
   -- which real vehicle stands in for which model car (match.lua, 0.6). Cost = body (0 same variant, 1 same type,
   -- 3 near, 4-8 other types, never for a semi and anything else) + size + paint; above matchMaxCost the swap waits
   matchMaxCost = 4.0,
@@ -309,13 +310,29 @@ M.POOL = {
 M.SIMPLE_SKIP = { '_parked', 'police', 'ambulance', 'fire', 'interceptor', 'sheriff', 'patrol', 'boxtruck', 'robotvan',
   'lightbar', 'tograc' }
 
--- Presets: the counts that scale per PC.
+-- Presets: the counts that scale per PC, physics cars included. 0.12 (Aidan, 2026-12-06): Medium is the default and
+-- is built on the settings a player (RyanT77, Discord) posted as running well: 5 soft bodies, 1 standby, 2 game
+-- traffic cars on other roads and 2 while on a highway. Low and High scale around it; Ultra is the 0.11 default (High
+-- with 10 soft bodies and 8 game cars). Every preset stays inside physicsCap (10): realSlots and the game's cars share
+-- it. Under load auto mode shrinks LOD 1/LOD 2 and the ranges, never these counts (Aidan: shrink range, not near-player
+-- counts), so a preset is the only thing that sets how many cars are near the player.
+-- Low keeps 5 soft bodies too: with 3 or 4 the never-touch-a-model stress (tools/stress_contact.py hitch_swerve,
+-- frame hitches while swerving) let the player reach a model car; 5 ran 183/183 clean. Low saves on the game's
+-- traffic and on LOD 0-2 instead. M.MIN_SLOTS is that floor.
+M.MIN_SLOTS = 5
+M.PRESET_ORDER = { 'Low', 'Medium', 'High', 'Ultra' }
+M.DEFAULT_PRESET = 'Medium'
 M.PRESETS = {
-  Low = { nearCap = 10, puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
-  Medium = { nearCap = 20, puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
-  High = { nearCap = 28, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
+  Low = { realSlots = 5, standby = 1, worldMax = 1, worldNearHighway = 1,
+    nearCap = 10, puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
+  Medium = { realSlots = 5, standby = 1, worldMax = 2, worldNearHighway = 2,
+    nearCap = 20, puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
+  High = { realSlots = 7, standby = 2, worldMax = 4, worldNearHighway = 2,
+    nearCap = 28, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
+  Ultra = { realSlots = 10, standby = 2, worldMax = 8, worldNearHighway = 2,
+    nearCap = 28, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
 }
-M.preset = 'High'
+M.preset = M.DEFAULT_PRESET
 
 -- Debug toggles: freeze, isolate, force.
 M.t = {
@@ -330,8 +347,10 @@ M.t = {
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor (never while
                                  -- worldTraffic runs with our own pool: those cars are the game's traffic off highways)
   worldTraffic = true,           -- the game's own traffic on every road that is not one of our highways (worldtraffic.lua)
-  earthLights = 'leave',         -- BeamNG.Earth's "Distant traffic lights" (earthlights.lua): 'leave' them alone (Aidan
-                                 -- 2026-12-05), 'ours' = off on our highways only, 'all' = off everywhere
+  earthLights = 'ours',          -- BeamNG.Earth's "Distant traffic lights" (earthlights.lua): 'ours' = off on our highways
+                                 -- only, built in and not in the menu (Aidan 2026-12-06: "it should be built in with off
+                                 -- on highways"); 'leave' / 'all' are for tests and the console only. Never read from
+                                 -- config.json, so an old saved 'leave' becomes 'ours'.
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   viewCull = true,               -- LOD 2 cars off screen (beyond 400 m) are not drawn: more range for the same time
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
@@ -356,6 +375,12 @@ M.t = {
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
                                   -- the first time mid-drive); false: behind the loading screen or at a calm moment
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
+  smoothMotion = true,           -- model cars move on smooth curves between model steps, round the line's corners
+                                 -- (micro.pose); off = 0.11.0's straight lines and sharp corners
+  drawPreRender = true,          -- model cars are placed in onPreRender (after the frame's physics); off = in onUpdate
+  playerClock = true,            -- ... at this frame's physics time, the player's (main.drawClock); off = the model's own time
+  modelTilt = true,              -- model cars pitch and roll with the ground under their wheels (ground.carTilt);
+                                 -- off = drawn level as in 0.11.0
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
   fadeMode = 'auto',             -- 'auto' = cross-fade every LOD change (fade.lua), 'off' = instant changes
   fadeStatic = 'off',            -- how LOD 0 / LOD 1 objects fade: 'off' (overlap, never doubled), 'distance' (ignored
@@ -414,6 +439,16 @@ function M.applyPreset(name)
   return true
 end
 
+-- The preset a saved config.json asks for. 0.12: presets set the physics-car counts too and Medium is the default.
+-- Every file saved before held preset 'High', the old default, whether the player chose it or not: such a file
+-- (no presetsV) moves to the new default once. The old counts are the Ultra preset.
+M.PRESETS_V = 2
+function M.savedPreset(saved)
+  local p = type(saved) == 'table' and saved.preset or nil
+  if p == 'High' and saved.presetsV == nil then return M.DEFAULT_PRESET end
+  return p
+end
+
 -- Auto mode: trims or restores the puppet and impostor caps from the frame time. Holds a 10 s minimum between
 -- direction changes so it cannot oscillate faster than that (acceptance: at most one reversal per 10 s).
 M.auto = { scale = 1.0, lastChange = -1e9, lastDir = 0, over = 0, under = 0, reason = 'start' }
@@ -447,6 +482,6 @@ function M.impostorBudget() return math.floor(M.v.impostorCap * M.auto.scale + 0
 -- with the adaptive scale, down to 40 %, instead of capping how many cars stand next to the player.
 function M.rangeScale() return math.max(0.4, M.auto.scale) end
 
-M.applyPreset('High')
+M.applyPreset(M.DEFAULT_PRESET)
 
 return M

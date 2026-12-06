@@ -13,7 +13,7 @@
    LAYOUT: title and key figures on top, map fills the first screen, country list beside (below on phones). */
 :root{color-scheme:light dark;--bg:light-dark(#f6f5f1,#121417);--ink:light-dark(#16181c,#e9eaec);--mute:light-dark(#5b6068,#9aa0a8);
 --water:light-dark(#cfdde6,#0d1a24);--land:light-dark(#fbfaf6,#1d2126);--edge:light-dark(#b7b4aa,#3b4148);--adm:light-dark(#d8d4c8,#2d3238);--line:light-dark(#dedbd2,#2a2e34);
---A:light-dark(#0b3fae,#6ea8ff);--B:light-dark(#2f7de1,#3f86f0);--C:light-dark(#e0a100,#f0b92e);--D:light-dark(#e2620b,#f07d2e);--E:light-dark(#a3a19a,#6b6e73)}
+--A:light-dark(#4a1d96,#d4b8ff);--B:light-dark(#3d8ee8,#2f6fd6);--C:light-dark(#e0a100,#f0b92e);--D:light-dark(#e2620b,#f07d2e);--E:light-dark(#a3a19a,#6b6e73)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
@@ -63,13 +63,14 @@ const probe=document.createElement('i');probe.style.display='none';document.body
 const css=n=>{probe.style.color=`var(${n})`;return getComputedStyle(probe).color};
 const US={AK:'Alaska',AL:'Alabama',AR:'Arkansas',AZ:'Arizona',CA:'California',CO:'Colorado',CT:'Connecticut',DC:'District of Columbia',DE:'Delaware',FL:'Florida',GA:'Georgia',HI:'Hawaii',IA:'Iowa',ID:'Idaho',IL:'Illinois',IN:'Indiana',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',MA:'Massachusetts',MD:'Maryland',ME:'Maine',MI:'Michigan',MN:'Minnesota',MO:'Missouri',MS:'Mississippi',MT:'Montana',NC:'North Carolina',ND:'North Dakota',NE:'Nebraska',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NV:'Nevada',NY:'New York',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VA:'Virginia',VT:'Vermont',WA:'Washington',WI:'Wisconsin',WV:'West Virginia',WY:'Wyoming'};
 const C=[
- {k:'US',name:'United States',sub:'All 50 states and DC. Volumes FHWA HPMS, patterns FHWA TMAS.',col:'#2f6fd6',view:[[24,-125],[49.5,-66]],m:r=>r in US},
- {k:'CAN-QC',name:'Canada',sub:'Quebec only. MTMD counts. No open data with locations for other provinces yet.',col:'#d9332b',view:[[45,-79.8],[49,-64]],m:r=>r==='CAN-QC'},
+ {k:'US',name:'United States',sub:'All 50 states and DC. Volumes FHWA HPMS, patterns FHWA TMAS. No grade A yet: hourly patterns are statewide averages, not from a counter on that road.',col:'#2f6fd6',view:[[24,-125],[49.5,-66]],m:r=>r in US},
+ {k:'CAN-QC',name:'Canada',sub:'Quebec from MTMD counts. Every other province with divided highways is estimated by the flow model (grade D) with Quebec\'s hourly patterns.',col:'#d9332b',view:[[42,-139],[60,-52]],m:r=>r.startsWith('CAN-')},
  {k:'GB',name:'United Kingdom',sub:'Great Britain motorways and A roads. DfT counts, WebTRIS patterns.',col:'#7a3fb8',view:[[49.9,-6.5],[58.7,1.9]],m:r=>r==='GB'},
  {k:'DEU',name:'Germany',sub:'Autobahn and main B roads. BASt counts.',col:'#e08a00',view:[[47.2,5.8],[55.1,15.1]],m:r=>r==='DEU'},
  {k:'FI',name:'Finland',sub:'Main roads. Digitraffic counts.',col:'#0b8a8a',view:[[59.7,20.5],[66,30.5]],m:r=>r==='FI'},
  {k:'AU-NSW',name:'Australia',sub:'New South Wales only. TfNSW counts.',col:'#c2417a',view:[[-37.6,140.9],[-28.1,153.7]],m:r=>r==='AU-NSW'},
  {k:'NZ',name:'New Zealand',sub:'State highways. NZTA counts, no hourly patterns yet.',col:'#4d7a1a',view:[[-47.4,166],[-34.3,178.7]],m:r=>r==='NZ'}];
+const PROV={'CAN-AB':'Alberta','CAN-BC':'British Columbia','CAN-MB':'Manitoba','CAN-NB':'New Brunswick','CAN-NL':'Newfoundland and Labrador','CAN-NS':'Nova Scotia','CAN-ON':'Ontario','CAN-PE':'Prince Edward Island','CAN-QC':'Quebec','CAN-SK':'Saskatchewan','CAN-YT':'Yukon'};
 const ctry=r=>C.find(c=>c.m(r));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Math.round(n).toLocaleString('en-US');
@@ -83,7 +84,7 @@ function drawBase(B){baseL.forEach(l=>map.removeLayer(l));const s=style();
 function roadColour(seg){return mode==='g'?css('--'+G[seg[1]]):ctry(D.chains[seg[0]][0]).col}
 function wt(){const z=map.getZoom();return z<4?1.1:z<6?1.6:z<8?2.2:3}
 function drawRoads(){layers.forEach(l=>map.removeLayer(l));layers=[];const w=wt();
- for(const seg of D.segs){const f=seg[2],ll=[];for(let i=0;i<f.length;i+=2)ll.push([f[i],f[i+1]]);
+ for(const seg of [...D.segs].sort((a,b)=>b[1]-a[1])){const f=seg[2],ll=[];for(let i=0;i<f.length;i+=2)ll.push([f[i],f[i+1]]);
   const pl=L.polyline(ll,{renderer:rend,color:roadColour(seg),weight:w,opacity:.95,lineCap:'round'});pl._s=seg;pl.on('click',pop);layers.push(pl.addTo(map));}}
 function recolour(){const w=wt();for(const l of layers)l.setStyle({color:roadColour(l._s),weight:w})}
 function pop(e){const seg=e.target._s,c=D.chains[seg[0]],gk=Object.entries(c[5]).map(([g,k])=>g+' '+fmt(k)+' km').join(', ');
@@ -101,7 +102,7 @@ function summary(){const R=D.regions;const t={};let all=0;
  document.getElementById('list').innerHTML=C.map((c,i)=>{const s=t[c.k];return `<div class="c" tabindex="0" data-i="${i}"><h3><span style="color:${c.col}">●</span> ${esc(c.name)}</h3><span class="km">${fmt(s.km)} km</span><div class="bar">${G.split('').map(g=>s.g[g]?`<span style="width:${100*s.g[g]/s.km}%;background:${css('--'+g)}"></span>`:'').join('')}</div><p>${esc(c.sub)}</p></div>`}).join('')+
   `<div class="c" tabindex="0" data-i="-1"><h3>Whole world</h3><span class="km"></span></div>`;
  for(const el of document.querySelectorAll('.c')){const go=()=>{const i=+el.dataset.i;i<0?map.fitBounds([[-45,-130],[66,178]]):map.fitBounds(C[i].view)};el.onclick=go;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}}}
- const rows=Object.entries(R).sort((a,b)=>b[1].km-a[1].km).map(([r,v])=>`<tr><td>${esc(US[r]?US[r]+', USA':ctry(r).name+(r==='CAN-QC'?' (Quebec)':r==='AU-NSW'?' (NSW)':''))}</td><td>${fmt(v.km)}</td><td>${v.chains}</td>${G.split('').map(g=>`<td>${v.gradeKm[g]?fmt(v.gradeKm[g]):''}</td>`).join('')}</tr>`).join('');
+ const rows=Object.entries(R).sort((a,b)=>b[1].km-a[1].km).map(([r,v])=>`<tr><td>${esc(US[r]?US[r]+', USA':ctry(r).name+(PROV[r]?' ('+PROV[r]+')':r==='AU-NSW'?' (NSW)':''))}</td><td>${fmt(v.km)}</td><td>${v.chains}</td>${G.split('').map(g=>`<td>${v.gradeKm[g]?fmt(v.gradeKm[g]):''}</td>`).join('')}</tr>`).join('');
  document.getElementById('tbl').innerHTML=`<tr><th>Region</th><th>km</th><th>Roads</th>${G.split('').map(g=>`<th>${g} km</th>`).join('')}</tr>`+rows;}
 async function getJSON(u,lab){const r=await fetch(u);const rd=r.body.getReader();let n=0,ch=[];for(;;){const {done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;load.textContent=`Loading ${lab}… ${(n/1e6).toFixed(1)} MB`}
  return JSON.parse(new TextDecoder().decode(await new Blob(ch).arrayBuffer()));}
