@@ -382,7 +382,8 @@ local function mobil(ms, d, by)
             elseif rz0 and rz0.kind == 'on' and nl == 0 then
               bias = -v.courtesy
             else
-              bias = nl < cur and v.keepRight or -v.keepRight
+              local kr = d.keepRight or v.keepRight                            -- (a driver's own: tdscompat)
+              bias = nl < cur and kr or -kr
             end
           end
           -- issue #71 (player: "stuck behind a slow heavy hauler, no overtaking"): following a slower car at a steady
@@ -402,7 +403,7 @@ local function mobil(ms, d, by)
               end
             end
           end
-          local gain = aNew - aCur + v.politeness * (aNFnew - aNF + dOF) + bias - v.lcThreshold
+          local gain = aNew - aCur + (d.politeness or v.politeness) * (aNFnew - aNF + dOF) + bias - v.lcThreshold
             - ((d.v > 18 and cur ~= -1) and v.passThreshold or 0)
           if gain > bestGain then bestGain, best = gain, nl end
         end
