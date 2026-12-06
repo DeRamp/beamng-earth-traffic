@@ -484,18 +484,28 @@ function S.z_lod0_runs_on_fake_engine()
   -- the case the game showed (45 % same config at pool 17, 2026-12-02). Pool 24 + load-aware pick: about 85 %.
   local n0, s0 = real.stats.nearSwaps or 0, real.stats.nearSame or 0
   E.player.vel = vec3(0, 0, 0)
-  for f = 1, 60 * 240 do step(60 * 150 + f) end
+  -- 4 min, then a minute at a time up to 8 min until there are enough swaps for the share below to mean something.
+  -- (2026-12-06: in 4 min the count swings 6-20 between runs on the same code (pairs() order in the fake engine), and
+  -- the slower CI runner fell under the bar on PR 114 and on its base; the bar itself is unchanged)
+  local fr = 60 * 150
+  for _ = 1, 60 * 240 do fr = fr + 1; step(fr) end
   local nS, sS = (real.stats.nearSwaps or 0) - n0, (real.stats.nearSame or 0) - s0
+  local mins = 4
+  while nS <= 10 and mins < 8 do
+    for _ = 1, 60 * 60 do fr = fr + 1; step(fr) end
+    mins = mins + 1
+    nS, sS = (real.stats.nearSwaps or 0) - n0, (real.stats.nearSame or 0) - s0
+  end
   -- 0.8.2: soft body from 4.5 s (was 7 s), so fewer swaps happen in the same 4 min (36 in the run that set this)
-  T.ok(nS > 10, 'swaps from LOD 0 with the player parked: ' .. nS)
+  T.ok(nS > 10, string.format('swaps from LOD 0 with the player parked: %d in %d min', nS, mins))
   -- 2026-12-03: 0.7 -> 0.65. Since the road-graph gap check (navgap) and the 3D stub road lookup more cars are routed
   -- and swapped, and runs land at 68-72 % (19 of 28, 23 of 33): the old bar failed one run in three on noise
   T.ok(sS >= nS * 0.65, string.format('parked: the exact model %d of %d', sS, nS))
-  print(string.format('      parked 4 min: %d swaps from LOD 0, %d the exact model; %d re-picks out of view', nS, sS,
-    nearmodels.stats.relooks))
+  print(string.format('      parked %d min: %d swaps from LOD 0, %d the exact model; %d re-picks out of view', mins, nS,
+    sS, nearmodels.stats.relooks))
   -- switch off: no LOD 0 cars after the next selection
   config.t.nearTier = false
-  for f = 1, 30 do step(60 * 400 + f) end
+  for _ = 1, 30 do fr = fr + 1; step(fr) end
   local n = 0
   for _ in pairs(main.S.nearSet) do n = n + 1 end
   T.eq(n, 0, 'switch off: LOD 1 only')
