@@ -4,9 +4,9 @@
 -- Parts:
 --   tvAll      Earth's trafficvisuals.onMessage as Earth's dispatcher calls it (our wrapper + Earth's own)
 --   tap        our earthroutes.onMessage (the tap's part)
---   tvOrig     Earth's own onMessage (the original our wrapper calls; found by its upvalue name 'origMsg')
 --   tv.<f>     Earth's other trafficvisuals functions (its update etc.)
---   core.<f>   beamngEarth_core's on* hooks
+--   net.<f>    Earth's net module functions (receive / decode), send left alone
+--   core.<f>   beamngEarth_core's on* hooks (the extension system calls cached references: these read 0)
 --   step       mapstream.step (warm-up slices)       build  corridorLoad.buildHere      extend  main.extendRoutes
 --   prepare    mapstream.prepare                     apply  mapstream.apply
 -- Install again after earthRoutes goes on: the onMessage parts are wrapped only once our wrapper exists.
@@ -44,20 +44,7 @@ local cl = package.loaded['hwTraffic/corridorLoad']
 local main = rawget(_G, 'hwTraffic_main')
 
 local ours = er and er.wrapped and er.wrapped() or false
-if type(tv) == 'table' and ours then
-  -- Earth's own onMessage inside our wrapper, by upvalue (debug may be missing: then tvAll - tap is Earth's)
-  if type(tv.onMessage) == 'function' and debug and debug.getupvalue and not X.done.orig then
-    for i = 1, 30 do
-      local n, v = debug.getupvalue(tv.onMessage, i)
-      if not n then break end
-      if n == 'origMsg' and type(v) == 'function' then
-        debug.setupvalue(tv.onMessage, i, timed('tvOrig', v)); X.done.orig = true
-        out.wrapped[#out.wrapped + 1] = 'tvOrig'
-        break
-      end
-    end
-  end
-end
+-- (Earth's own onMessage on its own needs debug.setupvalue, which the harness sandbox refuses: it is tvAll - tap)
 if type(tv) == 'table' then
   local keys = {}
   for k, v in pairs(tv) do
@@ -74,6 +61,15 @@ if type(core) == 'table' then
   end
 end
 if ours then wrapField(er, 'onMessage', 'tap') end
+-- Earth's network module (receiving and decoding the tiles happens before onMessage): every function but send
+local net = package.loaded['beamngEarth/net']
+if type(net) == 'table' then
+  local keys = {}
+  for k, v in pairs(net) do
+    if type(v) == 'function' and type(k) == 'string' and k ~= 'send' and not k:match('^__') then keys[#keys + 1] = k end
+  end
+  for _, k in ipairs(keys) do wrapField(net, k, 'net.' .. k) end
+end
 wrapField(ms, 'step', 'step')
 wrapField(ms, 'prepare', 'prepare')
 wrapField(ms, 'apply', 'apply')

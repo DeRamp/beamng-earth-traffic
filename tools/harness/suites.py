@@ -1548,20 +1548,58 @@ SUITES['diag-routes-ak2-ai'] = {
     'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2', ai=True),
 }
 
+# A data road with Earth's routes on (PR 127, 2026-12-06): earthRoutes must leave I-405 (US data) alone. 4 min of
+# drive-i405 with routes_probe at the end; drive-i405-4min is the same with earthRoutes off, as the control.
+SUITES['drive-i405-routes'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}]
+    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_end'}],
+}
+SUITES['drive-i405-4min'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}]
+    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_end'}],
+}
+
 _COSTSPLIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'costsplit_probe.lua'), encoding='utf-8').read()
 # Frame-cost split while Earth's route tiles stream in (2026-12-06), one launch, about 5 min after the load:
 #   1. parked baseline, earthRoutes OFF (Earth's lights off on our highway, earthLights 'ours'): does Earth's
-#      pendingPoints grow without our request? routes_probe every 10 s for 2 min, perf on, harness timers on.
+#      pendingPoints grow without our request? routes_probe every 10 s for 30 s, perf on, harness timers on
+#      (run 20261206_130943, 2 min: pendingPoints stayed 0, Earth requested nothing).
 #   2. earthRoutes ON, timers again (now with tap / Earth's own onMessage), autopilot on AK-2 for 3 min.
 # perf.jsonl lines carry x = { part = ms } from costsplit_probe.lua; the mod's code is not changed.
+# the same drive with earthRoutes OFF and the harness timers on: the frame cost of driving AK-2 without the routes
+# (is the p95 while tiles stream in the routes' or the drive's?)
+SUITES['diag-routes-ak2-off'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtCost', nil) return true", 'timeout': 30}] + routes_steps('ak2off', n=18),
+}
+
+_EXTEND = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'extend_probe.lua'), encoding='utf-8').read()
+# Why B is not carried on along the routes (2026-12-06, runs 130407 / 131400: A grew to 5.6 km, B stayed 2.2 km and
+# the next grow could not pair B): the AK-2 autopilot drive, extend_probe.lua + routes_probe.lua every 15 s.
+SUITES['diag-extend-ak2'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
+        {'do': 'freeze', 'on': False}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True},
+    ] + [x for k in range(1, 13) for x in ({'sleep': 15},
+                                          {'do': 'lua', 'code': _EXTEND, 'timeout': 60, 'save': f'extend_s{k:02d}'},
+                                          {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_s{k:02d}'})] + [
+        {'do': 'autopilot', 'on': False}, {'mark': 'end'},
+    ],
+}
+
 SUITES['diag-routes-ak2-cost'] = {
     'earth': True,
     'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
         {'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
         {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_off'},
         {'do': 'perf', 'on': True}, {'mark': 'parked_off'},
-    ] + [x for k in range(13) for x in ([{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_off_s{k:02d}'}]
-                                         + ([{'sleep': 10}] if k < 12 else []))] + [
+    ] + [x for k in range(4) for x in ([{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_off_s{k:02d}'}]
+                                        + ([{'sleep': 10}] if k < 3 else []))] + [
         {'do': 'config', 't': {'earthRoutes': True}}, {'mark': 'routes_on'},
         {'sleep': 2.5},
         {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_on'},
