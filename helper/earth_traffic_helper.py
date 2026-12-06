@@ -205,7 +205,9 @@ p/SgguMh1YQdc4acLa/KNJvxn7kjNuK8YAOdgLOaVsjh4rsUecrNIdSUtUlD
 _CLEAN = [
     (re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s\"']+", re.I), r"\1<user>"),
     (re.compile(r"(/(?:home|Users)/)[^/\s\"']+"), r"\1<user>"),
-    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
+    # (only from the start of a run of name characters: from every position of a long run, e.g. a base64 blob in a
+    # log, the search took seconds per 10 KB and minutes for a whole log: issue #80, the second report "hung")
+    (re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
     # (an IPv4 address; not a version number: one starting with 0 such as BeamNG's 0.40.6.0, or right after a letter
     # or dot, as scrub.lua does in the game)
     (re.compile(r"(?<![\w.])(?!0\.)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d)"), "<ip>"),
