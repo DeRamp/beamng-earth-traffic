@@ -1505,3 +1505,9 @@ SUITES['diag-reach-i405'] = {
     'earth': True,
     'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + reach_steps('i405'),
 }
+# The quick version (Aidan 2026-12-06: "this could be a quick test"): AK-2 only, no traffic warm-up wait, 30 s measuring
+# only, then 60 s with the routes requested. One Earth launch plus about 2 minutes of driving.
+SUITES['diag-reach-quick'] = {
+    'earth': True,
+    'steps': earth_start(**AK2_FAIRBANKS) + reach_steps('ak2q', base=3, asked=6),
+}

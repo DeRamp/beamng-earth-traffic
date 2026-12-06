@@ -162,7 +162,7 @@ AREA_SUITES = {
     'road': ['audit-i90', 'audit-i405', 'audit-i40-abq', 'audit-i40-hops', 'gap-i90', 'structures', 'bridge-ramps',
              'drive-ut-i80', 'drive-ut-i215', 'drive-i5-lanes', 'lanes-i405', 'lanes-ut-i80', 'lanes-i5',
              'diag-ut-edges', 'diag-i405-edges', 'grade-swaps', 'diag-ramps-i405', 'diag-ramps-ut-i80',
-             'diag-lanefix-ut-i80', 'diag-reach-ak2', 'diag-reach-i405'],
+             'diag-lanefix-ut-i80', 'diag-reach-ak2', 'diag-reach-i405', 'diag-reach-quick'],
     'data': ['load-i405', 'first-load', 'teleport-sweep', 'beside-road', 'drive-i90', 'long-i405', 'i405-reload',
              'drive-ut-i80', 'i405-nightly'],
     'world': ['world-traffic', 'beside-road'],
