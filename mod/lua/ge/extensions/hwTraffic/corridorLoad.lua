@@ -328,6 +328,56 @@ M.FAST_MS = 22.2          -- m/s (80 km/h, 50 mph)
 -- 55 mph, France's two-lane roads 80 km/h); 60 mph US highways, 100 km/h roads (NZ, AU, Germany's Bundesstrassen)
 -- and US trunks (rural default 65 mph) count.
 M.FAST_TWO_WAY_MS = 26.4  -- m/s (95 km/h, 59 mph)
+-- A two-way road the map calls a national route (OSM highway=trunk, or motorway) counts from 70 km/h (Aidan
+-- 2026-12-06, "a better indicator than speed limit"): the Trans-Canada across northern Ontario (17/11), the Yellowhead
+-- through Jasper and the Trans-Canada over Rogers Pass are posted 90 km/h by law (Ontario's and PEI's two-lane cap, the
+-- national parks), yet they are the main road. The class says how important a road is; the limit only says where it
+-- is. Minor roads (primary and below) still need FAST_TWO_WAY_MS. 70 km/h keeps trunk roads through towns out.
+M.MAJOR_TWO_WAY_MS = 19.4 -- m/s (70 km/h)
+M.MAJOR_CLASSES = { motorway = true, trunk = true }
+local CLASS_KEYS = { 'roadClass', 'class', 'highway' }
+local KNOWN_CLASSES = { motorway = true, trunk = true, primary = true, secondary = true, tertiary = true,
+  unclassified = true, residential = true, service = true, motorway_link = true, trunk_link = true,
+  primary_link = true, secondary_link = true, tertiary_link = true, living_street = true, track = true }
+-- Other places the road's class can come from (game x, y, unit heading hx, hy -> class or nil), tried in order when
+-- the link itself has none: registered by modules that read BeamNG.Earth's own road data.
+M.classSources = {}
+
+-- BeamNG.Earth's own class of the road nearest the player. Earth's game road graph has no class per link (its
+-- drivability is 1.0 for motorway, trunk, primary and secondary alike), but the raw graph its server sends keeps one
+-- traffic profile for the road nearest the graph's centre, the player: graph().trafficProfile = { roadClass, divided,
+-- carriageway } (BeamNG.Earth 1.10/1.11 beamngEarth/navgraph; internal, so every step is guarded). It must agree on
+-- divided vs two-way with the link under the player, else it is about another road (a junction) and is not used.
+function M.earthProfileClass(l)
+  local ng = rawget(_G, 'beamngEarth_navgraph') or package.loaded['beamngEarth/navgraph']
+  if type(ng) ~= 'table' or type(ng.graph) ~= 'function' then return nil end
+  local ok, g = pcall(ng.graph)
+  local tp = ok and type(g) == 'table' and g.trafficProfile
+  if type(tp) ~= 'table' or type(tp.roadClass) ~= 'string' then return nil end
+  if tp.divided ~= nil and l and (tp.divided and true or false) ~= (l.oneWay and true or false) then return nil end
+  return tp.roadClass
+end
+
+-- The road class (OSM highway value) of the link (n1 -> n2) under the player, or nil when nothing says.
+function M.roadClass(m, l, n1, n2)
+  for _, k in ipairs(CLASS_KEYS) do
+    local v = l and l[k]
+    if type(v) == 'string' and KNOWN_CLASSES[v] then return v end
+  end
+  local ep = M.earthProfileClass(l)
+  if ep and KNOWN_CLASSES[ep] then return ep end
+  local a, b = m and m.nodes and m.nodes[n1], m and m.nodes and m.nodes[n2]
+  if not (a and b and a.pos and b.pos) then return nil end
+  local x, y = (a.pos.x + b.pos.x) / 2, (a.pos.y + b.pos.y) / 2
+  local hx, hy = b.pos.x - a.pos.x, b.pos.y - a.pos.y
+  local hl = math.sqrt(hx * hx + hy * hy)
+  if hl <= 0 then return nil end
+  for _, f in ipairs(M.classSources) do
+    local ok, c = pcall(f, x, y, hx / hl, hy / hl)
+    if ok and type(c) == 'string' and KNOWN_CLASSES[c] then return c end
+  end
+  return nil
+end
 M.FAST_NEAR_M = 30        -- the player within this of the road (on the shoulder counts)
 M.NEAR_DATA_M = 60        -- a data road farther than this from the player is another road (loadUS notNear)
 -- A link's legal limit (m/s). BeamNG.Earth's link.speedLimit is what its AI drives: the posted limit lowered for a
@@ -358,11 +408,14 @@ function M.fastRoadHere()
   local lanes, back = linkLanes(l, a, m.nodes[b] and m.nodes[b].radius)
   if not l.oneWay then
     -- an undivided highway (Aidan 2026-12-06: rural Alaska, NZ SH1): faster than FAST_TWO_WAY_MS, a lane each way
-    if sp < M.FAST_TWO_WAY_MS then
-      return false, string.format('a two-way road under %.0f km/h (%.0f km/h)', M.FAST_TWO_WAY_MS * 3.6, sp * 3.6)
+    local cls = M.roadClass(m, l, n1, n2)
+    local major = cls and M.MAJOR_CLASSES[cls]
+    local need = major and M.MAJOR_TWO_WAY_MS or M.FAST_TWO_WAY_MS
+    if sp < need then
+      return false, string.format('a two-way %s under %.0f km/h (%.0f km/h)', cls or 'road', need * 3.6, sp * 3.6)
     end
     if lanes < 1 or (back or 0) < 1 then return false, 'a two-way road without a lane each way' end
-    return true, string.format('two-way, %d+%d lanes at %.0f km/h', lanes, back, sp * 3.6)
+    return true, string.format('two-way %s, %d+%d lanes at %.0f km/h', cls or 'road', lanes, back, sp * 3.6)
   end
   if sp < M.FAST_MS then return false, string.format('a slow road (%.0f km/h)', sp * 3.6) end
   if lanes < 2 then return false, 'one lane (a ramp?)' end

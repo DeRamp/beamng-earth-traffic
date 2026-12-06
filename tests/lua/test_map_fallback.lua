@@ -62,9 +62,14 @@ local function cleanup(main)
   require('hwTraffic/config').t.mapFallback = true
   setSpeed(29)
   for _, nd in pairs(map.getMap().nodes) do
-    for _, l in pairs(nd.links) do if l.wasOneWay ~= nil then l.oneWay, l.wasOneWay = l.wasOneWay, nil end end
+    for _, l in pairs(nd.links) do
+      if l.wasOneWay ~= nil then l.oneWay, l.wasOneWay = l.wasOneWay, nil end
+      l.roadClass = nil
+    end
   end
+  require('hwTraffic/corridorLoad').classSources = {}
   rawset(_G, 'beamngEarth_api', nil)
+  rawset(_G, 'beamngEarth_navgraph', nil)
 end
 
 -- data installed (the US fixture) but the player on a highway far from any of it, as in Ontario
@@ -324,6 +329,54 @@ function S.fast_two_way_highway()
       T.eq(main.S.cor.cways.A.spec.demand.tier, 4, 'estimated volume')
     end
   end
+  cleanup(main)
+end
+
+-- Aidan 2026-12-06 ("a better indicator than speed limit"): a two-way trunk road (the Trans-Canada across northern
+-- Ontario, the Yellowhead through Jasper: posted 90 km/h) gets traffic from 70 km/h; a primary road still needs 95,
+-- and a trunk road through town (60 km/h) gets nothing. The class comes from the link, else a registered source.
+function S.trunk_two_way_by_class()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  local cases = {
+    { 90, 'trunk', 'link', true }, { 90, 'trunk', 'source', true }, { 75, 'motorway', 'link', true },
+    { 90, 'primary', 'link', false }, { 90, nil, nil, false }, { 60, 'trunk', 'link', false },
+    { 100, 'primary', 'link', true }, { 90, 'bogus', 'link', false },
+    { 90, 'trunk', 'earth', true }, { 90, 'primary', 'earth', false }, { 90, 'trunk', 'earth-divided', false },
+  }
+  for _, c in ipairs(cases) do
+    cleanup(main)
+    setSpeed(c[1] / 3.6)
+    for _, nd in pairs(map.getMap().nodes) do
+      for _, l in pairs(nd.links) do
+        if l.wasOneWay == nil then l.wasOneWay, l.oneWay = l.oneWay, false end
+        if c[3] == 'link' then l.roadClass = c[2] end
+      end
+    end
+    if c[3] == 'source' then corridorLoad.classSources = { function() return c[2] end } end
+    if c[3] == 'earth' or c[3] == 'earth-divided' then
+      -- BeamNG.Earth's raw graph: one traffic profile for the road nearest the player (a divided one is another road)
+      local tp = { roadClass = c[2], divided = c[3] == 'earth-divided', carriageway = 'both' }
+      rawset(_G, 'beamngEarth_navgraph', { graph = function() return { trafficProfile = tp } end })
+    end
+    earth(E, 49.8, -93.3)
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+    local ok, why = corridorLoad.fastRoadHere()
+    T.eq(ok, c[4], string.format('%d km/h %s (%s): %s', c[1], tostring(c[2]), tostring(c[3]), tostring(why)))
+  end
+  -- and it loads end to end
+  cleanup(main)
+  setSpeed(90 / 3.6)
+  for _, nd in pairs(map.getMap().nodes) do
+    for _, l in pairs(nd.links) do l.wasOneWay, l.oneWay, l.roadClass = l.oneWay, false, 'trunk' end
+  end
+  earth(E, 49.8, -93.3)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+  run(E, main, 8)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor.auto == 'map', '90 km/h trunk loads: ' .. tostring(main.S.mapWhyLogged))
   cleanup(main)
 end
 
