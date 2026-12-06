@@ -98,7 +98,7 @@ if MODE == 'install' then
         if g.car and not g.carIds[g.car] then g.carN = (g.carN or 0) + 1; g.carIds[g.car] = g.carN end
       end
       local car = g.car
-      local C = main.clockState and main.clockState() or {}
+      local C = main.clockState and main.clockState() or {}   -- (the lag fit before 2026-12-06 fix; else empty)
       g.n = g.n + 1
       g.rows[g.n] = { g.phase, now(), g.updDt or -1, g.prDt or -1, S.drawAlpha or S.W.alpha or -1,
         S.W.accMicro or -1, S.W.steps and S.W.steps.micro or -1, C.lag or -1,

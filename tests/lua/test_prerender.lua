@@ -1,8 +1,8 @@
 -- Model cars posed after physics, on the player's clock (owner 2026-12-06, 0.11.0+pr86 drive: "the cars still dont
 -- move smooth ... its like they are running at a lower FPS than the rest of the game").
--- The engine's frame order is not known offline, so each check runs both ways: physics moving the cars by this
--- frame's dtSim (in step with onUpdate) and by the last frame's (a frame behind). The fix must be smooth in both;
--- the 0.11.0 clock is the control that must show the stutter in the second.
+-- The engine's frame order was measured in game (harness suite frames-i405, 2026-12-06): onUpdate's dtSim is the
+-- frame before's physics time, onPreRender's is this frame's (the one the player's car moved by). The 0.11.0 clock
+-- is the control that must show the stutter.
 local S = {}
 
 -- uneven frames like the owner's capture (33 / 67 / 100 ms mixed with 16 ms)
@@ -16,10 +16,10 @@ local function frameTimes(n)
   return out
 end
 
--- a model car and the player both at 30 m/s along +y; returns the worst frame-to-frame change of the drawn gap (after
--- the clock has had 5 s to find the engine's order) and the lag it chose.
--- stale: his car's position as read back lags every other frame (87c drive: the read wobbles, the drawn car does not)
-local function relativeJitter(playerClock, behind, stale)
+-- a model car and the player both at 30 m/s along +y, in BeamNG's measured frame order (frames-i405, 2026-12-06):
+-- onUpdate gets the LAST frame's physics time, physics moves him by this frame's, onPreRender gets this frame's.
+-- Returns the worst frame-to-frame change of the drawn gap between the car and him.
+local function relativeJitter(playerClock)
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
   local main = require('hwTraffic/main')
@@ -34,63 +34,46 @@ local function relativeJitter(playerClock, behind, stale)
   local v = 30
   local car = { s = 120, sPrev = 120 - v * mdt, v = v, vPrev = v, lat = 0, latPrev = 0, latV = 0, latVPrev = 0, len = 4 }
   local W = { t = 0, accMicro = 0 }
-  local saved = { W = main.S.W, clock = main.S.clock, player = E.player }
-  main.S.W, main.S.clock = W, nil
-  -- the player starts level with the car's drawn spot at alpha 0
+  local saved = { W = main.S.W, player = E.player }
+  main.S.W = W
   E.player = E.newVehicle(vec3(0, 0, 0), vec3(0, 1, 0), v)
-  local readPos = vec3(0, 0, 0)
-  E.player.getPosition = function() return vec3(readPos) end
   local dts = frameTimes(900)
-  local prevDt = dts[1]
+  local lastPhys = dts[1]
   local worst, last = 0, nil
   for k = 1, #dts do
-    local dt = dts[k]
+    local phys = dts[k]                    -- this frame's physics time
+    local upd = lastPhys                   -- what onUpdate is given: the frame before's
     -- onUpdate: the model steps (constant speed car)
-    W.t = W.t + dt
-    W.accMicro = W.accMicro + dt
+    W.t = W.t + upd
+    W.accMicro = W.accMicro + upd
     while W.accMicro >= mdt do
       W.accMicro = W.accMicro - mdt
       micro.advance(car)
       car.s = car.s + v * mdt
     end
     W.alpha = math.min(1, W.accMicro / mdt)
-    -- physics: the player's car moves by this frame's time, or by the last frame's (a frame behind)
-    local pdt = behind and prevDt or dt
-    E.player.pos = E.player.pos + E.player.vel * pdt
-    if not (stale and k % 2 == 0) then readPos = vec3(E.player.pos) end
-    prevDt = dt
-    -- onPreRender: where the car is drawn against where he is
-    local a = playerClock and main.drawClock(dt) or W.alpha
+    -- physics
+    E.player.pos = E.player.pos + E.player.vel * phys
+    lastPhys = phys
+    -- onPreRender(dtSim = this frame's physics time): where the car is drawn against where he is
+    local a = playerClock and main.drawClock(phys) or W.alpha
     local _, y = micro.pose(ms, car, a)
     local gap = y - E.player.pos.y
-    if last and k > 300 then worst = math.max(worst, math.abs(gap - last)) end
+    if last and k > 10 then worst = math.max(worst, math.abs(gap - last)) end
     last = gap
   end
-  local lag = main.S.clock and main.S.clock.lag
-  main.S.W, main.S.clock, E.player = saved.W, saved.clock, saved.player
+  main.S.W, E.player = saved.W, saved.player
   config.t.playerClock, config.v.microHz = wasPC, wasHz
-  return worst, lag
+  return worst
 end
 
 function S.cars_keep_their_gap_to_the_player_on_uneven_frames()
-  local offBehind = relativeJitter(false, true)
-  local onBehind, lagBehind = relativeJitter(true, true)
-  local offStep = relativeJitter(false, false)
-  local onStep, lagStep = relativeJitter(true, false)
-  local onStale, lagStale = relativeJitter(true, false, true)
-  print(string.format('      worst gap change a frame: physics a frame behind old %.3f m, new %.3f m (lag %s); in step old %.3f, ' ..
-    'new %.3f (lag %s); in step with a wobbly read %.3f (lag %s)', offBehind, onBehind, tostring(lagBehind), offStep, onStep,
-    tostring(lagStep), onStale, tostring(lagStale)))
-  -- control: the model's own clock against a frame-behind player jumps by 30 m/s x (100 - 16 ms) = 2.5 m
-  T.ok(offBehind > 1.0, string.format('control: old clock jumps %.3f m against him', offBehind))
-  T.eq(lagBehind, 1, 'finds the frame-behind order')
-  T.ok(onBehind < 0.01, string.format('player clock, physics a frame behind: %.3f m', onBehind))
-  T.eq(lagStep, 0, 'in step: no lag')
-  T.ok(onStep < 0.01, string.format('player clock, physics in step: %.3f m', onStep))
-  T.ok(offStep < 0.01, string.format('in step the old clock was fine too: %.3f m', offStep))
-  -- 87c: a read that lags every other frame must not move the cars
-  T.eq(lagStale, 0, 'a wobbly read keeps lag 0')
-  T.ok(onStale < 0.01, string.format('wobbly read: %.3f m', onStale))
+  local old = relativeJitter(false)
+  local new = relativeJitter(true)
+  print(string.format('      worst gap change a frame: model clock %.3f m, player clock %.3f m', old, new))
+  -- control: the model's clock moves the car by last frame's time, him by this frame's: 30 m/s x (100 - 16 ms) = 2.5 m
+  T.ok(old > 1.0, string.format('control: model clock jumps %.3f m against him', old))
+  T.ok(new < 0.01, string.format('player clock: %.3f m', new))
 end
 
 -- the pose carries on past either end of a step at that end's own speed: no hold, no jump
@@ -134,9 +117,9 @@ function S.z_drawn_in_prerender_and_without_it()
     E.frame = f
     local dt = dts[f]
     if f == 30 then T.ok(main.buildHere(8000, 3000), 'corridor built') end
-    main.onUpdate(dt, dt, dt)
-    -- physics a frame behind (the harder case), then the frame is drawn
-    for _, v in pairs(E.vehicles) do if v.active then v.pos = v.pos + v.vel * prevDt end end
+    -- the measured order: onUpdate gets the frame before's time, physics and onPreRender this frame's
+    main.onUpdate(prevDt, prevDt, prevDt)
+    for _, v in pairs(E.vehicles) do if v.active then v.pos = v.pos + v.vel * dt end end
     prevDt = dt
     local pre = f < 60 * 45
     if pre then main.onPreRender(dt, dt, dt) end

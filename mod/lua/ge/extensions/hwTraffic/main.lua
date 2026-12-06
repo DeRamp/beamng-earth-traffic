@@ -793,89 +793,25 @@ function M.drawModels(cam, dt)
 end
 
 -- ------------------------------------------------------------------ the drawn clock (0.11.x)
--- Owner 2026-12-06 (0.11.0+pr86 drive): "the cars still dont move smooth ... its like they are running at a lower
--- FPS than the rest of the game". The model cars were posed in onUpdate, before the game's physics for the frame, at
--- the model's time (the sum of dtSim). If the player's car is drawn at the physics time of another frame's dtSim (a
--- physics frame behind or ahead of onUpdate's dt), every model car moves against him by its speed x the difference
--- of the two frames' dt: on uneven frames, a stutter the scenery does not have. Now:
---   * the cars are posed in onPreRender (after physics, just before the frame is drawn), when the engine calls it
---     (else in onUpdate as before);
---   * at the time of the player's car, found by which frame's dtSim his car's movement matches: lag L = 0 (this
---     frame's), 1 or 2 frames back. The drawn time is the model's time less the dtSim of the last L frames: built
---     only from dtSim, so it is exactly as smooth as the frames themselves.
--- 87c drive (owner 2026-12-06, "the car still isn't smooth", phone video): the first version moved the drawn time by
--- his measured movement every frame. His car's position read back in onPreRender is not always this frame's: the
--- read time wobbled by about a frame, and the cars beside him jumped back and forth ~0.3 m every frame or two
--- (125 fps, 30 m/s). Measuring is now only used, over many frames, to choose L; a frame's own reading never moves a car.
+-- Owner 2026-12-06: "the cars still dont move smooth ... like they are running at a lower FPS" and, after two
+-- guesses, "cars still shake ... research this problem deeply". Measured in game (harness suite frames-i405,
+-- tools/harness/frames_probe.lua, 2026-12-06): each frame runs onUpdate(dtSim) -> physics -> onPreRender(dtSim), and
+-- the physics moves the player's car (so the camera) by onPreRender's dtSim, which is the NEXT onUpdate's dtSim
+-- (player's move matched it to 0.03 ms rms over ~800 frames; onUpdate's own dtSim was 1-1.5 ms off). onUpdate's dtSim
+-- is the time of the frame BEFORE. The model, stepped in onUpdate, so moved by last frame's time while he moved by this
+-- frame's: on uneven frames (14, 19, 23 ms ...) the cars beside him were drawn a few cm to 0.3 m back and forth.
+-- The cars are now drawn in onPreRender at the model's time plus this frame's dtSim: frame to frame the drawn time moves
+-- by exactly the time physics moved him. (Without onPreRender the frame's time is not known yet: drawn as 0.11.0.)
 -- config.t.drawPreRender / config.t.playerClock off: as 0.11.0.
-M.CLOCK_V_MIN = 3.0
-M.CLOCK_LAGS = 3            -- L = 0, 1, 2
-M.CLOCK_DECAY = 0.995       -- per sample: the fit forgets over a few hundred frames (a few seconds)
-M.CLOCK_MIN_N = 120         -- samples before a lag other than 0 is used
-M.CLOCK_SWITCH = 0.6        -- another lag is taken when its error is under this share of the current one's
-local function clockState()
-  local C = S.clock
-  if not C then
-    C = { dts = {}, err = {}, n = 0, lag = 0 }
-    for L = 0, M.CLOCK_LAGS - 1 do C.err[L] = 0 end
-    S.clock = C
-  end
-  return C
-end
-M.clockState = clockState
+M.CLOCK_LEAD_MAX = 0.1      -- s: a longer frame (a hitch) is not carried past the step
 
 function M.drawClock(dtSim)
   local W = S.W
   if not W then return nil end
-  local C = clockState()
-  dtSim = dtSim or 0
-  -- the last few frames' dtSim, newest first
-  if dtSim > 0 then
-    table.insert(C.dts, 1, dtSim)
-    for k = M.CLOCK_LAGS + 2, #C.dts do C.dts[k] = nil end
-  end
-  local pveh = world.playerVehicle()
-  if pveh and dtSim > 0 then
-    local ok, p, v = pcall(function() return pveh:getPosition(), pveh:getVelocity() end)
-    if ok and p and v then
-      local sp = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-      local vid = pveh:getID()
-      if C.vid == vid and sp > M.CLOCK_V_MIN and (C.sp or 0) > M.CLOCK_V_MIN and #C.dts >= M.CLOCK_LAGS then
-        local d = math.sqrt((p.x - C.x) ^ 2 + (p.y - C.y) ^ 2 + (p.z - C.z) ^ 2)
-        local obs = d / ((sp + C.sp) / 2)
-        if obs < 0.25 then          -- (a teleport or a reset is no measure)
-          for L = 0, M.CLOCK_LAGS - 1 do
-            local e = obs - C.dts[L + 1]
-            C.err[L] = C.err[L] * M.CLOCK_DECAY + e * e
-          end
-          C.n = C.n + 1
-          -- switch only when another lag fits clearly better, and to lag 0 by default
-          if C.n >= M.CLOCK_MIN_N then
-            local best = C.lag
-            for L = 0, M.CLOCK_LAGS - 1 do
-              if C.err[L] < C.err[best] * M.CLOCK_SWITCH then best = L end
-            end
-            if best ~= C.lag then
-              diag.event('drawClock', { lag = best, was = C.lag, err0 = C.err[0], err1 = C.err[1], err2 = C.err[2] })
-              diag.log('I', 'puppets', 'model cars drawn %d frame(s) behind the model: the player car moves by that frame\'s time', best)
-              C.lag = best
-            end
-          end
-        end
-      end
-      C.vid, C.x, C.y, C.z, C.sp = vid, p.x, p.y, p.z, sp
-    end
-  end
-  local lag = config.t.playerClock and C.lag or 0
-  local back = 0
-  for k = 1, lag do back = back + (C.dts[k] or 0) end
-  back = back * (config.v.timeScale or 1)
-  -- where that time falls between the last two model steps; before the last step it is carried back from the step's
-  -- start speed (micro.pose), never held still
+  local lead = math.min(M.CLOCK_LEAD_MAX, math.max(0, dtSim or 0)) * (config.v.timeScale or 1)
+  -- past the last model step the pose carries on at the step's end speed (micro.pose), never held still
   local mdt = 1 / config.v.microHz
-  local a = (W.accMicro - back) / mdt
-  if a < -0.5 then a = -0.5 elseif a > 1 then a = 1 end
-  return a
+  return (W.accMicro + lead) / mdt
 end
 
 function M.onPreRender(dtReal, dtSim, dtRaw)

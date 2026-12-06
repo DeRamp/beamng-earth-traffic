@@ -827,7 +827,7 @@ function M.pose(ms, d, alpha)
   local a = alpha
   local mdt = 1 / config.v.microHz
   local ds = d.s - d.sPrev
-  -- outside the step (main.drawClock: the player's time a little before this step or after it): carried on from the
+  -- outside the step (main.drawClock: this frame's physics time can fall past this step's end): carried on from the
   -- step's start or end at the speed it had there, so the motion stays continuous
   local ext = 0
   if a < 0 then ext, a = a, 0 elseif a > 1 then ext, a = a - 1, 1 end
