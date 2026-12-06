@@ -252,8 +252,17 @@ local function accIn(ms, d, lane, s, v, by, anticipate)
     end
   end
   -- yield: a car that should be real but has no slot keeps clear of the player
-  if d.yieldTo then
-    local p = d.yieldTo
+  -- #97 (owner, I-405 Bellevue: stopped in a through lane, "cars aren't driving around me"): the yield held a car in
+  -- the NEXT lane behind the stopped player as if he were in its own lane. One that could not be swapped (a gap in the
+  -- game's road graph) stood there for good, and its whole lane queued behind it. A player standing still (under
+  -- YIELD_STILL_MS) holds back only a car whose path his body covers; the others drive past him.
+  local yp = d.yieldTo
+  if yp and (yp.v or 0) < M.YIELD_STILL_MS and yp.lat and d.lat
+    and math.abs((d.lat or 0) - yp.lat) > ((d.width or 1.9) + (yp.width or 1.9)) / 2 + M.YIELD_SIDE_M then
+    yp = nil
+  end
+  if yp then
+    local p = yp
     if p.s > s then
       local g = p.s - p.len - s - config.v.contactGap_m * 0.5
       acc = min(acc, idm(d, v, max(g, 0.5), p.v, v0))
@@ -796,6 +805,8 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   d.lane = lane
 end
 M.SHOULDER_U = 0.3
+M.YIELD_STILL_MS = 1.0       -- a player slower than this is standing: only the cars he is in the way of yield (#97)
+M.YIELD_SIDE_M = 0.6         -- side clearance (m) past both half widths at which a car's path misses his body
 
 -- add / remove a pinned car (player or real) to this carriageway's model
 function M.addPinned(ms, d)
