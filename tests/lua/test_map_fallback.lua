@@ -702,6 +702,7 @@ function S.estimated_road_runs_on_along_earths_routes()
       return { lat = lat, lon = lon, alt = p.z, heading = 0, camera = false, anchorLat = LAT, anchorLon = LONG }
     end,
   })
+  local routesWas = config.t.earthRoutes
   config.t.earthRoutes = true
   main.onExtensionLoaded()
   -- Earth's tiles: northbound at x = 0 and southbound at x = -25 (their direction lines), y -5 to +25 km, 1 km pieces
@@ -738,7 +739,7 @@ function S.estimated_road_runs_on_along_earths_routes()
   end
   cleanup(main)
   routes._reset()
-  config.t.earthRoutes = false
+  config.t.earthRoutes = routesWas
   package.loaded['beamngEarth/trafficvisuals'] = nil
 end
 
