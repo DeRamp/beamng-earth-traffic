@@ -1517,6 +1517,28 @@ SUITES['diag-reach-quick'] = {
 }
 
 
+# PR 127 check (2026-12-06, Aidan "go for it"): AK-2 Fairbanks by day with Earth's distant routes on (earthRoutes;
+# earthRoads and mapGrow left at their defaults). The game's AI drives (traffic mode); routes_probe.lua every 10 s
+# for 4 min: routesSummary, corridor ahead, mapstream.stats, fallback rebuilds, Earth's trafficvisuals status, speed.
+_ROUTES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'routes_probe.lua'), encoding='utf-8').read()
+
+
+def routes_steps(tag, n=24, every=10):
+    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
+             {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_{tag}_s00'},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'},
+             {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100}]
+    for k in range(1, n + 1):
+        steps += [{'sleep': every}, {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_{tag}_s{k:02d}'}]
+    return steps + [{'do': 'drive', 'mode': 'stop'}, {'do': 'perf', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['diag-routes-ak2'] = {
+    'earth': True,
+    # earthRoutes set in memory before the place loads, so the first estimated corridor already asks for the routes
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2'),
+}
+
 # Release smoke test (Aidan 2026-12-06, workflow rules: every release passes it, never skipped; the full suite stays
 # nightly). One Earth launch, about 7 min. Hard gates, each stops the run with an error:
 #   - soft bodies are being driven in BOTH drive modes ('traffic', the default, and our own 'path' routes): at least
