@@ -64,9 +64,20 @@ M.API_VERSION = 1
 M.MIN_T_S = 0.6           -- (cars.lua's floor: no model car tailgates closer than this)
 M.stats = { styled = 0, equipped = 0, unequipped = 0 }
 
+-- Where the API lives: the add-on (trafficDriverStyles), else the same styles built into BeamNG.Earth
+-- (beamngEarth_trafficstyles, Earth's trafficStyles setting; its equip has the stop line and yellow only)
+local function apiHost()
+  local e = ext()
+  if e and type(e.api) == 'table' then return e end
+  local b = rawget(_G, 'beamngEarth_trafficstyles')
+  if type(b) == 'table' and type(b.api) == 'table' then return b end
+  return nil
+end
+M.apiHost = apiHost
+
 -- Their API when their mod is on (nil otherwise)
 function M.api()
-  local e = ext()
+  local e = apiHost()
   local a = e and e.api
   if type(a) ~= 'table' or (tonumber(a.version) or 0) < M.API_VERSION then return nil end
   if type(a.enabled) == 'function' then
@@ -109,7 +120,7 @@ function M.equip(vid, car)
 end
 
 function M.unequip(vid)
-  local e = ext()
+  local e = apiHost()
   local a = e and e.api
   if not (type(a) == 'table' and type(a.unequip) == 'function' and vid) then return false end
   local ok, done = pcall(a.unequip, vid)
