@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hwTraffic data coverage</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: a road atlas index page, plain and exact.
+   IDEA: the highway map in the front of a road atlas, with the roads we cover inked in.
+   PICTURE: the full-width map, every covered carriageway drawn, coloured by data grade.
+   COLOUR and TYPE: paper land, cool water, roads in a blue (good) to amber (estimated) grade scale; Overpass, the highway-sign face.
+   LAYOUT: title and key figures on top, map fills the first screen, country list beside (below on phones). */
+:root{color-scheme:light dark;--bg:light-dark(#f6f5f1,#121417);--ink:light-dark(#16181c,#e9eaec);--mute:light-dark(#5b6068,#9aa0a8);
+--water:light-dark(#cfdde6,#0d1a24);--land:light-dark(#fbfaf6,#1d2126);--edge:light-dark(#b7b4aa,#3b4148);--adm:light-dark(#d8d4c8,#2d3238);--line:light-dark(#dedbd2,#2a2e34);
+--A:light-dark(#0b3fae,#6ea8ff);--B:light-dark(#2f7de1,#3f86f0);--C:light-dark(#e0a100,#f0b92e);--D:light-dark(#e2620b,#f07d2e);--E:light-dark(#a3a19a,#6b6e73)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+header{padding:22px max(3vw,16px) 14px;display:flex;flex-wrap:wrap;gap:12px 40px;align-items:end;border-top:6px solid var(--A)}
+h1{font-size:clamp(26px,3.6vw,42px);line-height:1.05;margin:0;font-weight:800;text-wrap:balance;max-width:20ch}
+.figs{display:flex;flex-wrap:wrap;gap:8px 28px}.figs div{white-space:nowrap}.figs b{display:block;font-size:26px;font-weight:800;line-height:1.1}.figs span{color:var(--mute);font-size:13px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;border-top:1px solid var(--line)}
+#map{height:min(78vh,760px);min-height:420px;background:var(--water)}
+aside{border-left:1px solid var(--line);padding:14px 16px;overflow-y:auto;max-height:min(78vh,760px)}
+.ctl{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+button{font:inherit;font-size:14px;min-height:40px;padding:6px 12px;border:1px solid var(--edge);background:var(--land);color:var(--ink);border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}button:focus-visible{outline:3px solid var(--C);outline-offset:2px}
+.c{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 8px;border-radius:6px;cursor:pointer;border-bottom:1px solid var(--line)}
+.c:hover,.c:focus-visible{background:var(--land);outline:none}.c h3{margin:0;font-size:16px}.c .km{font-weight:600;white-space:nowrap;text-align:right}
+.c p{grid-column:1/-1;margin:0;color:var(--mute);font-size:13px}
+.bar{grid-column:1/-1;display:flex;height:7px;border-radius:4px;overflow:hidden;background:var(--line)}
+.key{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute);margin:4px 0 10px}.key i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.note{padding:16px max(3vw,16px) 30px;color:var(--mute);font-size:14px;max-width:80ch}
+.note details{margin-top:10px}.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:13px;margin-top:8px}td,th{padding:3px 10px 3px 0;text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left}
+#load{position:absolute;z-index:999;left:50%;top:45%;transform:translate(-50%,-50%);background:var(--land);padding:10px 16px;border-radius:6px;border:1px solid var(--edge);font-size:14px}
+.leaflet-container{font:inherit}.leaflet-tooltip,.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--land);color:var(--ink)}.leaflet-popup-content{font-size:14px;margin:10px 14px}
+.leaflet-container .leaflet-bar a,.leaflet-container .leaflet-bar a:hover{background:var(--land);color:var(--ink);border-color:var(--line)}
+@media(max-width:800px){main{grid-template-columns:1fr}aside{border-left:0;max-height:none}#map{height:62vh}}
+</style></head><body>
+<header>
+<h1>Where hwTraffic has real traffic data</h1>
+<div class="figs" id="figs"><div><b>…</b><span>loading</span></div></div>
+</header>
+<main>
+<div style="position:relative"><div id="map" role="img" aria-label="Map of highways with traffic data"></div><div id="load">Loading roads…</div></div>
+<aside>
+<div class="ctl" role="group" aria-label="Colour roads by">
+<button id="byG" aria-pressed="true">Colour by data grade</button><button id="byR" aria-pressed="false">By country</button></div>
+<div class="key" id="key"></div>
+<div id="list"></div>
+</aside>
+</main>
+<div class="note">
+<p>Every line is a highway carriageway that ships in the <span id="ver">current</span> mod zip with its own traffic volume and hourly pattern. Lengths count each direction separately. Grades are the mod's own data-quality grade: A and B come from counts on that road with a measured daily pattern, C and D lean on older or borrowed counts, and E falls back on typical values. Click a road for its name and data source. Base map: Natural Earth. Rebuild with <code>tools/build_coverage_map.py</code>. Road lines: OpenStreetMap contributors (ODbL).</p>
+<details><summary>All regions</summary><div class="scroll"><table id="tbl"></table></div></details>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const G='ABCDE', GN={A:'A, best',B:'B',C:'C',D:'D',E:'E, estimated'};
+const probe=document.createElement('i');probe.style.display='none';document.body.append(probe);
+const css=n=>{probe.style.color=`var(${n})`;return getComputedStyle(probe).color};
+const US={AK:'Alaska',AL:'Alabama',AR:'Arkansas',AZ:'Arizona',CA:'California',CO:'Colorado',CT:'Connecticut',DC:'District of Columbia',DE:'Delaware',FL:'Florida',GA:'Georgia',HI:'Hawaii',IA:'Iowa',ID:'Idaho',IL:'Illinois',IN:'Indiana',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',MA:'Massachusetts',MD:'Maryland',ME:'Maine',MI:'Michigan',MN:'Minnesota',MO:'Missouri',MS:'Mississippi',MT:'Montana',NC:'North Carolina',ND:'North Dakota',NE:'Nebraska',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NV:'Nevada',NY:'New York',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VA:'Virginia',VT:'Vermont',WA:'Washington',WI:'Wisconsin',WV:'West Virginia',WY:'Wyoming'};
+const C=[
+ {k:'US',name:'United States',sub:'All 50 states and DC. Volumes FHWA HPMS, patterns FHWA TMAS.',col:'#2f6fd6',view:[[24,-125],[49.5,-66]],m:r=>r in US},
+ {k:'CAN-QC',name:'Canada',sub:'Quebec only. MTMD counts. No open data with locations for other provinces yet.',col:'#d9332b',view:[[45,-79.8],[49,-64]],m:r=>r==='CAN-QC'},
+ {k:'GB',name:'United Kingdom',sub:'Great Britain motorways and A roads. DfT counts, WebTRIS patterns.',col:'#7a3fb8',view:[[49.9,-6.5],[58.7,1.9]],m:r=>r==='GB'},
+ {k:'DEU',name:'Germany',sub:'Autobahn and main B roads. BASt counts.',col:'#e08a00',view:[[47.2,5.8],[55.1,15.1]],m:r=>r==='DEU'},
+ {k:'FI',name:'Finland',sub:'Main roads. Digitraffic counts.',col:'#0b8a8a',view:[[59.7,20.5],[66,30.5]],m:r=>r==='FI'},
+ {k:'AU-NSW',name:'Australia',sub:'New South Wales only. TfNSW counts.',col:'#c2417a',view:[[-37.6,140.9],[-28.1,153.7]],m:r=>r==='AU-NSW'},
+ {k:'NZ',name:'New Zealand',sub:'State highways. NZTA counts, no hourly patterns yet.',col:'#4d7a1a',view:[[-47.4,166],[-34.3,178.7]],m:r=>r==='NZ'}];
+const ctry=r=>C.find(c=>c.m(r));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Math.round(n).toLocaleString('en-US');
+const map=L.map('map',{preferCanvas:true,worldCopyJump:false,minZoom:2,maxZoom:12,zoomSnap:0.25,attributionControl:false}).fitBounds([[-45,-130],[66,178]]);
+const rend=L.canvas({padding:0.3,tolerance:6});
+let mode='g', layers=[], D=null;
+const style=()=>({land:{color:css('--edge'),weight:0.7,fillColor:css('--land'),fillOpacity:1},adm:{color:css('--adm'),weight:0.6,fill:false},lake:{color:css('--edge'),weight:0.5,fillColor:css('--water'),fillOpacity:1}});
+let baseL=[];
+function drawBase(B){baseL.forEach(l=>map.removeLayer(l));const s=style();
+ baseL=[L.geoJSON(B.land,{style:s.land,interactive:false}),L.geoJSON(B.adm1,{style:s.adm,interactive:false}),L.geoJSON(B.lakes,{style:s.lake,interactive:false})].map(l=>l.addTo(map));}
+function roadColour(seg){return mode==='g'?css('--'+G[seg[1]]):ctry(D.chains[seg[0]][0]).col}
+function wt(){const z=map.getZoom();return z<4?1.1:z<6?1.6:z<8?2.2:3}
+function drawRoads(){layers.forEach(l=>map.removeLayer(l));layers=[];const w=wt();
+ for(const seg of D.segs){const f=seg[2],ll=[];for(let i=0;i<f.length;i+=2)ll.push([f[i],f[i+1]]);
+  const pl=L.polyline(ll,{renderer:rend,color:roadColour(seg),weight:w,opacity:.95,lineCap:'round'});pl._s=seg;pl.on('click',pop);layers.push(pl.addTo(map));}}
+function recolour(){const w=wt();for(const l of layers)l.setStyle({color:roadColour(l._s),weight:w})}
+function pop(e){const seg=e.target._s,c=D.chains[seg[0]],gk=Object.entries(c[5]).map(([g,k])=>g+' '+fmt(k)+' km').join(', ');
+ const reg=US[c[0]]?US[c[0]]+', USA':ctry(c[0]).name+(c[0]==='CAN-QC'?' (Quebec)':c[0]==='AU-NSW'?' (NSW)':'');
+ L.popup().setLatLng(e.latlng).setContent(`<b>${esc((c[1]+' '+c[2]).trim()||'Unnamed road')}</b><br>${esc(c[3])} · ${esc(reg)}<br>This stretch: grade ${G[seg[1]]}<br>Whole road: ${fmt(c[4])} km (${esc(gk)})<br><span style="opacity:.75">Pattern: ${esc(c[6])}</span>`).openOn(map);}
+function key(){const k=document.getElementById('key');
+ k.innerHTML=mode==='g'?G.split('').map(g=>`<span><i style="background:${css('--'+g)}"></i>${GN[g]}</span>`).join(''):C.map(c=>`<span><i style="background:${c.col}"></i>${esc(c.name)}</span>`).join('');}
+function setMode(m){mode=m;byG.setAttribute('aria-pressed',m==='g');byR.setAttribute('aria-pressed',m==='r');key();if(D)recolour();}
+byG.onclick=()=>setMode('g');byR.onclick=()=>setMode('r');
+map.on('zoomend',()=>{if(D)recolour()});
+function summary(){const R=D.regions;const t={};let all=0;
+ for(const c of C){t[c.k]={km:0,g:{},n:0};for(const r in R)if(c.m(r)){t[c.k].km+=R[r].km;t[c.k].n++;for(const [g,v] of Object.entries(R[r].gradeKm))t[c.k].g[g]=(t[c.k].g[g]||0)+v}all+=t[c.k].km}
+ const good=Object.values(R).reduce((a,r)=>a+(r.gradeKm.A||0)+(r.gradeKm.B||0),0);
+ document.getElementById('figs').innerHTML=`<div><b>${fmt(all)} km</b><span>of highway carriageway</span></div><div><b>7</b><span>countries</span></div><div><b>${Math.round(100*good/all)}%</b><span>grade A or B</span></div><div><b>${fmt(D.chains.length)}</b><span>roads</span></div>`;
+ document.getElementById('list').innerHTML=C.map((c,i)=>{const s=t[c.k];return `<div class="c" tabindex="0" data-i="${i}"><h3><span style="color:${c.col}">●</span> ${esc(c.name)}</h3><span class="km">${fmt(s.km)} km</span><div class="bar">${G.split('').map(g=>s.g[g]?`<span style="width:${100*s.g[g]/s.km}%;background:${css('--'+g)}"></span>`:'').join('')}</div><p>${esc(c.sub)}</p></div>`}).join('')+
+  `<div class="c" tabindex="0" data-i="-1"><h3>Whole world</h3><span class="km"></span></div>`;
+ for(const el of document.querySelectorAll('.c')){const go=()=>{const i=+el.dataset.i;i<0?map.fitBounds([[-45,-130],[66,178]]):map.fitBounds(C[i].view)};el.onclick=go;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}}}
+ const rows=Object.entries(R).sort((a,b)=>b[1].km-a[1].km).map(([r,v])=>`<tr><td>${esc(US[r]?US[r]+', USA':ctry(r).name+(r==='CAN-QC'?' (Quebec)':r==='AU-NSW'?' (NSW)':''))}</td><td>${fmt(v.km)}</td><td>${v.chains}</td>${G.split('').map(g=>`<td>${v.gradeKm[g]?fmt(v.gradeKm[g]):''}</td>`).join('')}</tr>`).join('');
+ document.getElementById('tbl').innerHTML=`<tr><th>Region</th><th>km</th><th>Roads</th>${G.split('').map(g=>`<th>${g} km</th>`).join('')}</tr>`+rows;}
+async function getJSON(u,lab){const r=await fetch(u);const rd=r.body.getReader();let n=0,ch=[];for(;;){const {done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;load.textContent=`Loading ${lab}… ${(n/1e6).toFixed(1)} MB`}
+ return JSON.parse(new TextDecoder().decode(await new Blob(ch).arrayBuffer()));}
+const load=document.getElementById('load');key();
+(async()=>{try{const B=await getJSON('basemap.json','base map');drawBase(B);D=await getJSON('roads.json','roads');summary();drawRoads();load.remove();if(D.version)document.getElementById('ver').textContent=D.version;
+ const h=location.hash.slice(1);const i=C.findIndex(c=>c.k.toLowerCase()===h);if(i>=0)map.fitBounds(C[i].view);
+ window.__ready=true;
+ matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{drawBase(B);recolour();key()});
+ new MutationObserver(()=>{drawBase(B);recolour();key();summary()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+}catch(e){load.textContent='Could not load the map data: '+e.message}})();
+}
+</script>
+</body></html>

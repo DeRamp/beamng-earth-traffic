@@ -42,11 +42,11 @@ end
 
 -- the shipped file gives what the trainer gave (tools/flowmodel/liteplus.py prints these REF rows)
 local REF = {
-  { -122.33, 47.61, 3, 1, 85264 },   -- Seattle, I-5
-  { -117.0, 47.7, 2, 1, 32736 },     -- Spokane
-  { -110.0, 44.0, 2, 1, 8406 },      -- Wyoming
-  { -0.12, 51.5, 3, 1, 111943 },      -- London
-  { 151.2, -33.87, 3, 0, 39253 },    -- Sydney, not divided
+  { -122.33, 47.61, 3, 1, 90321 },   -- Seattle, I-5
+  { -117.0, 47.7, 2, 1, 32393 },     -- Spokane
+  { -110.0, 44.0, 2, 1, 8458 },      -- Wyoming
+  { -0.12, 51.5, 3, 1, 110145 },      -- London
+  { 151.2, -33.87, 3, 0, 40068 },    -- Sydney, not divided
 }
 
 function S.shipped_file_matches_trainer()

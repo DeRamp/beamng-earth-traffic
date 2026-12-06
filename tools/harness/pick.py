@@ -130,6 +130,8 @@ FILE_AREAS = [
     ('tools/harness/*_report.py', []),
     ('tools/harness/pick.py', []),
     ('tools/harness/__init__.py', []),
+    # the coverage map website (docs/map/): reads shipped data, writes nothing the game loads
+    ('tools/build_coverage_map.py', []),
     # builders of shipped data (git-ignored output such as mod/hwTraffic/us/ is invisible to the diff)
     ('tools/build_*.py', ['data']), ('tools/usdata/*', ['data']),
     # everything outside the mod: no game
