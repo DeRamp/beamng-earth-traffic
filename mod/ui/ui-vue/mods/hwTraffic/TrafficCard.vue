@@ -121,6 +121,6 @@ const poolLine = computed(() => {
 .hw-note { opacity: 0.7; font-size: 0.9em; }
 .hw-warn { color: #ffb84d; font-size: 0.9em; }
 .hw-table { border-collapse: collapse; }
-.hw-row { display: flex; gap: 0.5em; }
+.hw-row { display: flex; flex-wrap: wrap; gap: 0.5em; }   /* #69: the third button was cut off */
 .hw-table th, .hw-table td { text-align: left; padding: 0.15em 1em 0.15em 0; }
 </style>
