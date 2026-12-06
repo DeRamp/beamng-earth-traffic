@@ -307,8 +307,9 @@ local function toSpec(id, name, nodes, rampsFromBranches)
   -- the walk adds lanes per vertex for the edge ending there; perPoint() in corridor uses segment index
   local segLanes, segSpeed = {}, {}
   for i = 1, #pts - 1 do segLanes[i] = lanes[i + 1]; segSpeed[i] = speeds[i + 1] end
+  -- lineZ: the points carry the road graph's own heights (ground.lua takes them as the road height)
   return { id = id, name = name, points = pts, lanes = segLanes, speed_kmh = segSpeed, ramps = ramps,
-    demand = { tier = 4 } }
+    demand = { tier = 4 }, lineZ = true }
 end
 
 -- Volume for a map road with no data: the world fallback model (worldflow.lua) from BeamNG.Earth's position, lanes

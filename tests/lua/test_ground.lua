@@ -490,4 +490,74 @@ function S.height_correction_eases_per_second()
   if not savedVec then vec3 = nil end
 end
 
+-- In game 2026-12-07 (owner: "simplified models spawn in the air and come down onto the road"): a car drawn where the
+-- profile does not reach yet stands on an estimate; when the profile gets there the car is put on the road at once,
+-- not glided down at the climb rate. Measured to measured stays rate limited.
+function S.estimate_to_measured_snaps_once()
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 5 } end      -- the line's heights 5 m over the road (at 0)
+  local cw = { id = 'EST', line = geo.polyline(pts) }
+  ground.reset()
+  local car = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+  local t = 0
+  local z
+  for _ = 1, 30 do t = t + 1 / 60; z = ground.carZ(cw, car, 0, 1000, 5, false, t, 1000) end
+  T.near(z, 5, 1e-6, 'no profile: the line height')
+  -- the profile arrives: the road at 0 round s 1000
+  local p = { line = cw.line, z = {}, est = {}, t = {} }
+  for i = 90, 110 do p.z[i] = 0 end
+  ground.prof[cw.id] = p
+  t = t + 1 / 60
+  z = ground.carZ(cw, car, 0, 1000, 5, false, t, 1000)
+  T.near(z, 0, 1e-6, 'first measured height taken at once')
+  -- measured from now on: a later jump of the profile glides
+  for i = 90, 110 do p.z[i] = 2 end
+  t = t + 1 / 60
+  z = ground.carZ(cw, car, 0, 1000, 5, false, t, 1000)
+  T.ok(z > 0 and z < 0.2, string.format('measured to measured: rate limited (%.3f)', z))
+end
+
+-- In game 2026-12-07 (E115, owner: "the far cars jump at the moment of spawn"): a line traced from the game's road
+-- graph carries the road's heights (spec.lineZ). The profile takes a ray only near the line's height (not a deck,
+-- not a coarse ground tile 5 m off, not the median barrier 1.6 m up), keeps the line's height where rays miss, and past the profile the cars (model
+-- and impostor) stand on the line, not on far rays from 800 m up or a carried grade.
+function S.graph_line_heights_are_the_road()
+  local saved, savedVec = rawget(_G, 'be'), rawget(_G, 'vec3')
+  local function road(y) return 0.04 * y end
+  be = { getSurfaceHeightBelow = function(_, q)
+    if q.y >= 1300 and q.y <= 1400 then return -1e10 end                      -- nothing loaded: every ray misses
+    local hits = { road(q.y) }
+    if q.y >= 900 and q.y <= 1000 then hits = { road(q.y) + 5 } end            -- a coarse tile 5 m over the road
+    if q.y >= 600 and q.y <= 620 then hits[#hits + 1] = road(q.y) + 6 end      -- a deck 6 m up
+    if q.y >= 1500 and q.y <= 1600 then hits[#hits + 1] = road(q.y) + 1.6 end  -- the median barrier and its snow
+    local best = -1e10
+    for _, h in ipairs(hits) do if h <= q.z and h > best then best = h end end
+    return best
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2400, 50 do pts[#pts + 1] = { 0, y, road(y) } end
+  local cw = { id = 'MAP', line = geo.polyline(pts), spec = { lineZ = true } }
+  ground.reset()
+  local i0 = ground.seed(cw, 100, road(100) + 0.3, 0)
+  for _ = 1, 20 do ground.update(cw, i0, 1700, 100, 0, 40) end
+  local worst, at = 0, 0
+  for s = 0, 1700, 5 do
+    local z = ground.at(cw, s)
+    T.ok(z, 'profile covers s ' .. s)
+    local e = math.abs(z - road(s))
+    if e > worst then worst, at = e, s end
+  end
+  T.ok(worst < 0.5, string.format('profile on the road everywhere: worst %.2f m at s %d', worst, at))
+  T.ok(ground.prof[cw.id].est[135], 'a missed ray is marked estimated')
+  -- past the profile: the line height, whatever the far samples say
+  ground.far[cw.id] = { line = cw.line, z = { [10] = 400, [11] = 400 }, t = {} }
+  T.near(ground.zShown(cw, 2100, road(2100)), road(2100), 1e-6, 'impostor past the profile on the line')
+  local car = { v = 25, s = 2104.6, len = 4.6, zr = 0, zrT = 0 }
+  local z = ground.carZ(cw, car, 0, 2100, road(2100), false, 1, 2100)
+  T.near(z, road(2100), 1e-6, 'model car past the profile on the line')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S
