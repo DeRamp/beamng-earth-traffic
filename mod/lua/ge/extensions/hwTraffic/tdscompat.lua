@@ -13,6 +13,7 @@
 --     when the car leaves the game's list, so a car we take gets it cleared (M.CLEAR_CMD, real.lua ensureVE).
 -- Everything here does nothing without that mod. Its API (getModCars) is read through pcall.
 local diag = require('hwTraffic/diag')
+local config = require('hwTraffic/config')
 
 local M = {}
 
@@ -52,8 +53,74 @@ function M.unparkHidden(cam, x, y, z)
   return (dx * cam.fx + dy * cam.fy + dz * (cam.fz or 0)) / d < M.UNPARK_COS
 end
 
+-- ------------------------------------------------------------------ their drivers in our traffic (their API.md, v1)
+-- With their mod on, our model cars get their drivers (calm / normal / reckless): desired speed, time gap, MOBIL
+-- politeness and keep-right from their api.model, on top of our own spread; our soft bodies get their in-car helpers
+-- (stop line and yellow, no backing up into the car behind or turning round on a fast road, turn lanes) and the
+-- driver's aggression. They never drive our cars: speed, route, lane changes and respawns stay ours.
+-- Without their mod, or with it switched off, nothing changes (and the model's own RNG draws are never touched: their
+-- driver comes from an RNG of its own, seeded by the car's id).
+M.API_VERSION = 1
+M.MIN_T_S = 0.6           -- (cars.lua's floor: no model car tailgates closer than this)
+M.stats = { styled = 0, equipped = 0, unequipped = 0 }
+
+-- Their API when their mod is on (nil otherwise)
+function M.api()
+  local e = ext()
+  local a = e and e.api
+  if type(a) ~= 'table' or (tonumber(a.version) or 0) < M.API_VERSION then return nil end
+  if type(a.enabled) == 'function' then
+    local ok, on = pcall(a.enabled)
+    if not (ok and on) then return nil end
+  end
+  return a
+end
+
+-- A new (non-truck) model car c gets one of their drivers (cars.styler). -> true when it did
+function M.styleCar(c)
+  local a = M.api()
+  if not (a and type(a.driver) == 'function' and type(a.model) == 'function') or c.truck then return false end
+  local cars = require('hwTraffic/cars')
+  local okD, d = pcall(a.driver, cars.rng((c.id or 0) * 7919 + 17), nil)
+  if not (okD and type(d) == 'table') then return false end
+  local okM, m = pcall(a.model, d)
+  if not (okM and type(m) == 'table') then return false end
+  local v = config.v
+  if tonumber(m.v0f) then c.v0f = m.v0f * (v.v0_ms / 30) end
+  if tonumber(m.T) and c.T then c.T = math.max(M.MIN_T_S, c.T * m.T) end
+  c.politeness, c.keepRight = tonumber(m.politeness), tonumber(m.keepRight)
+  c.tds = { style = d.style, aggression = tonumber(d.aggression), d = d }
+  M.stats.styled = M.stats.styled + 1
+  return true
+end
+
+-- The game AI's aggression for a car's soft body: its driver's, else nil (config.v.aiAggression then)
+function M.aggression(car)
+  return car and car.tds and car.tds.aggression or nil
+end
+
+-- Their helpers into a soft body bound to model car `car` (real.bind), and out again (real.park / release)
+function M.equip(vid, car)
+  local a = M.api()
+  if not (a and type(a.equip) == 'function' and vid) then return false end
+  local ok, done = pcall(a.equip, vid, car and car.tds and car.tds.d or nil)
+  if ok and done then M.stats.equipped = M.stats.equipped + 1 return true end
+  return false
+end
+
+function M.unequip(vid)
+  local e = ext()
+  local a = e and e.api
+  if not (type(a) == 'table' and type(a.unequip) == 'function' and vid) then return false end
+  local ok, done = pcall(a.unequip, vid)
+  if ok and done then M.stats.unequipped = M.stats.unequipped + 1 return true end
+  return false
+end
+
 -- Called every frame (main.lua): a log line once when their mod is there.
 function M.update()
+  local cars = require('hwTraffic/cars')
+  cars.styler = M.api() and M.styleCar or nil
   local on = M.loaded()
   if on and not M.logged then
     M.logged = true

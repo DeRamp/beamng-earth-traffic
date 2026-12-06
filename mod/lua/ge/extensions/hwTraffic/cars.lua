@@ -54,6 +54,9 @@ end
 local nextId = 0
 function M.resetIds() nextId = 0 end
 
+-- function(c) or nil: gives a new car another mod's driver (tdscompat.styleCar: v0f, T, politeness, keepRight, tds)
+M.styler = nil
+
 -- A new driver + body. Matches the dashboard's _driver() spread (heterogeneity on T, a, b; v0 as a factor of the
 -- cell's free speed so it follows the speed limit).
 function M.newCar(r, truck)
@@ -92,6 +95,8 @@ function M.newCar(r, truck)
   -- body that stands in later is recoloured to it (real.bind). One draw, as the plain colour pick before.
   c.paint = paints.pick(r())
   c.color = paints.rgb(c.paint)
+  -- another mod's driver on top (tdscompat.styleCar, set while Traffic driver styles is on); its own RNG, not r
+  if M.styler and not truck then M.styler(c) end
   return c
 end
 
