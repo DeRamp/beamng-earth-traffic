@@ -19,7 +19,6 @@ end
 
 -- BeamNG.Earth stand-in: game x, y = metres east, north of (lat0, lon0)
 local function earth(E, lat0, lon0)
-  local geo = require('hwTraffic/geo')
   rawset(_G, 'beamngEarth_api', {
     version = function() return 1 end, ready = function() return true end,
     toGame = function(lat, lon, h) local x, y = geo.llToLocal(lat, lon, lat0, lon0); return x, y, (h or 0) end,
