@@ -1551,7 +1551,8 @@ SUITES['diag-routes-ak2-ai'] = {
 _COSTSPLIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'costsplit_probe.lua'), encoding='utf-8').read()
 # Frame-cost split while Earth's route tiles stream in (2026-12-06), one launch, about 5 min after the load:
 #   1. parked baseline, earthRoutes OFF (Earth's lights off on our highway, earthLights 'ours'): does Earth's
-#      pendingPoints grow without our request? routes_probe every 10 s for 2 min, perf on, harness timers on.
+#      pendingPoints grow without our request? routes_probe every 10 s for 30 s, perf on, harness timers on
+#      (run 20261206_130943, 2 min: pendingPoints stayed 0, Earth requested nothing).
 #   2. earthRoutes ON, timers again (now with tap / Earth's own onMessage), autopilot on AK-2 for 3 min.
 # perf.jsonl lines carry x = { part = ms } from costsplit_probe.lua; the mod's code is not changed.
 SUITES['diag-routes-ak2-cost'] = {
@@ -1560,8 +1561,8 @@ SUITES['diag-routes-ak2-cost'] = {
         {'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
         {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_off'},
         {'do': 'perf', 'on': True}, {'mark': 'parked_off'},
-    ] + [x for k in range(13) for x in ([{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_off_s{k:02d}'}]
-                                         + ([{'sleep': 10}] if k < 12 else []))] + [
+    ] + [x for k in range(4) for x in ([{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_off_s{k:02d}'}]
+                                        + ([{'sleep': 10}] if k < 3 else []))] + [
         {'do': 'config', 't': {'earthRoutes': True}}, {'mark': 'routes_on'},
         {'sleep': 2.5},
         {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_on'},
