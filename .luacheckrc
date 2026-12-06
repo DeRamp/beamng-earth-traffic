@@ -14,7 +14,7 @@ read_globals = {
   'core_levels', 'getMissionFilename', 'readFile', 'writeFile', 'core_vehicle_manager', 'openWebBrowser', 'beamng_version', 'beamng_versionb',
   -- vehicle Lua
   'obj', 'v', 'wheels', 'input', 'controller', 'powertrain', 'ai', 'physicsFPS', 'FILTER_DIRECT',
-  -- the vehicle side writes electrics.values (pool-car rebind in hwTrafficVE.lua: brakes, throttle, clutch)
+  -- the vehicle Lua writes electrics.values (hwTrafficVE: clutch, brake, throttle on a rolling swap)
   electrics = { fields = { values = { read_only = false, other_fields = true } }, other_fields = true },
 }
 globals = { 'os' }
