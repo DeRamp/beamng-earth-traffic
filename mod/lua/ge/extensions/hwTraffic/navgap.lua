@@ -90,11 +90,40 @@ function M.first(cw, s0, s1)
   return nil
 end
 
+-- Every edge at a node, both ways. BeamNG stores a one-way link only under its outNode (nodes[out].links[in]: probe
+-- M0, test_build_here_oneway), so nodes[x].links misses the one-way links leaving x. The runway walk below looked for
+-- the way on in nodes[x].links alone: on a motorway (one-way carriageways, nodes every few tens of metres) it found
+-- none, called nearly every route node a 'dead-end cut' and soft bodies got no route (0.12.0, #116: they drove on
+-- in a straight line). idx[x][other] = edge, built once per graph table (and again after a second).
+local IDX = setmetatable({}, { __mode = 'k' })
+local function linksAt(nodes)
+  local c = IDX[nodes]
+  local t = os.clock()
+  if c and t - c.t < 1.0 then return c.idx end
+  local idx = {}
+  for id, nd in pairs(nodes) do
+    if type(nd) == 'table' and type(nd.links) == 'table' then
+      local mine = idx[id]
+      if not mine then mine = {}; idx[id] = mine end
+      for other, e in pairs(nd.links) do
+        mine[other] = e
+        local theirs = idx[other]
+        if not theirs then theirs = {}; idx[other] = theirs end
+        if theirs[id] == nil then theirs[id] = e end
+      end
+    end
+  end
+  IDX[nodes] = { t = t, idx = idx }
+  return idx
+end
+M.linksAt = linksAt
+
 local function resolveOutNode(nodes, e)
   if e.outNode then return e.outNode end
-  local a = e.inNode and nodes[e.inNode]
-  if not (a and type(a.links) == 'table') then return nil end
-  for nb, link in pairs(a.links) do
+  if not e.inNode then return nil end
+  local at = linksAt(nodes)[e.inNode]
+  if not at then return nil end
+  for nb, link in pairs(at) do
     if link == e then return nb end
   end
   return nil
@@ -146,10 +175,10 @@ function M.hasConnectedRunway(nodes, startEdge, cx, cy, alongOut, minRunwayM)
   local steps = 0
   while destName and acc < minRunwayM and steps < 24 do
     steps = steps + 1
-    local nd = nodes[destName]
-    if not (nd and type(nd.links) == 'table') then break end
+    local links = linksAt(nodes)[destName]
+    if not links then break end
     local bestE, bestDot, bestLen, bestHx, bestHy, bestDest = nil, 0.5, 0, 0, 0, nil
-    for otherId, e2 in pairs(nd.links) do
+    for otherId, e2 in pairs(links) do
       if not visited[e2] then
         local _, _, _, _, nex, ney, nel, inId, outId = edgeEnds(nodes, e2, destName, otherId)
         if nex then
