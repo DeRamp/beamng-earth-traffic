@@ -1555,6 +1555,14 @@ _COSTSPLIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cost
 #      (run 20261206_130943, 2 min: pendingPoints stayed 0, Earth requested nothing).
 #   2. earthRoutes ON, timers again (now with tap / Earth's own onMessage), autopilot on AK-2 for 3 min.
 # perf.jsonl lines carry x = { part = ms } from costsplit_probe.lua; the mod's code is not changed.
+# the same drive with earthRoutes OFF and the harness timers on: the frame cost of driving AK-2 without the routes
+# (is the p95 while tiles stream in the routes' or the drive's?)
+SUITES['diag-routes-ak2-off'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtCost', nil) return true", 'timeout': 30}] + routes_steps('ak2off', n=18),
+}
+
 SUITES['diag-routes-ak2-cost'] = {
     'earth': True,
     'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
