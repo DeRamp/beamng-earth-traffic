@@ -10,6 +10,7 @@ local earthcompat = require('hwTraffic/earthcompat')
 local tdscompat = require('hwTraffic/tdscompat')
 local earthlights = require('hwTraffic/earthlights')
 local lampglow = require('hwTraffic/lampglow')
+local gpsarrows = require('hwTraffic/gpsarrows')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -32,6 +33,7 @@ local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
 local worldtraffic = require('hwTraffic/worldtraffic')
+local obstacles = require('hwTraffic/obstacles')
 local lanefix = require('hwTraffic/lanefix')
 local helper = require('hwTraffic/helper')
 local stats = require('hwTraffic/stats')
@@ -523,6 +525,8 @@ local function locatePlayer()
 end
 
 -- micro window centres per carriageway: the player's s on its own; the projection on the others when near
+M.CAM_FAR_M = 450           -- the camera this far from the player takes the micro window with it (#67)
+M.CAM_BACK_M = 300          -- and gives it back under this
 local env = { centre = {}, playerS = {}, onRemove = onRemove }
 local function windowCentres(cam)
   for k in pairs(env.centre) do env.centre[k] = nil end
@@ -530,9 +534,20 @@ local function windowCentres(cam)
   env.playerCw = S.playerCw
   local px, py
   if S.playerVeh then local p = S.playerVeh:getPosition(); px, py = p.x, p.y else px, py = cam.x, cam.y end
+  -- #67 follow-up (owner: "when you get far enough away from the player, the far off LOD models are still player
+  -- locked"): a camera beyond the micro window (orbit, cinematic or free camera far off) takes the window with it,
+  -- so the cars it looks at are model cars (LOD 0 / LOD 1) and not only LOD 2 boxes; back to the player under
+  -- CAM_BACK_M. The player's own s still drives the safety rules (env.playerS, tiers).
+  local cdx, cdy = cam.x - px, cam.y - py
+  local cd = math.sqrt(cdx * cdx + cdy * cdy)
+  if S.camAnchor then S.camAnchor = cd > M.CAM_BACK_M else S.camAnchor = cd > M.CAM_FAR_M end
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
-    if id == S.playerCw then
+    if S.camAnchor then
+      if id == S.playerCw then env.playerS[id] = S.player.s end
+      local s, lat = geo.project(cw.line, cam.x, cam.y)
+      if s and math.abs(lat) < 650 then env.centre[id] = s end
+    elseif id == S.playerCw then
       env.centre[id], env.playerS[id] = S.player.s, S.player.s
     else
       local s, lat = geo.project(cw.line, px, py)
@@ -956,6 +971,15 @@ local function update(dtReal, dtSim)
       end
     end
     if steerNow then real.wreckBlocks(msOf) end      -- a wreck blocks the lanes its body covers (drive-i5-am)
+    -- a stopped vehicle that is not ours (or the player, stopped) blocks the lanes its body covers (#63, #66)
+    if steerNow then
+      local plv = world.playerVehicle()
+      local pc = plv and world.vehCentre(plv)
+      obstacles.scan({ px = pc and pc.x, py = pc and pc.y, playerVid = plv and plv:getID(),
+        ownVid = function(id) return real.byVid[id] ~= nil or real.byTrailer[id] ~= nil end,
+        skipVid = function(id) return worldtraffic.parked[id] ~= nil end })
+      obstacles.applyBlocks(S.W.mic, real.footprintLanes)
+    end
     real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)
@@ -1160,6 +1184,34 @@ end
 -- Ctrl + Alt + B (core/input/actions/hwTraffic.json) and the "Report a bug" app
 function M.openReport() report.toggle() end
 
+-- #89: the game's GPS route arrows are drawn onto anything on the route, our model cars too: give gpsarrows the
+-- model cars (LOD 0 and LOD 1) within GPS_RANGE_M of the player. Only while a route is shown.
+local GPS_RANGE_M = 250
+local gpsCars = {}
+local function stepGpsArrows()
+  local gm = rawget(_G, 'core_groundMarkers')
+  local n = 0
+  if gm and (gm.activeDecalCount or 0) > 0 and S.W and S.playerX then
+    gpsarrows.install()
+    local r2 = GPS_RANGE_M * GPS_RANGE_M
+    for _, ms in pairs(S.W.mic) do
+      for _, c in ipairs(ms.cars) do
+        if (c.tier == 'near' or c.tier == 'puppet') and not c.removed then
+          local x, y, _, dx, dy = micro.pose(ms, c, S.W.alpha)
+          if x and dx and (x - S.playerX) ^ 2 + (y - S.playerY) ^ 2 < r2 then
+            n = n + 1
+            local e = gpsCars[n] or {}
+            e.x, e.y, e.dx, e.dy, e.len, e.width = x, y, dx, dy, c.len or 4.6, c.width or 1.9
+            gpsCars[n] = e
+          end
+        end
+      end
+    end
+  end
+  for i = #gpsCars, n + 1, -1 do gpsCars[i] = nil end
+  gpsarrows.update(gpsCars)
+end
+
 function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.alive then pcall(pausetab.update, world.now()) end   -- the ESC menu tab, also while the mod is off
   if S.alive then
@@ -1210,6 +1262,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     if lu and lu.count() > 0 then lu.update(cam) end
   end
   pcall(lampglow.endFrame)
+  diag.run('gpsarrows', stepGpsArrows)
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
   if S.frame % 60 == 0 then world.flush() end
@@ -1263,6 +1316,7 @@ function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag,
 
 local function teardown()
   pcall(coverEnd, 'teardown')
+  pcall(gpsarrows.reset)
   pcall(capture.cancel)
   pcall(worldtraffic.stop, S.W)
   pcall(M.releaseTraffic)

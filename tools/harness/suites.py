@@ -1316,6 +1316,25 @@ SUITES['lanes-ut-i80'] = {
     'earth': True,
     'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
 }
+# #61 diagnostic (2026-12-06; player: "LOD fake car colours don't match the soft bodies, oversaturated"): a real
+# simple_traffic car and four LOD 0 copies of its model in a row 22 m ahead, each copy another instanceColor rule for
+# the same paint (tools/harness/paint_probe.lua: raw, toLinear, REAL, toSrgb, desat30, left to right); three paints
+_PAINT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint_probe.lua'), encoding='utf-8').read()
+SUITES['diag-paint'] = {
+    'steps': stock_start() + [{'sleep': 60}]
+    + [step for i, x in enumerate((0.05, 0.35, 0.65)) for step in (
+        {'do': 'lua', 'code': _PAINT % ('place', x), 'timeout': 30, 'save': 'paint_%d' % i},
+        {'sleep': 4}, {'do': 'screenshot', 'name': 'paint_%d' % i})]
+    + [{'do': 'lua', 'code': _PAINT % ('clear', 0), 'timeout': 30}],
+}
+# #57 diagnostic (2026-12-06): lanes-ut-i80 with a longer drive and every miss kept, each with lanefix's target, free
+# pick, candidates and stuck pick (lanecheck_probe.lua), to see why the oncoming carriageway held 0.8 m short
+SUITES['diag-lanefix-ut-i80'] = {
+    'earth': True,
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM
+    + [{'do': 'lua', 'code': "rawset(_G, '__hwtLanesBadMax', 200) return true", 'timeout': 30}]
+    + lanecheck_steps(n=45),
+}
 SUITES['lanes-i5'] = {
     'earth': True,
     'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),

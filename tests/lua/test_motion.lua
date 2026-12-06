@@ -164,9 +164,11 @@ end
 
 function S.cars_in_view_and_close_rank_first()
   -- two cars with the same reach time: one in the middle of the view 60 m ahead, one behind the camera
-  local p, pc = playerAt(1000, 1, 30)
+  -- (the player's car in world space where its s says, 10 m ahead of the chase camera: #67's camera key is for a
+  -- camera away from the car)
+  local p, pc = playerAt(1000, 1, 30, { y = 1000 })
   local cam = { x = 0, y = 990, z = 2, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 }
-  local pos = function(c) return 0, c.s - c.len / 2, 0 end
+  local pos = function(c) return 0, c.s - c.len / 2, 0, 0, 1 end
   local ctx = { cam = cam, posOf = pos }
   local seen = car(1, 1060, 1, 30)
   local unseen = car(2, 900, 1, 30)

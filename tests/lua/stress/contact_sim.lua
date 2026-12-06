@@ -195,6 +195,17 @@ function R.run(P)
   local failObj, coverT, spawnSeen = {}, {}, {}
   local hist = {}
   res.hist = ''
+  res.flicker, res.flickerReal, res.flickWhy = 0, 0, {}
+  res.maxFlicker = P.maxFlicker
+  do   -- why each soft body went back to a model (demWhy is cleared in the frame it is used)
+    local tiersM, realM = require('hwTraffic/tiers'), require('hwTraffic/real')
+    local od, ou = tiersM.flickOrig or tiersM.onDemoted, realM.flickOrig or realM.unbind
+    tiersM.flickOrig, realM.flickOrig = od, ou      -- (not stacked when runs share one Lua state)
+    tiersM.onDemoted = function(T, c, ...) c.flickWhy = c.demWhy or 'demoted'; return od(T, c, ...) end
+    realM.unbind = function(c, ...) if c and not c.flickWhy then c.flickWhy = 'unbind' end; return ou(c, ...) end
+  end
+  local flick = setmetatable({}, { __mode = 'k' })
+  local FLICKER_M, FLICKER_S = 60, 3
   local snap, prevPB = nil, nil
   local lastPhysTouch = -math.huge
   local G = { E = E, main = main, micro = micro, geo = geo, rand = rand, config = config }
@@ -324,6 +335,35 @@ function R.run(P)
     end
     prevPB = pb
     main.onUpdate(dt, dt, dt)
+    -- flicker near him (owner 2026-12-06, #99: "cars parked near the player when stuck in traffic often jitter in/out of
+    -- LOD phases and being/not being soft body"): a car within FLICKER_M that goes back to a tier it left less than
+    -- FLICKER_S ago (real -> model -> real, near -> puppet -> near) is one flicker
+    if t >= warm and main.S.W and main.S.T and main.S.T.ctx and main.S.T.ctx.posOf then
+      local ctx = main.S.T.ctx
+      for cwId, ms in pairs(main.S.W.mic) do
+        for _, c in ipairs(ms.cars) do
+          if c ~= main.S.player and not c.guest then
+            local x, y = ctx.posOf(c, cwId)
+            local f = flick[c]
+            if x and (x - E.player.pos.x) ^ 2 + (y - E.player.pos.y) ^ 2 < FLICKER_M * FLICKER_M then
+              local tier = c.tier == 'real' and 'real' or c.tier
+              if not f then flick[c] = { tier = tier, prev = nil, at = t }
+              elseif f.tier ~= tier then
+                if f.tier == 'real' then f.why = (c.flickWhy or (c.gaveWay and 'gaveWay') or 'other'):gsub(' ', '_'):gsub('displaced_by_%d+_', 'd_'):sub(1, 40) end
+                c.flickWhy = nil
+                if f.prev == tier and t - f.at < FLICKER_S then
+                  res.flicker = res.flicker + 1
+                  if f.tier == 'real' or tier == 'real' then res.flickerReal = res.flickerReal + 1 end
+                  local why = (tier == 'real' or f.tier == 'real') and tostring(f.why or '?') or ('lod_' .. f.prev .. '>' .. f.tier)
+                  res.flickWhy[why] = (res.flickWhy[why] or 0) + 1
+                end
+                f.prev, f.tier, f.at = f.tier, tier, t
+              end
+            elseif f then flick[c] = nil end
+          end
+        end
+      end
+    end
     -- per-car history near him (for triage of a failure only; never part of the verdict)
     if t >= warm - 1 and main.S.W and main.S.T and main.S.T.ctx then
       local S3, tiers = main.S, require('hwTraffic/tiers')
@@ -446,8 +486,11 @@ function R.run(P)
     end
   end
   local S = main.S
-  res.stats = S.T and S.T.stats and string.format('promo %d dem %d miss %d forced %s gave %s', S.T.stats.promotions or 0,
-    S.T.stats.demotions or 0, S.T.stats.misses or 0, tostring(S.T.stats.forced), tostring(S.T.stats.gaveWay)) or ''
+  res.stats = S.T and S.T.stats and string.format('promo %d dem %d miss %d forced %s gave %s | flicker %d (soft body %d)',
+    S.T.stats.promotions or 0, S.T.stats.demotions or 0, S.T.stats.misses or 0, tostring(S.T.stats.forced),
+    tostring(S.T.stats.gaveWay), res.flicker, res.flickerReal) or ''
+  for k, n in pairs(res.flickWhy) do res.stats = res.stats .. ' ' .. k .. '=' .. n end
+  res.flickWhy = nil
   res.diag = string.format('near<15m: LOD0 %d LOD1 %d impostor %d | doubled %d physTouch %d failNearPhys %d impFail %d | objects %d, visible-model frames %d, nearest model %.1f m, gaveWay %s, realSlots %s',
     res.lod0Near, res.lod1Near, res.impostorNear, res.doubled, res.physTouch, res.failNearPhys, res.impostorFail,
     (function() local n = 0; for _ in pairs(E.objects) do n = n + 1 end; return n end)(), res.nVis or 0, res.minDist or -1,

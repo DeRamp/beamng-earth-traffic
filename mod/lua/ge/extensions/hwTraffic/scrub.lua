@@ -53,7 +53,9 @@ local function anyCase(s)
   return '%f[%w]' .. p .. '%f[%W]'
 end
 
+M.LINE_MAX = 4000   -- longer log lines are cut (a report is for reading; and no pattern runs over a megabyte line)
 function M.cleanLine(l, userPat)
+  if #l > M.LINE_MAX then l = l:sub(1, M.LINE_MAX) .. ' <cut>' end
   local low = l:lower()
   if low:find('%f[%w]h2%f[%W]') or low:find('hardware hash') or low:find('hwid')
     or (low:find('steam') and (low:find('name') or low:find('persona') or low:find('user'))) then
@@ -64,7 +66,8 @@ function M.cleanLine(l, userPat)
   l = l:gsub('(/home/)[^/\r\n"\']+', '%1<you>')
   l = l:gsub('([Oo]ne[Dd]rive ?%- ?)[^\\/\r\n"\']+', '%1<removed>')
   l = l:gsub('7656119%d%d%d%d%d%d%d%d%d%d', '<removed>')
-  l = l:gsub('[%w%.%-_+]+@[%w%-]+%.[%w%.%-]+', '<removed>')
+  -- (from the start of a run only, %f: from every position of a long run the search grew with its square, #80)
+  l = l:gsub('%f[%w%.%-_+][%w%.%-_+]+@[%w%-]+%.[%w%.%-]+', '<removed>')
   l = scrubIps(l)
   l = scrubIp6(l)
   if userPat then l = l:gsub(userPat, '<you>') end

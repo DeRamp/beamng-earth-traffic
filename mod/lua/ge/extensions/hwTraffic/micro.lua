@@ -252,8 +252,17 @@ local function accIn(ms, d, lane, s, v, by, anticipate)
     end
   end
   -- yield: a car that should be real but has no slot keeps clear of the player
-  if d.yieldTo then
-    local p = d.yieldTo
+  -- #97 (owner, I-405 Bellevue: stopped in a through lane, "cars aren't driving around me"): the yield held a car in
+  -- the NEXT lane behind the stopped player as if he were in its own lane. One that could not be swapped (a gap in the
+  -- game's road graph) stood there for good, and its whole lane queued behind it. A player standing still (under
+  -- YIELD_STILL_MS) holds back only a car whose path his body covers; the others drive past him.
+  local yp = d.yieldTo
+  if yp and (yp.v or 0) < M.YIELD_STILL_MS and yp.lat and d.lat
+    and math.abs((d.lat or 0) - yp.lat) > ((d.width or 1.9) + (yp.width or 1.9)) / 2 + M.YIELD_SIDE_M then
+    yp = nil
+  end
+  if yp then
+    local p = yp
     if p.s > s then
       local g = p.s - p.len - s - config.v.contactGap_m * 0.5
       acc = min(acc, idm(d, v, max(g, 0.5), p.v, v0))
@@ -348,6 +357,23 @@ local function mobil(ms, d, by)
               bias = -v.courtesy
             else
               bias = nl < cur and v.keepRight or -v.keepRight
+            end
+          end
+          -- issue #71 (player: "stuck behind a slow heavy hauler, no overtaking"): following a slower car at a steady
+          -- gap, IDM's acceleration is ~0 in either lane until the desired speed is far off, so a car 15-25 km/h
+          -- slower than a driver wanted was never passed (gain under lcThreshold + passThreshold). A driver held
+          -- below his desired speed by the car ahead, with a faster (or empty) lane beside, gets a passing bonus
+          -- that grows with how much speed he is losing; full to the left (nl > cur), half to the right.
+          if cur >= 0 and nl >= 0 and not blk and not le then
+            local clead = neigh(by[cur], d.s, d)
+            local gapC = clead and (clead.s - clead.len - d.s)
+            -- (held: following it, at about its speed; a car closing on it still brakes the IDM way first)
+            if clead and gapC < v.passLook_m and abs(d.v - clead.v) < 2.5 then
+              local want = v0At(ms, d)
+              local deficit = want > 1 and (want - clead.v) / want or 0
+              if deficit > v.passDeficit and (not nlead or gapL > v.passLook_m or nlead.v > clead.v + 4) then
+                bias = bias + v.passStuck * min(1, (deficit - v.passDeficit) / 0.15) * (nl > cur and 1 or 0.5)
+              end
             end
           end
           local gain = aNew - aCur + v.politeness * (aNFnew - aNF + dOF) + bias - v.lcThreshold
@@ -658,18 +684,26 @@ function M.step(ms, st, dt, env)
       -- latV: the lateral rate at the end of the step (micro.pose draws a smooth curve through the steps with it)
       local target = M.laneLat(cw, d.lane, d.s)
       if d.lcT then
-        d.lcT = d.lcT + dt / lcDur
+        -- (owner 2026-12-06: "cars should only be able to merge when they have enough forward speed, they awkwardly
+        -- slide sideways"): the sideways speed never exceeds lcMaxSlope x the forward speed, so a car turns into the
+        -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off: the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
+        local span = abs(target - (d.lcFrom or d.lat))
+        local peak = 1.5 * span / lcDur
+        local lk = peak > 1e-6 and min(1, d.v * (v.lcMaxSlope or 1e9) / peak) or 1
+        d.lcT = d.lcT + dt / lcDur * lk
         if d.lcT >= 1 then d.lcT = nil; d.lat = target; d.latV = 0
         else
           local u = d.lcT
           local w = u * u * (3 - 2 * u)
           d.lat = d.lcFrom + (target - d.lcFrom) * w
-          d.latV = (target - d.lcFrom) * 6 * u * (1 - u) / lcDur
+          d.latV = (target - d.lcFrom) * 6 * u * (1 - u) / lcDur * lk
         end
       else
-        local k = min(1, dt / 1.5)
-        d.lat = d.lat + (target - d.lat) * k
-        d.latV = k < 1 and (target - d.lat) / 1.5 or 0
+        local dl = (target - d.lat) * min(1, dt / 1.5)
+        local capV = d.v * (v.lcMaxSlope or 1e9) + 0.1       -- (the same limit; 0.1 m/s lets a stopped car settle)
+        local cap = capV * dt
+        d.lat = d.lat + max(-cap, min(cap, dl))
+        d.latV = dt < 1.5 and max(-capV, min(capV, (target - d.lat) / 1.5)) or 0
       end
       -- leaving: off-ramp done, past the window end, or past the corridor end
       if d.lane == -1 then
@@ -784,6 +818,8 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   d.lane = lane
 end
 M.SHOULDER_U = 0.3
+M.YIELD_STILL_MS = 1.0       -- a player slower than this is standing: only the cars he is in the way of yield (#97)
+M.YIELD_SIDE_M = 0.6         -- side clearance (m) past both half widths at which a car's path misses his body
 
 -- add / remove a pinned car (player or real) to this carriageway's model
 function M.addPinned(ms, d)

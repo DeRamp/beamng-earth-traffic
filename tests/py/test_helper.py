@@ -184,6 +184,14 @@ class HelperTest(unittest.TestCase):
             srv.server_close()
 
 
+    def test_clean_is_fast_on_long_tokens(self):
+        # issue #80: the email pattern was tried from every position of a long run (32 KB: 5 s, a log: minutes)
+        import time
+        t = time.time()
+        out = H.clean("a" * 300000 + " joe.b+x@ex-ample.co.uk")
+        self.assertLess(time.time() - t, 0.5)
+        self.assertTrue(out.endswith(" <email>"))
+
 class TriageFetchTest(unittest.TestCase):
     """tools/triage/fetch_bundles.py: the report id from an issue body, and a bundle unpacked with its screenshot."""
     def test_ids_and_unpack(self):

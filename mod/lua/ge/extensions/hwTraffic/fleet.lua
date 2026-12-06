@@ -39,8 +39,33 @@ end
 -- 'simple_traffic_' prefix) to its config names, sorted, minus the parked twins and special vehicles
 -- (config.SIMPLE_SKIP). Read once from the player's install. readPc(path) -> table is injectable for tests.
 M.catalogue = nil
+-- Issue #82 (Aidan, 2026-12-05: "cars with liverys need to be stripped of their livery, the LOD transition is
+-- jarring"): a config with a livery (a skin / paint design / decal part, or a fleet name such as delivery or taxi) keeps
+-- it over the plain paint the swap gives it (real.repaint), so the model car in plain paint turned into a liveried van.
+-- Such configs are left out wherever the body has a plain one; a body that only has liveried ones keeps them (a
+-- full-quality car instead would cost far more).
+M.LIVERY_PART = { 'skin', 'livery', 'design', 'decal', 'logo', 'sticker' }
+M.LIVERY_NAME = { 'delivery', 'taxi', 'cab', 'rental', 'courier', 'utility', 'service', 'company', 'fleet', 'news',
+  'security', 'livery', 'postal', 'mail' }
+function M.hasLivery(name, pc)
+  local lname = (name or ''):lower()
+  for _, w in ipairs(M.LIVERY_NAME) do if lname:find(w, 1, true) then return true end end
+  local parts = type(pc) == 'table' and pc.parts
+  if type(parts) == 'table' then
+    for slot, val in pairs(parts) do
+      if type(val) == 'string' and val ~= '' and val ~= 'none' then
+        local ls, lv = tostring(slot):lower(), val:lower()
+        for _, w in ipairs(M.LIVERY_PART) do
+          if ls:find(w, 1, true) or lv:find(w, 1, true) then return true end
+        end
+      end
+    end
+  end
+  return false
+end
+
 function M.buildCatalogue(names, readPc)
-  local cat = {}
+  local cat, liveried = {}, {}
   local prefix = config.SIMPLE_MODEL .. '_'
   for _, name in ipairs(names) do
     local skip = false
@@ -51,11 +76,14 @@ function M.buildCatalogue(names, readPc)
       local body = type(pc) == 'table' and type(pc.parts) == 'table' and pc.parts[config.SIMPLE_MODEL .. '_model']
       if type(body) == 'string' and body ~= '' then
         if body:sub(1, #prefix) == prefix then body = body:sub(#prefix + 1) end
-        cat[body] = cat[body] or {}
-        table.insert(cat[body], name)
+        local into = M.hasLivery(name, pc) and liveried or cat
+        into[body] = into[body] or {}
+        table.insert(into[body], name)
       end
     end
   end
+  -- (a body with only liveried configs keeps them)
+  for body, l in pairs(liveried) do if not cat[body] then cat[body] = l end end
   for _, l in pairs(cat) do table.sort(l) end
   return cat
 end

@@ -260,6 +260,37 @@ function M.preference(c, ctx, cwId)
   return f
 end
 
+-- #67: the camera's own claim on the soft-body slots. With the camera more than camApart_m from the player (an orbit,
+-- cinematic or free camera), a car near the camera ranks as if its reach time were (distance / camNear_m) x
+-- camNearKey_s: so the cars the camera is right next to are soft bodies too, not only the ones near the player's car.
+-- nil when the camera is with the player (the ordinary chase camera: preference already covers it).
+function M.cameraKey(c, ctx, cwId)
+  local v = config.v
+  local cam, p = ctx.cam, ctx.player
+  if not (cam and ctx.posOf and p and p.x) then return nil end
+  local ax, ay = cam.x - p.x, cam.y - p.y
+  if ax * ax + ay * ay < v.camApart_m * v.camApart_m then return nil end
+  local x, y, z = ctx.posOf(c, cwId)
+  if not x then return nil end
+  -- (owner 2026-12-06, top-down screenshot: "a radius of invisibility where the models fade out near the camera when
+  -- it's far away from the player car"): BeamNG.Earth builds terrain and roads only round the player's car (~450 m
+  -- road graph, 1 km terrain block), so a soft body near a far camera had nothing to stand on. Past camPhysMax_m from
+  -- the player the cars by the camera stay LOD 0 models (tiers.updateNear ranks those by camera distance already).
+  local px, py = x - p.x, y - p.y
+  if px * px + py * py > v.camPhysMax_m * v.camPhysMax_m then return nil end
+  local dx, dy, dz = x - cam.x, y - cam.y, z + 0.8 - cam.z
+  local d = sqrt(dx * dx + dy * dy + dz * dz)
+  if d >= v.camNear_m * 2 then return nil end
+  return d / v.camNear_m * v.camNearKey_s
+end
+
+-- The time a car ranks by for the slots: its reach time x preference, or the camera's key when that is smaller.
+function M.rankTime(c)
+  local r = (c.reachT or huge) * (c.pref or 1)
+  if c.camKey and c.camKey < r then return c.camKey end
+  return r
+end
+
 -- Owner 2026-12-03: crashed-into cars "should only be swapped out as a last ditch cause or once the player has left
 -- the area". A wreck (real.updateBound) stays a soft body while the player is within wreckKeep_m: no 'far', 'gone'
 -- or road-graph-gap demotion, and only a car about to touch the player may take its slot.
@@ -357,6 +388,26 @@ function M.worldReach(c, ctx, cwId, noSteer)
   c.wrC = c.wrC or {}
   c.wrC.now, c.wrC.cw, c.wrC.r = now, cwId, r
   return r
+end
+
+-- A soft body's priority with hysteresis (#99 jam flicker): the smallest reach it had in the last holdReach_s. In a
+-- jam the reach of a car creeping beside a stopped player swings between ~1 s and never with every 0.1 m/s of crawl,
+-- so two cars traded the slot every 1-3 s (a swap and a model each time). A car he was about to reach a moment ago
+-- keeps its slot until it has stayed out of reach that long.
+-- Only while he is crawling (jamSlow_ms, contrarian on the #99 code #1-2: at speed a held 0 s kept the only slot from
+-- the next car he closed on), and never below forceRetry_s or to 0 (0 = touching him: never given up).
+function M.jamCrawl(ctx)
+  local p = ctx.player
+  local w = p and sqrt((p.wvx or 0) ^ 2 + (p.wvy or 0) ^ 2) or huge
+  return w < (config.v.jamSlow_ms or 0)
+end
+function M.heldReach(r, ctx, now)
+  local rk = M.worldReach(r, ctx, r.cwId)
+  local v = config.v
+  local hold = v.holdReach_s or 0
+  if hold <= 0 or not now or rk <= 0 or not M.jamCrawl(ctx) then r.wrLow = nil; return rk end
+  if not r.wrLow or rk <= r.wrLow or now - (r.wrLowAt or -huge) > hold then r.wrLow, r.wrLowAt = rk, now end
+  return min(rk, max(r.wrLow, v.forceRetry_s))
 end
 
 -- May soft body c be handed back to the model for a fault of its own (stalled, slewed off the road)? Not while the
@@ -459,6 +510,7 @@ function M.update(T, ctx)
         end
         c.reachT, c.gap, c.reachAt = r, gap, now
         c.pref = M.preference(c, ctx, p.cw)
+        c.camKey = M.cameraKey(c, ctx, p.cw)
         if M.inBubble(c, pm) then
           c.bubble, c.bubbleUntil = true, now + v.bubbleHold_s
         else
@@ -466,9 +518,10 @@ function M.update(T, ctx)
         end
         if c.bubble then nBubble = nBubble + 1 end
         if r < v.promoteHorizonFree_s then nClose = nClose + 1 end
-        if c.bubble or (r < v.candidateRange_m / 10 and abs(c.s - pc.s) < v.candidateRange_m) then cands[#cands + 1] = c end
+        if c.bubble or (r < v.candidateRange_m / 10 and abs(c.s - pc.s) < v.candidateRange_m)
+          or (c.camKey and c.camKey < v.camNearKey_s) then cands[#cands + 1] = c end
       else
-        c.bubble = nil
+        c.bubble, c.camKey = nil, nil
       end
     end
   end
@@ -562,7 +615,7 @@ function M.update(T, ctx)
   T.busy = nClose > v.busyCount
   T.horizon = T.busy and v.promoteHorizonBusy_s or v.promoteHorizonFree_s
   -- rank: bubble cars first, then reach time; incumbents get the bonus
-  local function key(c) return c.reachT * (c.pref or 1) - (c.tier == 'real' and v.incumbentBonus_s or 0) - (c.bubble and 1000 or 0) end
+  local function key(c) return M.rankTime(c) - (c.tier == 'real' and v.incumbentBonus_s or 0) - (c.bubble and 1000 or 0) end
   table.sort(cands, function(a, b) return key(a) < key(b) end)
   local want = {}
   local nWant = 0
@@ -620,7 +673,7 @@ function M.update(T, ctx)
         -- seen or not: its route ends before the gap, and the LOD 0 model it becomes looks the same
         T.demote[#T.demote + 1] = c
         st.demGap = (st.demGap or 0) + 1; c.demWhy = 'road graph gap'
-      elseif resident and not want[c] and not c.bubble and (c.reachT or huge) * (c.pref or 1) > v.demoteAt_s
+      elseif resident and not want[c] and not c.bubble and M.rankTime(c) > v.demoteAt_s
         and not (spare and pc and abs(c.s - pc.s) < ((c.s - pc.s) * (pm and pm.sign or 1) >= 0 and v.spareKeepAhead_m
           or v.spareKeepBehind_m)) then
         local hidden = not shielded
@@ -724,7 +777,7 @@ function M.update(T, ctx)
             local k
             local sh = false
             if must then
-              local rk = M.worldReach(r, ctx, r.cwId)
+              local rk = M.heldReach(r, ctx, now)
               local young = now - (r.realSince or -huge) < v.minResidency_s
               -- about to be hit (owner 2026-12-04: "I want it to swap a physics model in ... there are clearly more
               -- physics cars available that you haven't hit"): any soft body he is not touching, no margin
@@ -733,7 +786,16 @@ function M.update(T, ctx)
               -- it is still about as near as this car: contrarian on the round 5 code #1, a 6 s never-evict otherwise)
               local back = c.displacedBy == r and now - (c.displacedAt or -huge) < v.displacedCool_s
                 and rk <= ck + v.evictMargin_s
-              if rk > 0 and not back and (ck < v.giveWay_s and rk > ck or rk > ck + v.evictMargin_s * (young and 2 or 1)) then
+              -- (#99 jam flicker: a car not yet within forceRetry_s takes no soft body sitting right by him: in a jam
+              -- the cars ahead (reach ~1.5 s from a standstill) and the ones creeping up behind (never, then ~1 s)
+              -- took each other's slot every few seconds; it gets one once it is that close, or a free one)
+              local nearKeep = false
+              if ck >= v.forceRetry_s and (v.holdNear_m or 0) > 0 and ctx.posOf and p and p.x and M.jamCrawl(ctx) then
+                local rx, ry = ctx.posOf(r, r.cwId)
+                nearKeep = rx and (rx - p.x) ^ 2 + (ry - p.y) ^ 2 < v.holdNear_m ^ 2 or false
+              end
+              if rk > 0 and not back and not nearKeep
+                and (ck < v.giveWay_s and rk > ck or rk > ck + v.evictMargin_s * (young and 2 or 1)) then
                 k = rk
               end
             elseif not r.bubble and not keepWreck(r, p) and now - (r.realSince or now) >= v.displaceResidency_s then
@@ -784,7 +846,9 @@ function M.update(T, ctx)
         st.bubble = st.bubble + 1
         if not hidden then st.forced = st.forced + 1 end
         if overlapForced[c] then st.overlaps = st.overlaps + 1 end
-      elseif slot and not urgent and (forced or hidden) and promoted < v.maxPromotionsPerFrame then
+      -- #67: a car right next to a far camera is swapped even in its view: a model that close looks worse than a swap
+      elseif slot and not urgent and (forced or hidden or (c.camKey and c.camKey <= v.camForceKey_s))
+        and promoted < v.maxPromotionsPerFrame then
         T.promote[#T.promote + 1] = c
         c.promoting = true
         promotedNow = true
@@ -877,6 +941,7 @@ function M.onPromoteFailed(T, c, why, now)
   end
 end
 function M.onDemoted(T, c, now)
+  c.wrLow, c.wrLowAt = nil, nil                -- a held priority is not carried into its next stint (#99)
   T.real[c] = nil
   c.pinned, c.realSince, c.vid, c.sightAt, c.sightShielded = false, nil, nil, nil, nil
   c.tier = 'micro'

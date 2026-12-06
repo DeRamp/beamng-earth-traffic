@@ -18,6 +18,7 @@ local paints = require('hwTraffic/paints')
 local navgap = require('hwTraffic/navgap')
 local lanefix = require('hwTraffic/lanefix')
 local tdscompat = require('hwTraffic/tdscompat')
+local obstacles = require('hwTraffic/obstacles')
 
 local M = {}
 
@@ -255,6 +256,7 @@ end
 -- (measured once per vehicle) plus SWAP_GAP, so the tyres land just on the road. 0.7.0-test: own-pool cars used a
 -- fixed 0.5 m and taken-over cars a ground ray measured while they drove, so cars dropped in from above the road.
 M.SWAP_GAP = 0.05
+M.SWAP_LIFT_MAX_M = 0.15     -- a swap copies the model's drawn height only this far above the road (#64)
 M.HITCH_LIFT_M = 0.06
 M.RESCUE_SEEN_M = 400
 function M.clearOf(r, veh)
@@ -601,6 +603,8 @@ function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
     if M.blockedByPlayer(x, y, dx, dy, len, width, forced and spacing or nil, c.x, c.y, d and d.x, d and d.y,
       world.vehLength(pv), world.vehWidth(pv)) then return 'player' end
   end
+  -- a vehicle that is not ours (the car he stepped out of, a stopped car: obstacles.lua, issue #63)
+  if obstacles.blockedAt(x, y, dx, dy, len, width, forced and spacing or nil, M.blockedByPlayer) then return 'vehicle' end
   return M.blockedByReal(x, y, dx, dy, len, width, self, spacing)
 end
 
@@ -734,9 +738,12 @@ function M.finishBind(e)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
   -- the height the model car was just drawn at (puppets.lua, ground.carZ), so the swap does not jump
   -- (never lower than the road under it: on a grade an older smoothed height put the axles under the road)
+  -- issue #64 (player, 0.10: "soft bodies drop about 1 m at spawn"): the drawn height is rate-limited (ground.limit),
+  -- so on a downgrade or after a profile correction it can sit up to a metre above the road; a stand-in set down there
+  -- fell. At most SWAP_LIFT_MAX_M above the road now: the body lands on its wheels, the model's float is not copied.
   if car.zSmooth and car.zSmoothT and now() - car.zSmoothT < 0.5 and math.abs(car.zSmooth - g) < 1.5 and not withTrailer
     and car.zSmooth >= g then
-    g = car.zSmooth
+    g = math.min(car.zSmooth, g + M.SWAP_LIFT_MAX_M)
   end
   -- clear space: never teleport into another real car or the player
   local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e,
