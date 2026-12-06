@@ -228,9 +228,10 @@ def drop_ramp_counts(placed, ratio=0.35, window_m=10000, min_median=3000):
 
 
 def build_region(a, region, meta, chains, points, dets, groups, attribution, by_ref=True, snap_m=SNAP_M,
-                 cls_of=chain_class, src_fmt=None):
+                 cls_of=chain_class, src_fmt=None, flow=None):
     """Count points + detectors onto the chains of one region, conflated and written as <out>/<region>/ with an entry
-    in <out>/index.json. points: see place_points; dets: detector dicts (conflate)."""
+    in <out>/index.json. points: see place_points; dets: detector dicts (conflate). flow: a flowmodel.FlowModel for
+    road with no count nearby (else OSM lanes x a typical volume)."""
     if region in STATES:     # regions share us/ (and profile group keys) with the US states: DE is Delaware
         raise SystemExit(f'region key {region!r} is a US state code; pick another (Germany is DEU)')
     built = time.strftime('%Y-%m-%d')
@@ -258,7 +259,7 @@ def build_region(a, region, meta, chains, points, dets, groups, attribution, by_
             bb = c['bbox']
             cd = [d for d in by_road_dets.get('', []) if bb[0] - 0.002 <= d['lat'] <= bb[2] + 0.002 and
                   bb[1] - 0.003 <= d['lon'] <= bb[3] + 0.003]
-        conflate.conflate_chain(c, sidx, groups, [], cd, region, a.year)
+        conflate.conflate_chain(c, sidx, groups, [], cd, region, a.year, flow)
         cid = f'{region}{k + 1:04d}'
         cf = chain_file(c, region, cid, built)
         cf['attribution'] = attribution

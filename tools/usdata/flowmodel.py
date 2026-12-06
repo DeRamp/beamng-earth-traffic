@@ -393,7 +393,10 @@ def _bisect(s, x):
 class FlowModel:
     """Predicts two-way AADT, semi share and urban/rural for points on the build's chains."""
 
-    def __init__(self, chains, cache_dir=None, model=None, motorway=lambda c: True, log=print):
+    def __init__(self, chains, cache_dir=None, model=None, motorway=lambda c: True, log=print, population='auto'):
+        """population: 'auto' (Meta HRSL, or Overture buildings where HRSL has nothing round the chains) or
+        'buildings' (always Overture buildings: HRSL has no tiles for Canada, and a Canadian province's grid reaches
+        into the US, so 'auto' saw US people and took Toronto as empty, 2026-12-06)."""
         self.m = model or load()
         if not chains:
             raise Unavailable('no chains')
@@ -404,13 +407,15 @@ class FlowModel:
         mlon = 4.0 / max(0.2, math.cos(math.radians(max(abs(min(lat)), abs(max(lat))))))
         bb = (round(min(lon) - mlon, 2), round(max(-89.0, min(lat) - mlat), 2), round(max(lon) + mlon, 2),
               round(min(89.0, max(lat) + mlat), 2))
-        log(f'  flow model: population grid {bb} (Meta HRSL)')
         try:
-            pop = fetch_population(bb, cache_dir)
             np = _np()
-            if pop.box(np.array(lon[::50]), np.array(lat[::50]), 30).mean() < 1000:
-                log('  flow model: no HRSL population here; using Overture buildings x %.1f people instead '
-                    '(a few minutes)' % PEOPLE_PER_BUILDING)
+            pop = None
+            if population != 'buildings':
+                log(f'  flow model: population grid {bb} (Meta HRSL)')
+                pop = fetch_population(bb, cache_dir)
+            if pop is None or pop.box(np.array(lon[::50]), np.array(lat[::50]), 30).mean() < 1000:
+                log('  flow model: %s; population from Overture buildings x %.1f people (a few minutes)'
+                    % ('asked for' if pop is None else 'no HRSL population here', PEOPLE_PER_BUILDING))
                 b = fetch_buildings(bb, cache_dir)
                 pop = Grid(b.a * PEOPLE_PER_BUILDING, b.lon0, b.lat1)
             pb = (round(min(lon) - 0.5, 2), round(min(lat) - 0.4, 2), round(max(lon) + 0.5, 2), round(max(lat) + 0.4, 2))

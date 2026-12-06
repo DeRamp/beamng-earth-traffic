@@ -73,7 +73,7 @@ local function newModel(cor)
 end
 
 -- W, wm: a model already built and warmed (the soft load below)
-local function startModel(cor, W, wm)
+local function startModel(cor, W, wm, quiet)
   S.cor = cor
   ground.reset()
   navgap.reset(); lanefix.reset()
@@ -93,8 +93,9 @@ local function startModel(cor, W, wm)
   recorder.clear()
   local km = 0
   for _, id in ipairs(cor.order) do km = km + cor.cways[id].line.length / 1000 end
-  msg(string.format('corridor "%s": %d carriageways, %.1f km, model clock %02d:%02d, warmed %.1f h in %.0f ms',
-    cor.name or '?', #cor.order, km, math.floor(hour), math.floor((hour % 1) * 60), wm.hours, wm.ms))
+  local text = string.format('corridor "%s": %d carriageways, %.1f km, model clock %02d:%02d, warmed %.1f h in %.0f ms',
+    cor.name or '?', #cor.order, km, math.floor(hour), math.floor((hour % 1) * 60), wm.hours, wm.ms)
+  if quiet then S.status = text; diag.log('I', 'main', '%s', text) else msg(text) end
   diag.event('corridor', { name = cor.name, source = cor.source, km = km, carriageways = #cor.order,
     warm_h = wm.hours, warm_ms = wm.ms })
 end
@@ -151,6 +152,38 @@ function M.loadUSSoft()
   return true
 end
 
+-- Map fallback (2026-12-06, Aidan: "the mod isnt even putting fake data or spawning cars on any highways" in Canada
+-- outside Quebec). With data installed, a motorway no pack knows got nothing: the auto load only asked the data.
+-- Now, on BeamNG.Earth, a fast divided road under the player with no data gets a corridor traced from Earth's own
+-- road graph (corridorLoad.buildHere) with the world model's volume (worldflow.lua). Earth's graph reaches only a
+-- few hundred metres round the player, so followMap builds it again further on as the player drives, and a data
+-- road found again takes over. Off with config.t.mapFallback.
+M.MAP_MIN_M = 300          -- a traced road shorter than this is not loaded
+M.MAP_END_M = 250          -- rebuilt when the player is this close to the end of their carriageway
+local function mapFallback(quiet)
+  if not (config.t.mapFallback and world.earthReady()) then return false end
+  local ok, why = corridorLoad.fastRoadHere()
+  if not ok then
+    if why ~= S.mapWhyLogged then S.mapWhyLogged = why; diag.log('I', 'corridor', 'no map fallback here: %s', why) end
+    return false
+  end
+  local cor, err = corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
+  local cw = cor and cor.cways[cor.order[1]]
+  if not cw or cw.line.length < M.MAP_MIN_M then
+    local e = cor and string.format('road graph only %.0f m long', cw and cw.line.length or 0) or tostring(err)
+    if e ~= S.mapWhyLogged then S.mapWhyLogged = e; diag.log('I', 'corridor', 'no map fallback here: %s', e) end
+    return false
+  end
+  S.mapWhyLogged = nil
+  cor.auto, cor.name = 'map', 'no data: estimated (' .. why .. ')'
+  if S.W then M.unloadCorridor(true) end
+  S.mapT, S.mapUsT = world.now(), world.now()
+  startModel(cor, nil, nil, quiet)
+  diag.event('mapFallback', { why = why, km = cw.line.length / 1000, carriageways = #cor.order })
+  return true
+end
+M.mapFallback = mapFallback
+
 local function stepUSSoft()
   local job = S.usJob
   if not job then return end
@@ -180,7 +213,12 @@ local function stepUSSoft()
     diag.log('I', 'corridor', 'no corridor here: %s', tostring(job.err))
   end
   if job.cor then S.usWhyLogged = nil end
-  if not job.cor then S.easeNext = nil; return end
+  if not job.cor then
+    -- no data road here: on a fast divided road, estimated traffic from the road graph instead
+    if not S.W and S.usWhy and S.usWhy:find('no motorway', 1, true) then mapFallback() end
+    S.easeNext = nil
+    return
+  end
   if S.W then M.unloadCorridor() end
   startModel(job.cor, job.W, job.wm)
   diag.log('I', 'corridor', 'soft load: %.0f ms over %d frames (%.1f s)', job.ms, job.frames, world.now() - job.t0)
@@ -294,6 +332,28 @@ local function followUS(now)
   end
 end
 
+-- Keeps a map-fallback corridor under the player: built again (easing in) near the end of the traced road, after
+-- leaving it for a few seconds, and after a BeamNG.Earth rebase (its lines are game coordinates, with no latitude /
+-- longitude to place again); every few seconds the data is asked again, and a data road found replaces it.
+local function followMap(now)
+  if not (S.cor and S.cor.auto == 'map' and S.W) or S.usJob or world.rebasing() then return end
+  if now - (S.mapT or 0) < 1 then return end
+  if config.t.autoLoadUS and corridorLoad.usAvailable() and now - (S.mapUsT or 0) > 5 then
+    S.mapUsT = now
+    M.loadUSSoft()     -- a data road under the player replaces this corridor (stepUSSoft); none: nothing changes
+    return
+  end
+  local cw = S.playerCw and S.cor.cways[S.playerCw]
+  local near = S.onCorridor and cw and S.player and cw.line.length - S.player.s < M.MAP_END_M
+  if S.onCorridor and not near then S.mapOffT = nil; return end
+  S.mapOffT = S.mapOffT or now
+  if near or now - S.mapOffT > 3 then
+    S.mapOffT, S.mapT = nil, now
+    S.easeNext = true
+    if not mapFallback(true) and not near then M.unloadCorridor(true) end
+  end
+end
+
 function M.buildHere(ahead, behind)
   local cor, err = corridorLoad.buildHere(ahead, behind)
   if not cor then msg('cannot build a corridor here: ' .. tostring(err)); return false end
@@ -301,7 +361,7 @@ function M.buildHere(ahead, behind)
   return true
 end
 
-function M.unloadCorridor()
+function M.unloadCorridor(quiet)
   if S.W then
     for _, id in ipairs(S.W.cor.order) do
       for _, c in ipairs(S.W.mic[id].cars) do if c.vid then real.unbind(c) end end
@@ -311,7 +371,7 @@ function M.unloadCorridor()
   nearmodels.hideAll()
   fade.reset()
   S.cor, S.W, S.T, S.player, S.puppetSet, S.nearSet, S.lod1Set, S.farSet = nil, nil, tiers.new(), nil, {}, {}, {}, {}
-  msg('corridor unloaded')
+  if quiet then S.status = 'corridor unloaded' else msg('corridor unloaded') end
 end
 
 function M.takeover()
@@ -910,6 +970,7 @@ local function tryAutoLoad()
   end
   local packs = corridorLoad.listPacks()
   if #packs > 0 then M.loadPack(packs[1]); return end
+  if mapFallback() then return end
   -- no road data at all: the zip ships none (it is built on the player's PC). Say where it goes, once per level.
   if not S.noDataSaid then
     S.noDataSaid = true
@@ -1066,6 +1127,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   pcall(earthcompat.update)
   pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
   diag.run('usdata', followUS, t)
+  diag.run('mapfallback', followMap, t)
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
     if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
@@ -1108,7 +1170,11 @@ function M.onBeamNGEarthRebased(info)
   -- calibrated corridor stays calibrated (harness beside-road 2026-12-03: zCal = nil here needed the player within
   -- 25 m of a line to calibrate again; teleported 150 m beside the road, nothing was drawn at all, the owner's "near a
   -- highway but not on it, I can't see any traffic"). It is checked again on the next calibration.
-  if S.cor then corridorLoad.replace(S.cor) end
+  if S.cor and S.cor.auto == 'map' then
+    -- traced in the old game coordinates: dropped, and traced again on the next auto load
+    M.unloadCorridor(true)
+    S.autoTried = 0
+  elseif S.cor then corridorLoad.replace(S.cor) end
   earthlights.rebased()
   ground.reset()
   navgap.reset(); lanefix.reset()

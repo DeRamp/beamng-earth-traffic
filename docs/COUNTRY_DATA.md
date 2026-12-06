@@ -14,6 +14,7 @@ builder falls back to the profiles of the country before the dash, and `CA` is C
 | `NZ` New Zealand | `tools/build_nz.py` | NZTA state highway monitoring sites: AADT one year back (else 2-3), both directions or one carriageway | None open: the built-in typical profile (grade C at best) | Heavy vehicle share (no semi share) | CC BY 4.0 |
 | `FI` Finland | `tools/build_fi.py` | Fintraffic Digitraffic TMS stations: every vehicle, 34 days sampled across last year | Each station-direction's own | Per-vehicle class: trucks = classes 2, 4, 5; semis = 4 (semi-trailer) and 5 (full trailer) | CC BY 4.0 |
 | `CAN-QC` Quebec, Canada | `tools/build_ca.py` | MTMD "Débit de circulation": estimated AADT (DJMA) on every traffic section of the provincial network, newest year within 4 (2025), both directions together (half each way) | The ministry's permanent counting stations (yearly report, average hour by working day / Saturday / Sunday), both directions' shape; elsewhere the Quebec autoroute / highway average | % trucks per section (no semi share) | CC BY 4.0 |
+| `CAN-ON`, `CAN-AB`, `CAN-BC`, `CAN-MB`, `CAN-SK`, `CAN-NB`, `CAN-NS`, `CAN-PE`, `CAN-NL`, `CAN-YT`, `CAN-NT`: the rest of Canada | `tools/build_ca.py` | **Estimated**: no open counts with locations, so the flow model (US gap model, population from Overture buildings) | Quebec's station average (national groups `CAN|<class>|U/R`) | Flow model's semi share | OSM ODbL; model inputs CC BY 4.0 / CDLA |
 
 Roads: OSM motorways; with `--trunk` (GB), `--b-roads` (DE) or by default (AU, NZ, FI, CAN-QC) also one-way (dual
 carriageway) trunk roads. Geometry,
@@ -52,6 +53,7 @@ python tools/build_de.py --osm-pbf germany-latest.osm.pbf --b-roads             
 python tools/build_nz.py --osm-json nz_overpass.json                            # ~1 min (query in the script)
 python tools/build_fi.py --osm-pbf finland-latest.osm.pbf                       # ~1 h first time, days cached
 python tools/build_ca.py --province QC --osm-pbf quebec-latest.osm.pbf           # ~5 min, 54 MB sections + 200 reports
+python tools/build_ca.py --province ON --osm-pbf ontario-latest.osm.pbf          # estimated; build QC first (profiles)
 ```
 
 Caches go to `dist/<country>_cache/`. Not available from the cloud on 2026-12-03: Victoria's open data downloads
@@ -67,9 +69,24 @@ Quebec's sections are lines, not points: each section with an AADT gets a count 
 lanes filed under the main route's number). OSM chains from the extract that took no count and carry no Quebec route
 number (Ontario's 417, New Brunswick's 2) are left out.
 
-Other provinces, checked 2026-12-05: Alberta publishes yearly AADT with vehicle classes (open.alberta.ca, OGL-Alberta)
-but only by highway, control section and km, with no coordinates, and its map service with the geometry says internal
-use only. Ontario's open AADT ends in 2016. British Columbia's Traffic Data Program has no open bulk download.
+Other provinces, checked 2026-12-05/06: Alberta publishes yearly AADT with vehicle classes (open.alberta.ca,
+OGL-Alberta) but only by highway, control section and km, with no coordinates, and its map service with the geometry
+(traffic_layers_public) is licensed for internal use only. Ontario's open AADT CSV ends in 2010 (2016 only from the
+MTO library); the LHRS base points could place it, but files.ontario.ca is not reachable from the cloud build.
+British Columbia's Traffic Data Program has no open bulk download.
+
+So every other province and territory gets **estimated** traffic (until 0.12 they had none at all: the mod only loads
+roads that some pack has). Motorways and dual-carriageway trunk roads from the province's OSM extract; each chain
+goes to the province (or US state) most of its length lies in by the Natural Earth 1:10m admin-1 polygons, so a
+road near a border is in one pack only. Motorway chains are class 1, trunk chains class 3 (at-grade junctions: the
+flow model's `access_full` = 0). Volumes and semi share are the flow model's ([FLOW_MODEL.md](FLOW_MODEL.md)) with
+population from Overture buildings x 1.9: Meta HRSL has no Canada, and a province's 4-degree grid reaches into the
+US, where `population='auto'` would find HRSL people and take Toronto as empty. Hourly profiles: Quebec's station
+average, copied to the national groups `CAN|1|U/R` (motorway), `CAN|2|…` and `CAN|3|…` (trunk). Grade D in game.
+
+Outside any pack (anywhere on BeamNG.Earth), a fast divided road under the player gets a corridor traced from
+Earth's own road graph with the in-game world model's volume (`config.t.mapFallback`, main.mapFallback): shorter
+(Earth's graph reaches a few hundred metres) and rebuilt as the player drives, but never nothing.
 
 ## Station rows for the fallback model
 

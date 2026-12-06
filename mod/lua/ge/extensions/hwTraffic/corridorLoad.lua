@@ -307,6 +307,34 @@ local function worldDemand(spec, divided)
 end
 M.worldDemand = worldDemand
 
+-- Is the player on a fast divided road (a motorway or expressway) the data does not know? For the automatic map
+-- fallback (main.mapFallback, 2026-12-06: Aidan saw no traffic at all on Canadian highways outside Quebec, where no
+-- pack has the road). BeamNG.Earth's graph has a speed on every link (the posted limit, else its road class's
+-- default) and calls a link of FAST_MS or more a fast road (navgraph FAST_HALO_MS: motorways, fast trunk roads); a
+-- one-way link that fast with 2+ lanes is a carriageway of a divided highway, not a town street or a ramp.
+M.FAST_MS = 24.5          -- m/s (55 mph, 88 km/h), BeamNG.Earth navgraph.FAST_HALO_MS
+M.FAST_NEAR_M = 30        -- the player within this of the road (on the shoulder counts)
+function M.fastRoadHere()
+  local m = mapData()
+  if not m then return false, 'no road graph' end
+  local veh = world.playerVehicle()
+  if not veh then return false, 'no player vehicle' end
+  local p = world.vehPose(veh)
+  local okR, n1, n2, dist = pcall(map.findClosestRoad, p)
+  if not okR or not n1 or not n2 then return false, 'no road near the player' end
+  if dist and dist > M.FAST_NEAR_M then return false, 'no road within ' .. M.FAST_NEAR_M .. ' m' end
+  local l = getLink(m, n1, n2)
+  if not l then return false, 'no link' end
+  if not l.oneWay then return false, 'a two-way road (not a divided highway)' end
+  local sp = tonumber(l.speedLimit) or 0
+  if sp < M.FAST_MS then return false, string.format('a slow road (%.0f km/h)', sp * 3.6) end
+  local a = l.inNode or n1
+  local b = (a == n1) and n2 or n1
+  local lanes = linkLanes(l, a, m.nodes[b] and m.nodes[b].radius)
+  if lanes < 2 then return false, 'one lane (a ramp?)' end
+  return true, string.format('%d lanes at %.0f km/h', lanes, sp * 3.6)
+end
+
 -- Build a corridor from the road under the player: `ahead` m forward, `behind` m back, plus the opposite direction
 -- (the other side of a two-way road, or a parallel one-way road within 45 m to the left).
 function M.buildHere(ahead, behind)
