@@ -151,6 +151,7 @@ end
 
 local function cleanup()
   rawset(_G, 'trafficDriverStyles', nil)
+  rawset(_G, 'beamngEarth_trafficstyles', nil)
   cars.styler = nil
 end
 
@@ -243,6 +244,27 @@ function S.old_api_ignored()
   T.ok(tdscompat.api() == nil, 'version 0 not used')
   rawset(_G, 'trafficDriverStyles', { getModCars = function() return { ids = {} } end })
   T.ok(tdscompat.api() == nil, 'no api table: not used')
+  cleanup()
+end
+
+-- The same styles built into BeamNG.Earth (beamngEarth_trafficstyles, Earth's trafficStyles setting) carry the same
+-- API: used when the add-on is not there; the add-on wins when both are
+function S.earth_built_in_api_used()
+  local on = { v = true }
+  local calls = fakeTds(on)
+  local api = rawget(_G, 'trafficDriverStyles').api
+  rawset(_G, 'trafficDriverStyles', nil)
+  rawset(_G, 'beamngEarth_trafficstyles', { api = api })
+  tdscompat.update()
+  T.ok(cars.styler ~= nil, 'built-in styles on: styler set')
+  local c = make(1)[1]
+  T.ok(c.tds and c.tds.style, 'a driver from the built-in styles')
+  T.ok(tdscompat.equip(91, c) and calls.equip[1].vid == 91, 'built-in equip called')
+  T.ok(tdscompat.unequip(91) and calls.unequip[1] == 91, 'built-in unequip called')
+  local other = { version = 1, enabled = function() return true end }
+  rawset(_G, 'trafficDriverStyles', { api = other })
+  T.ok(tdscompat.api() == other, 'the add-on wins when both are there')
+  rawset(_G, 'beamngEarth_trafficstyles', nil)
   cleanup()
 end
 
