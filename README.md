@@ -62,6 +62,8 @@ The animations are drawn straight from the mod's own traffic code run offline, n
 
 ![Coverage by country](docs/media/coverage.svg)
 
+**[Open the interactive map](https://deramp.github.io/beamng-earth-traffic/map/)** to see every highway that has data, coloured by data grade.
+
 | | Countries | What the data gives |
 |---|---|---|
 | **Tier 1** | USA, Great Britain, Germany, Finland · *coming soon:* Norway, Switzerland, Austria | Hourly counts with truck share |
