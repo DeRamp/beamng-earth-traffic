@@ -310,6 +310,29 @@ local function dataTab(S, main)
   check('quality overlay', config.o, 'quality')
   im.SameLine()
   check('estimated traffic where no data', config.t, 'mapFallback')
+  im.SameLine()
+  check("Earth's whole road graph", config.t, 'earthRoads')
+  im.SameLine()
+  check('grow estimated roads on', config.t, 'mapGrow')
+  im.SameLine()
+  check("Earth's distant routes", config.t, 'earthRoutes')
+  do
+    local er = require('hwTraffic/earthroads').status()
+    ctxt(GREY, string.format('Roads from: %s (%d nodes, %d links; converted %d times, last %.1f ms, max %.1f ms%s)',
+      er.source, er.nodes or 0, er.links or 0, er.builds or 0, er.lastMs or 0, er.maxMs or 0,
+      (er.errors or 0) > 0 and (', errors: ' .. tostring(er.lastErr)) or ''))
+    local rs = require('hwTraffic/earthroads').routesSummary()
+    if rs.wrapped or rs.tiles > 0 then
+      ctxt(GREY, string.format('Earth routes: %d tiles (%d far), %d pieces, %d points%s; %d sends, %d resets, tap %.2f ms%s',
+        rs.tiles, rs.far, rs.pieces, rs.points, rs.asking and ', asking' or (rs.paused and ', paused (Earth queue)' or ''),
+        rs.sends, rs.resets, rs.tapMs, rs.errors > 0 and (', errors: ' .. tostring(rs.lastErr)) or ''))
+    end
+    local ms = require('hwTraffic/mapstream').stats
+    if ms.grown + ms.failed > 0 then
+      ctxt(GREY, string.format('Estimated road grown on %d times (last %.1f ms, warming %.1f ms), %d failed%s', ms.grown,
+        ms.lastMs or 0, ms.lastWarmMs or 0, ms.failed, ms.lastWhy and (': ' .. tostring(ms.lastWhy)) or ''))
+    end
+  end
   if S.usWhy then ctxt(GREY, 'Last try: ' .. tostring(S.usWhy)) end
   if S.mapWhyLogged then ctxt(GREY, 'No estimated traffic here: ' .. tostring(S.mapWhyLogged)) end
   if not S.W then txt('No corridor.'); return end

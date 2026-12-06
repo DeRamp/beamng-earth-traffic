@@ -18,6 +18,7 @@
 -- graph had loaded stayed "unknown" for good: the cars kept the pack's lanes.
 local geo = require('hwTraffic/geo')
 local config = require('hwTraffic/config')
+local earthroads = require('hwTraffic/earthroads')   -- Earth's whole road graph, else the game's map
 
 local M = {}
 
@@ -227,7 +228,7 @@ end
 -- the map (a, b) at s, or false: the smallest shift (the median-side alignment preferred), and every candidate (edge of
 -- the three probes x lane alignment, a1, b1, a2, b2, ...) for the choice below
 local function measure(cw, s, zAt)
-  local mp = rawget(_G, 'map')
+  local mp = earthroads.map()
   if not (mp and mp.findClosestRoad and mp.getMap) then return false end
   local okm, m = pcall(mp.getMap)
   if not (okm and m and m.nodes) then return false end
@@ -457,7 +458,7 @@ local function findJoint(cw, m, P, Q, s0, s1)
 end
 
 function joints(cw, g, i0, K, now)
-  local mp = rawget(_G, 'map')
+  local mp = earthroads.map()
   if not (mp and mp.getMap) then return end
   local m
   for i = i0 - K, i0 + K - 1 do
@@ -696,7 +697,7 @@ M.rampRange = rampRange
 -- the game's distance from lane 0 to the lane for lane -1 at s (m, drawn), false where the game has none, nil where
 -- nothing is known (no graph, our road not mapped here, no height)
 local function rampAt(cw, s, zAt)
-  local mp = rawget(_G, 'map')
+  local mp = earthroads.map()
   if not (mp and mp.findClosestRoad and mp.getMap) then return nil end
   local okm, m = pcall(mp.getMap)
   if not (okm and m and m.nodes) then return nil end

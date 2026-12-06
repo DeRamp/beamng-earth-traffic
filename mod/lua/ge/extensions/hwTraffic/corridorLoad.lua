@@ -10,6 +10,7 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local usdata = require('hwTraffic/usdata')
 local worldflow = require('hwTraffic/worldflow')
+local earthroads = require('hwTraffic/earthroads')
 
 local M = {}
 
@@ -151,9 +152,13 @@ function M.calibrateZ(cor, x, y, z)
 end
 
 -- ------------------------------------------------------------------ build from the game's road graph
+-- The road graph and the map object it came from (findClosestRoad must ask the same one): BeamNG.Earth's whole graph
+-- (earthroads.lua: roads traced 1.1-1.5 km ahead where the game's clipped one gave 0.06-0.7 km), else the game's.
 local function mapData()
-  local ok, m = pcall(function() return map.getMap() end)
-  if ok and m and m.nodes then return m end
+  local mp = earthroads.map()
+  if not (mp and mp.getMap and mp.findClosestRoad) then return nil end
+  local ok, m = pcall(mp.getMap)
+  if ok and m and m.nodes then return m, mp end
   return nil
 end
 
@@ -216,7 +221,8 @@ end
 
 -- Follow the road from edge (a -> b) along direction, choosing the straightest continuation, for `len` metres.
 -- reverse: walking against the traffic (the part behind the player), so one-way links are followed backwards.
--- Returns list of { node, pos, lanes, speed, branches } in travel order.
+-- Returns list of { node, pos, lanes, speed, branches } in travel order, and why it stopped short of `len` (nil when
+-- it did not): 'against one-way at node X', 'graph edge at node X' (no way on in the graph Earth has loaded), ...
 local function walk(m, a, b, len, reverse)
   local out = {}
   local prev, cur = a, b
@@ -227,7 +233,7 @@ local function walk(m, a, b, len, reverse)
   while dist < len and guard < 20000 do
     guard = guard + 1
     local pc = nodePos(m, cur)
-    if not pc then break end
+    if not pc then return out, 'graph edge at node ' .. tostring(cur) .. ' (not in the graph)' end
     local pp = nodePos(m, prev)
     local dx, dy = pc.x - pp.x, pc.y - pp.y
     local dl = math.sqrt(dx * dx + dy * dy)
@@ -239,10 +245,13 @@ local function walk(m, a, b, len, reverse)
     out[#out + 1] = e
     -- choose the next node
     local best, bestDot = nil, 0.7
+    local seen, against1, bent, rough = 0, 0, 0, 0
     local hx, hy = dx / math.max(dl, 1e-6), dy / math.max(dl, 1e-6)
     for nb, l in pairs(neighbours(m, cur)) do
-      if nb ~= prev then
-        local pn = nodePos(m, nb)
+      -- #123 (AK-2, 2026-12-06): a neighbour missing from m.nodes ("attempt to index local 'pn'"): no way on there
+      local pn = nb ~= prev and nodePos(m, nb)
+      if pn then
+        seen = seen + 1
         local ex, ey = pn.x - pc.x, pn.y - pc.y
         local el = math.sqrt(ex * ex + ey * ey)
         local dot = (ex * hx + ey * hy) / math.max(el, 1e-6)
@@ -252,8 +261,19 @@ local function walk(m, a, b, len, reverse)
         local against = l.oneWay and l.inNode and (reverse and not inbound or not reverse and inbound)
         local cand = { node = nb, dot = dot, oneWay = l.oneWay, inbound = inbound, drivability = l.drivability }
         e.branches[#e.branches + 1] = cand
+        if dot <= 0.7 then bent = bent + 1
+        elseif against then against1 = against1 + 1
+        elseif (l.drivability or 1) < 0.25 then rough = rough + 1 end
         if not against and dot > bestDot and (l.drivability or 1) >= 0.25 then best, bestDot = nb, dot end
       end
+    end
+    if not best and dist < len then
+      local at = ' at node ' .. tostring(cur)
+      if seen == 0 then return out, 'graph edge' .. at end
+      -- the straight ways on (dot > 0.7) were blocked by a one-way or undrivable; a side road does not count
+      if against1 > 0 then return out, 'against one-way' .. at end
+      if rough > 0 then return out, 'undrivable link' .. at end
+      return out, 'no straight way on' .. at
     end
     if not best then break end
     prev, cur = cur, best
@@ -328,6 +348,56 @@ M.FAST_MS = 22.2          -- m/s (80 km/h, 50 mph)
 -- 55 mph, France's two-lane roads 80 km/h); 60 mph US highways, 100 km/h roads (NZ, AU, Germany's Bundesstrassen)
 -- and US trunks (rural default 65 mph) count.
 M.FAST_TWO_WAY_MS = 26.4  -- m/s (95 km/h, 59 mph)
+-- A two-way road the map calls a national route (OSM highway=trunk, or motorway) counts from 70 km/h (Aidan
+-- 2026-12-06, "a better indicator than speed limit"): the Trans-Canada across northern Ontario (17/11), the Yellowhead
+-- through Jasper and the Trans-Canada over Rogers Pass are posted 90 km/h by law (Ontario's and PEI's two-lane cap, the
+-- national parks), yet they are the main road. The class says how important a road is; the limit only says where it
+-- is. Minor roads (primary and below) still need FAST_TWO_WAY_MS. 70 km/h keeps trunk roads through towns out.
+M.MAJOR_TWO_WAY_MS = 19.4 -- m/s (70 km/h)
+M.MAJOR_CLASSES = { motorway = true, trunk = true }
+local CLASS_KEYS = { 'roadClass', 'class', 'highway' }
+local KNOWN_CLASSES = { motorway = true, trunk = true, primary = true, secondary = true, tertiary = true,
+  unclassified = true, residential = true, service = true, motorway_link = true, trunk_link = true,
+  primary_link = true, secondary_link = true, tertiary_link = true, living_street = true, track = true }
+-- Other places the road's class can come from (game x, y, unit heading hx, hy -> class or nil), tried in order when
+-- the link itself has none: registered by modules that read BeamNG.Earth's own road data.
+M.classSources = {}
+
+-- BeamNG.Earth's own class of the road nearest the player. Earth's game road graph has no class per link (its
+-- drivability is 1.0 for motorway, trunk, primary and secondary alike), but the raw graph its server sends keeps one
+-- traffic profile for the road nearest the graph's centre, the player: graph().trafficProfile = { roadClass, divided,
+-- carriageway } (BeamNG.Earth 1.10/1.11 beamngEarth/navgraph; internal, so every step is guarded). It must agree on
+-- divided vs two-way with the link under the player, else it is about another road (a junction) and is not used.
+function M.earthProfileClass(l)
+  local ng = rawget(_G, 'beamngEarth_navgraph') or package.loaded['beamngEarth/navgraph']
+  if type(ng) ~= 'table' or type(ng.graph) ~= 'function' then return nil end
+  local ok, g = pcall(ng.graph)
+  local tp = ok and type(g) == 'table' and g.trafficProfile
+  if type(tp) ~= 'table' or type(tp.roadClass) ~= 'string' then return nil end
+  if tp.divided ~= nil and l and (tp.divided and true or false) ~= (l.oneWay and true or false) then return nil end
+  return tp.roadClass
+end
+
+-- The road class (OSM highway value) of the link (n1 -> n2) under the player, or nil when nothing says.
+function M.roadClass(m, l, n1, n2)
+  for _, k in ipairs(CLASS_KEYS) do
+    local v = l and l[k]
+    if type(v) == 'string' and KNOWN_CLASSES[v] then return v end
+  end
+  local ep = M.earthProfileClass(l)
+  if ep and KNOWN_CLASSES[ep] then return ep end
+  local a, b = m and m.nodes and m.nodes[n1], m and m.nodes and m.nodes[n2]
+  if not (a and b and a.pos and b.pos) then return nil end
+  local x, y = (a.pos.x + b.pos.x) / 2, (a.pos.y + b.pos.y) / 2
+  local hx, hy = b.pos.x - a.pos.x, b.pos.y - a.pos.y
+  local hl = math.sqrt(hx * hx + hy * hy)
+  if hl <= 0 then return nil end
+  for _, f in ipairs(M.classSources) do
+    local ok, c = pcall(f, x, y, hx / hl, hy / hl)
+    if ok and type(c) == 'string' and KNOWN_CLASSES[c] then return c end
+  end
+  return nil
+end
 M.FAST_NEAR_M = 30        -- the player within this of the road (on the shoulder counts)
 M.NEAR_DATA_M = 60        -- a data road farther than this from the player is another road (loadUS notNear)
 -- A link's legal limit (m/s). BeamNG.Earth's link.speedLimit is what its AI drives: the posted limit lowered for a
@@ -342,12 +412,12 @@ function M.legalSpeed(l)
 end
 
 function M.fastRoadHere()
-  local m = mapData()
+  local m, mp = mapData()
   if not m then return false, 'no road graph' end
   local veh = world.playerVehicle()
   if not veh then return false, 'no player vehicle' end
   local p = world.vehPose(veh)
-  local okR, n1, n2, dist = pcall(map.findClosestRoad, p)
+  local okR, n1, n2, dist = pcall(mp.findClosestRoad, p)
   if not okR or not n1 or not n2 then return false, 'no road near the player' end
   if dist and dist > M.FAST_NEAR_M then return false, 'no road within ' .. M.FAST_NEAR_M .. ' m' end
   local l = getLink(m, n1, n2)
@@ -358,11 +428,14 @@ function M.fastRoadHere()
   local lanes, back = linkLanes(l, a, m.nodes[b] and m.nodes[b].radius)
   if not l.oneWay then
     -- an undivided highway (Aidan 2026-12-06: rural Alaska, NZ SH1): faster than FAST_TWO_WAY_MS, a lane each way
-    if sp < M.FAST_TWO_WAY_MS then
-      return false, string.format('a two-way road under %.0f km/h (%.0f km/h)', M.FAST_TWO_WAY_MS * 3.6, sp * 3.6)
+    local cls = M.roadClass(m, l, n1, n2)
+    local major = cls and M.MAJOR_CLASSES[cls]
+    local need = major and M.MAJOR_TWO_WAY_MS or M.FAST_TWO_WAY_MS
+    if sp < need then
+      return false, string.format('a two-way %s under %.0f km/h (%.0f km/h)', cls or 'road', need * 3.6, sp * 3.6)
     end
     if lanes < 1 or (back or 0) < 1 then return false, 'a two-way road without a lane each way' end
-    return true, string.format('two-way, %d+%d lanes at %.0f km/h', lanes, back, sp * 3.6)
+    return true, string.format('two-way %s, %d+%d lanes at %.0f km/h', cls or 'road', lanes, back, sp * 3.6)
   end
   if sp < M.FAST_MS then return false, string.format('a slow road (%.0f km/h)', sp * 3.6) end
   if lanes < 2 then return false, 'one lane (a ramp?)' end
@@ -373,17 +446,30 @@ end
 -- (the other side of a two-way road, or a parallel one-way road within 45 m to the left).
 function M.buildHere(ahead, behind)
   ahead, behind = ahead or 8000, behind or 3000
-  local m = mapData()
+  local m, mp = mapData()
   if not m then return nil, 'no road graph (map.getMap() is empty)' end
   local veh = world.playerVehicle()
   if not veh then return nil, 'no player vehicle' end
   local p, _, d = world.vehPose(veh)
-  local okR, n1, n2 = pcall(map.findClosestRoad, p)
+  local okR, n1, n2 = pcall(mp.findClosestRoad, p)
   if not okR or not n1 or not n2 then return nil, 'no road near the player' end
   local p1, p2 = nodePos(m, n1), nodePos(m, n2)
+  if not p1 or not p2 then return nil, 'the road near the player is not in the graph' end
+  -- Earth rebuilds and fills the graph (every 150 m the player moves, over several frames): the reverse index of a
+  -- table seen before may be stale, so it is built again for each corridor
+  outIndex[m] = nil
   if (p2.x - p1.x) * d.x + (p2.y - p1.y) * d.y < 0 then n1, n2 = n2, n1 end
-  local fwd = walk(m, n1, n2, ahead)
-  local back = walk(m, n2, n1, behind, true)
+  -- #123 (AK-2 in Fairbanks, 2026-12-06): Earth set the car down facing 191 deg across an eastbound one-way, the heading
+  -- picked westbound and both walks stopped after 60 m against the one-way. On a one-way link the travel direction is
+  -- the link's (inNode -> outNode), whatever the heading; a two-way road keeps the heading's.
+  local startLink = getLink(m, n1, n2)
+  if startLink and startLink.oneWay and startLink.inNode == n2 then n1, n2 = n2, n1 end
+  p1, p2 = nodePos(m, n1), nodePos(m, n2)
+  -- the direction of travel (the car's heading is not it when the car stands across the road)
+  local tl = math.max(1e-6, math.sqrt((p2.x - p1.x) ^ 2 + (p2.y - p1.y) ^ 2))
+  local t = vec3((p2.x - p1.x) / tl, (p2.y - p1.y) / tl, 0)
+  local fwd, stopA = walk(m, n1, n2, ahead)
+  local back, stopB = walk(m, n2, n1, behind, true)
   -- join: reversed back walk (without its first node, n2) then forward walk
   local nodes = {}
   for i = #back, 2, -1 do
@@ -424,13 +510,13 @@ function M.buildHere(ahead, behind)
     specB.points = shifted(specB, 1)
   else
     -- divided road: look for a one-way road going the other way within 45 m to the left
-    local left = vec3(-d.y, d.x, 0):normalized()
+    local left = vec3(-t.y, t.x, 0)
     for _, off in ipairs({ 14, 20, 26, 34, 44 }) do
       local q = p + left * off
-      local ok2, m1, m2 = pcall(map.findClosestRoad, q)
+      local ok2, m1, m2 = pcall(mp.findClosestRoad, q)
       if ok2 and m1 and m2 and m1 ~= n1 and m1 ~= n2 then
         local q1, q2 = nodePos(m, m1), nodePos(m, m2)
-        local dot = ((q2.x - q1.x) * d.x + (q2.y - q1.y) * d.y) / math.max(1e-6, (q2 - q1):length())
+        local dot = (q1 and q2) and ((q2.x - q1.x) * t.x + (q2.y - q1.y) * t.y) / math.max(1e-6, (q2 - q1):length()) or 0
         if dot < -0.8 or dot > 0.8 then
           if dot > 0 then m1, m2 = m2, m1 end
           local f2 = walk(m, m1, m2, behind + 500)
@@ -461,7 +547,9 @@ function M.buildHere(ahead, behind)
   else
     corridor.add(cor, cwA)
   end
-  cor.meta = { built = os.date('%Y-%m-%d %H:%M'), from = 'map graph', nodes = #nodes }
+  -- why each walk stopped short (nil: it went the whole way): main.mapFallback names it when the road is too short
+  cor.meta = { built = os.date('%Y-%m-%d %H:%M'), from = 'map graph', nodes = #nodes, stops = { ahead = stopA,
+    behind = stopB } }
   diag.log('I', 'corridor', 'built from the road graph: %d carriageways, %.1f km, %d ramps', #cor.order,
     cwA.line.length / 1000, #cwA.ramps)
   return cor

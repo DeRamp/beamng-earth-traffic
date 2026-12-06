@@ -1475,6 +1475,144 @@ SUITES['diag-ramps-ut-i80'] = {
 }
 
 
+# Research (2026-12-06, Aidan: "roads using in game generated data often don't extend far from the player"): how far
+# ahead the mod can see the road. reach_probe.lua every 10 s while driving: the clipped game graph (map.getMap), Earth's
+# unclipped server graph and, after a minute, Earth's distant-traffic routes (asked for by day, as its night lights do),
+# chained along the player's road. AK-2 Fairbanks has no data (map fallback); I-405 is a data road. By day, so Earth's
+# own lights are not asking for the routes too.
+_REACH = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reach_probe.lua'), encoding='utf-8').read()
+AK2_FAIRBANKS = {'lat': 64.8205, 'lon': -147.6941, 's': 'here', 'cw': None, 'hour': 12.5, 'us': True}
+
+
+def reach_steps(tag, base=6, asked=18, every=10, ai=False):
+    # ai: the game's own AI drives (traffic mode on Earth's graph), not our autopilot, which needs a corridor: on AK-2
+    # (diag-reach-quick 2026-12-06) the 416 m estimated corridor ended under it and the car stopped "off corridor"
+    go = ([{'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100}]
+          if ai else [{'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True}])
+    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtReach', nil) return true", 'timeout': 30},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'base'}] + go
+    for k in range(base):
+        steps += [{'sleep': every}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'sample'), 'timeout': 60, 'save': f'reach_{tag}_b{k:02d}'}]
+    steps += [{'mark': 'routes'}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'request'), 'timeout': 60, 'save': f'reach_{tag}_req'}]
+    for k in range(asked):
+        steps += [{'sleep': every}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'sample'), 'timeout': 60, 'save': f'reach_{tag}_r{k:02d}'}]
+    return steps + [{'do': 'lua', 'code': _REACH.replace('@ACTION@', 'stop'), 'timeout': 60, 'save': f'reach_{tag}_stop'},
+                    {'do': 'drive', 'mode': 'stop'} if ai else {'do': 'autopilot', 'on': False},
+                    {'do': 'perf', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['diag-reach-ak2'] = {
+    'earth': True,
+    'steps': earth_start(**AK2_FAIRBANKS) + [{'do': 'config', **_PLAYER}] + _WARM + reach_steps('ak2'),
+}
+SUITES['diag-reach-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + reach_steps('i405'),
+}
+# The quick version (Aidan 2026-12-06: "this could be a quick test"): AK-2 only, no traffic warm-up wait, 30 s measuring
+# only, then 60 s with the routes requested. One Earth launch plus about 2 minutes of driving.
+SUITES['diag-reach-quick'] = {
+    'earth': True,
+    'steps': earth_start(**AK2_FAIRBANKS) + reach_steps('ak2q', base=3, asked=6, ai=True),
+}
+
+
+# PR 127 check (2026-12-06, Aidan "go for it"): AK-2 Fairbanks by day with Earth's distant routes on (earthRoutes;
+# earthRoads and mapGrow left at their defaults). The game's AI drives (traffic mode); routes_probe.lua every 10 s
+# for 4 min: routesSummary, corridor ahead, mapstream.stats, fallback rebuilds, Earth's trafficvisuals status, speed.
+_ROUTES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'routes_probe.lua'), encoding='utf-8').read()
+
+
+def routes_steps(tag, n=24, every=10, ai=False):
+    # ai=False: our autopilot, which keeps to the corridor. The game's AI (traffic mode) took a side road off AK-2
+    # 70 s in on run 20261206_122144 and the corridor unloaded behind it.
+    go = ([{'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100}]
+          if ai else [{'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True}])
+    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
+             {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_{tag}_s00'},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'}] + go
+    for k in range(1, n + 1):
+        steps += [{'sleep': every}, {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_{tag}_s{k:02d}'}]
+    return steps + [{'do': 'drive', 'mode': 'stop'} if ai else {'do': 'autopilot', 'on': False},
+                    {'do': 'perf', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['diag-routes-ak2'] = {
+    'earth': True,
+    # earthRoutes set in memory before the place loads, so the first estimated corridor already asks for the routes
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2'),
+}
+# the same with the game's AI driving (traffic mode), as run 20261206_122144: a player who leaves the estimated road
+SUITES['diag-routes-ak2-ai'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2', ai=True),
+}
+
+# A data road with Earth's routes on (PR 127, 2026-12-06): earthRoutes must leave I-405 (US data) alone. 4 min of
+# drive-i405 with routes_probe at the end; drive-i405-4min is the same with earthRoutes off, as the control.
+SUITES['drive-i405-routes'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}]
+    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_end'}],
+}
+SUITES['drive-i405-4min'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}]
+    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_end'}],
+}
+
+_COSTSPLIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'costsplit_probe.lua'), encoding='utf-8').read()
+# Frame-cost split while Earth's route tiles stream in (2026-12-06), one launch, about 5 min after the load:
+#   1. parked baseline, earthRoutes OFF (Earth's lights off on our highway, earthLights 'ours'): does Earth's
+#      pendingPoints grow without our request? routes_probe every 10 s for 30 s, perf on, harness timers on
+#      (run 20261206_130943, 2 min: pendingPoints stayed 0, Earth requested nothing).
+#   2. earthRoutes ON, timers again (now with tap / Earth's own onMessage), autopilot on AK-2 for 3 min.
+# perf.jsonl lines carry x = { part = ms } from costsplit_probe.lua; the mod's code is not changed.
+# the same drive with earthRoutes OFF and the harness timers on: the frame cost of driving AK-2 without the routes
+# (is the p95 while tiles stream in the routes' or the drive's?)
+SUITES['diag-routes-ak2-off'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtCost', nil) return true", 'timeout': 30}] + routes_steps('ak2off', n=18),
+}
+
+_EXTEND = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'extend_probe.lua'), encoding='utf-8').read()
+# Why B is not carried on along the routes (2026-12-06, runs 130407 / 131400: A grew to 5.6 km, B stayed 2.2 km and
+# the next grow could not pair B): the AK-2 autopilot drive, extend_probe.lua + routes_probe.lua every 15 s.
+SUITES['diag-extend-ak2'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
+        {'do': 'freeze', 'on': False}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True},
+    ] + [x for k in range(1, 13) for x in ({'sleep': 15},
+                                          {'do': 'lua', 'code': _EXTEND, 'timeout': 60, 'save': f'extend_s{k:02d}'},
+                                          {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_s{k:02d}'})] + [
+        {'do': 'autopilot', 'on': False}, {'mark': 'end'},
+    ],
+}
+
+SUITES['diag-routes-ak2-cost'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
+        {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_off'},
+        {'do': 'perf', 'on': True}, {'mark': 'parked_off'},
+    ] + [x for k in range(4) for x in ([{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_off_s{k:02d}'}]
+                                        + ([{'sleep': 10}] if k < 3 else []))] + [
+        {'do': 'config', 't': {'earthRoutes': True}}, {'mark': 'routes_on'},
+        {'sleep': 2.5},
+        {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_on'},
+        {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_on_s00'},
+        {'do': 'freeze', 'on': False}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True},
+    ] + [x for k in range(1, 19) for x in ({'sleep': 10}, {'do': 'lua', 'code': _ROUTES, 'timeout': 60,
+                                                             'save': f'routes_on_s{k:02d}'})] + [
+        {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_late'},
+        {'do': 'autopilot', 'on': False}, {'do': 'perf', 'on': False}, {'mark': 'end'},
+    ],
+}
+
 # Release smoke test (Aidan 2026-12-06, workflow rules: every release passes it, never skipped; the full suite stays
 # nightly). One Earth launch, about 7 min. Hard gates, each stops the run with an error:
 #   - soft bodies are being driven in BOTH drive modes ('traffic', the default, and our own 'path' routes): at least

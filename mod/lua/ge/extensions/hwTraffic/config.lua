@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.12.1'
+M.VERSION = '0.13.0'
 -- Test-build label (workflow rules, Aidan 2026-12-06): `tools/make_zip.py --prs 86,87` writes hwTraffic/buildinfo.lua
 -- into the zip, e.g. '0.12.1-test+86.87@abc1234', shown on the ESC Traffic page and in the debug window title. A
 -- release zip has no buildinfo, so BUILD is the version. Checked with FS first so a release logs no missing-module error.
@@ -416,6 +416,16 @@ M.t = {
   -- on BeamNG.Earth, a fast divided road with no data (2026-12-06: Canada outside Quebec got no traffic at all) gets
   -- a corridor traced from Earth's road graph with the world model's volume (main.mapFallback)
   mapFallback = true,
+  -- roads read from BeamNG.Earth's whole road graph (earthroads.lua: traced 1.1-1.5 km ahead, where the game's clipped
+  -- map gives a few hundred metres) for the estimated corridors, lane fitting and road heights; off: the game's map
+  earthRoads = true,
+  -- an estimated corridor grows on ahead with the traffic carried over (mapstream.lua), instead of being traced and
+  -- loaded again near its end (every car round the player eased in again)
+  mapGrow = true,
+  -- BeamNG.Earth's distant-traffic route tiles kept and chained into long roads (earthroutes.lua, plan Stage 2); it
+  -- asks Earth's server for the tiles by day on roads with no data. On from 0.13.0 (AK-2 game checks 2026-12-06:
+  -- 3-6.6 km ahead, no errors, frame time as with it off)
+  earthRoutes = true,
 }
 
 -- What players and the menus call each tier, nearest to farthest (Aidan, 2026-12-01). Internal names (car.tier,

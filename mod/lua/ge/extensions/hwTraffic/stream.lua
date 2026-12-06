@@ -345,7 +345,8 @@ local function moveOne(W, cw, ncw, off, temps, env, out)
   return dc
 end
 
--- Apply a job: ncor is the new window in game coordinates (corridorLoad.usWindow), npack its pack.
+-- Apply a job: ncor is the new window in game coordinates (corridorLoad.usWindow), npack its pack (nil: a traced
+-- road, mapstream.lua).
 -- env = { onRemove(car, why), onMoved(id, off, cw, oldLine) }. Returns true, info or nil, why.
 function M.apply(cor, W, job, ncor, npack, env)
   local t0 = os.clock()
@@ -383,9 +384,11 @@ function M.apply(cor, W, job, ncor, npack, env)
     out.cells[id] = moveOne(W, cw, ncor.cways[id], offs[id], job.temps, env, out)
     if env and env.onMoved then env.onMoved(id, offs[id], cw, oldLine) end
   end
-  npack.us.h = cor.us.h
-  cor.pack, cor.us = npack, npack.us
-  cor.name = npack.name
+  if npack then       -- (none for a traced road growing on: mapstream.lua)
+    npack.us.h = cor.us.h
+    cor.pack, cor.us = npack, npack.us
+    cor.name = npack.name
+  end
   local s = M.stats
   s.moves, s.lastMs, s.lastWarmMs = s.moves + 1, (os.clock() - t0) * 1000, job.ms
   s.lastKm = (job.s0 - (job.oldS0 or job.s0)) / 1000

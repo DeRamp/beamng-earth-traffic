@@ -6,6 +6,8 @@
 -- Every STEP m round the player each carriageway is checked once with map.findClosestRoad (a few a frame); a sample
 -- farther than GAP_M from any game road is a gap. real.lua plans no route across one, tiers.lua keeps cars about to
 -- cross one on the model (LOD 0 / LOD 1, which follow our line and need no road graph).
+-- It asks the game's own map, never earthroads.map(): soft bodies drive the game's graph, so a road only Earth's whole
+-- graph has is still a gap for them.
 local M = {}
 
 M.STEP = 25

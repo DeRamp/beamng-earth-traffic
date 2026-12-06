@@ -7,6 +7,7 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
+local uiplay = require('hwTraffic/uiplay')
 local tdscompat = require('hwTraffic/tdscompat')
 local earthlights = require('hwTraffic/earthlights')
 local lampglow = require('hwTraffic/lampglow')
@@ -41,6 +42,8 @@ local report = require('hwTraffic/report')
 local welcome = require('hwTraffic/welcome')
 local helperinstall = require('hwTraffic/helperinstall')
 local scrub = require('hwTraffic/scrub')
+local earthroads = require('hwTraffic/earthroads')
+local mapstream = require('hwTraffic/mapstream')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -163,21 +166,46 @@ end
 -- road found again takes over. Off with config.t.mapFallback.
 M.MAP_MIN_M = 300          -- a traced road shorter than this is not loaded
 M.MAP_END_M = 250          -- rebuilt when the player is this close to the end of their carriageway
+function M.extendRoutes(cor)
+  local ok, err = pcall(mapstream.extendFromRoutes, cor, earthroads.routes)
+  if not ok and tostring(err) ~= S.routesErr then
+    S.routesErr = tostring(err)
+    diag.log('W', 'corridor', 'could not carry the estimated road on along Earth\'s routes: %s', S.routesErr)
+  end
+end
+
 local function mapFallback(quiet)
   if not (config.t.mapFallback and world.earthReady()) then return false end
+  if earthroads.pending() then return false end   -- Earth's whole graph is a moment away: trace on it, not the clipped map
   local ok, why = corridorLoad.fastRoadHere()
   if not ok then
     if why ~= S.mapWhyLogged then S.mapWhyLogged = why; diag.log('I', 'corridor', 'no map fallback here: %s', why) end
+    S.mapWhyKey = nil   -- a short road found again is named again
     return false
   end
   local cor, err = corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
+  -- on along Earth's far routes, kilometres past its road graph (plan step 3; earthroutes.lua)
+  if cor and config.t.earthRoutes then M.extendRoutes(cor) end
   local cw = cor and cor.cways[cor.order[1]]
+  -- whole cells long, so it can grow on later with the traffic carried over (mapstream.lua)
+  if cw and cw.line.length >= M.MAP_MIN_M and not mapstream.snap(cor) then cw = nil end
+  cw = cw and cor.cways[cor.order[1]]
   if not cw or cw.line.length < M.MAP_MIN_M then
     local e = cor and string.format('road graph only %.0f m long', cw and cw.line.length or 0) or tostring(err)
-    if e ~= S.mapWhyLogged then S.mapWhyLogged = e; diag.log('I', 'corridor', 'no map fallback here: %s', e) end
+    -- #123: why the traced road is short ("short: ahead against one-way at node X; behind graph edge at node Y"),
+    -- logged when the kinds of stop change (not every node id or metre: the retry runs every 3 s)
+    local key = e
+    local st = cor and cor.meta and cor.meta.stops
+    if st and (st.ahead or st.behind) then
+      e = e .. string.format(' (short: ahead %s; behind %s)', st.ahead or 'full length', st.behind or 'full length')
+      local function kind(w) return w and w:gsub(' at node .*', '') or 'full' end
+      key = 'short: ' .. kind(st.ahead) .. ' / ' .. kind(st.behind)
+    end
+    if key ~= S.mapWhyKey then S.mapWhyKey = key; diag.log('I', 'corridor', 'no map fallback here: %s', e) end
+    S.mapWhyLogged = e   -- shown on the debug page
     return false
   end
-  S.mapWhyLogged = nil
+  S.mapWhyLogged, S.mapWhyKey = nil, nil
   cor.auto, cor.name = 'map', 'no data: estimated (' .. why .. ')'
   if S.W then M.unloadCorridor(true) end
   S.mapT, S.mapUsT = world.now(), world.now()
@@ -189,12 +217,13 @@ M.mapFallback = mapFallback
 
 -- Is the player over FAR_DATA_M from every carriageway line of the loaded corridor (teleported away, or long gone)?
 M.FAR_DATA_M = 2000
-local function farFromCorridor()
+local function farFromCorridor(cor)
+  cor = cor or S.cor
   local veh = world.playerVehicle()
-  if not (veh and S.cor) then return false end
+  if not (veh and cor) then return false end
   local c = world.vehCentre(veh)
-  for _, id in ipairs(S.cor.order) do
-    local _, _, d2 = geo.project(S.cor.cways[id].line, c.x, c.y)
+  for _, id in ipairs(cor.order) do
+    local _, _, d2 = geo.project(cor.cways[id].line, c.x, c.y)
     if d2 and d2 < M.FAR_DATA_M * M.FAR_DATA_M then return false end
   end
   return true
@@ -249,10 +278,21 @@ end
 
 -- Moves the corridor on by one chunk (stream.lua) with everything on it carried over. The outside fix-ups for each
 -- carriageway: the road height profile, the bound real cars' route bookkeeping (their s), the impostor phases.
+local moveEnv
 local function moveCorridor(job)
   local ncor, npack = corridorLoad.usWindow(S.cor, job.s0, job.s1)
   if not ncor then return false, npack end
-  local ok, info = stream.apply(S.cor, S.W, job, ncor, npack, { onRemove = onRemove,
+  local ok, info = stream.apply(S.cor, S.W, job, ncor, npack, moveEnv())
+  if not ok then return false, info end
+  diag.event('corridorMove', { s0 = job.s0, s1 = job.s1, ms = info.ms, warm_ms = info.warmMs, carried = info.carried,
+    dropped = info.dropped })
+  diag.log('I', 'corridor', 'moved on to %.1f-%.1f km of the chain: %d cars carried, %.1f ms (+%.1f ms warming)',
+    job.s0 / 1000, job.s1 / 1000, info.carried, info.ms, info.warmMs)
+  return true
+end
+
+moveEnv = function()
+  return { onRemove = onRemove,
     onMoved = function(id, off, cw, oldLine)
       ground.shift(cw, oldLine, off)
       if S.groundSeed then S.groundSeed[id] = nil end
@@ -270,13 +310,7 @@ local function moveCorridor(job)
         for i, x in pairs(ph) do n2[i - dc] = x end
         impostors.phase[st] = n2
       end
-    end })
-  if not ok then return false, info end
-  diag.event('corridorMove', { s0 = job.s0, s1 = job.s1, ms = info.ms, warm_ms = info.warmMs, carried = info.carried,
-    dropped = info.dropped })
-  diag.log('I', 'corridor', 'moved on to %.1f-%.1f km of the chain: %d cars carried, %.1f ms (+%.1f ms warming)',
-    job.s0 / 1000, job.s1 / 1000, info.carried, info.ms, info.warmMs)
-  return true
+    end }
 end
 
 -- Keeps a US-data corridor under the player. Every frame on the corridor: once the player has driven usChunk_m the
@@ -355,6 +389,79 @@ local function followUS(now)
   end
 end
 
+-- Grows a map-fallback corridor on ahead with the traffic carried over (mapstream.lua): within MAP_GROW_M of its end
+-- the road is traced again from the player, every MAP_GROW_S s until the new trace reaches MAP_GAIN_M further; the new
+-- road is warmed over the frames (usPrewarmBudget_ms), then the model moves onto it. True while it has this in hand
+-- (a move planned or done); false: followMap rebuilds near the end as before (no trace, lines that do not line up).
+M.MAP_GROW_M = 900
+M.MAP_GROW_S = 2
+M.MAP_GAIN_M = 400
+M.MAP_ROUTES_GROW_M = 3000
+M.MAP_RETRY_M = 250       -- (far from the end) moved this far since the last trace before tracing again
+local function growMap(now, left)
+  if not config.t.mapGrow then return false end
+  local job = S.mapJob
+  if job then
+    if not job.done then mapstream.step(job, config.v.usPrewarmBudget_ms) end
+    -- close to the end: finish the warm-up now rather than run off the road
+    if job.done or left < M.MAP_END_M then
+      S.mapJob = nil
+      local ok, info = mapstream.apply(S.cor, S.W, job, moveEnv())
+      if not ok then
+        diag.log('W', 'corridor', 'could not grow the estimated road on (%s)', tostring(info))
+        return false
+      end
+      diag.event('mapGrow', { s0 = job.s0, s1 = job.s1, ms = info.ms, warm_ms = info.warmMs, carried = info.carried,
+        dropped = info.dropped })
+      diag.log('I', 'corridor', 'estimated road grown on to %.1f km: %d cars carried, %.1f ms (+%.1f ms warming)',
+        job.s1 / 1000, info.carried, info.ms, info.warmMs)
+    end
+    return true
+  end
+  -- with Earth's routes the road can reach kilometres on, so it is grown well before its end (and as soon as the
+  -- first route tiles come in after the load)
+  local growAt = M.MAP_GROW_M
+  local rs = config.t.earthRoutes and earthroads.routesSummary() or {}
+  local pieces = rs.pieces or 0
+  if pieces > 0 then growAt = M.MAP_ROUTES_GROW_M end
+  local routesSeen = (rs.converted or 0) * 1000003 + pieces    -- (tiles converted or dropped since the last trace)
+  if left > growAt then return true end
+  if now - (S.mapGrowT or 0) < M.MAP_GROW_S then return left >= M.MAP_END_M end
+  local p = S.lastPos
+  -- far from the end, a new trace from (nearly) the same place, with the same routes, reaches no further than the
+  -- last one: wait until the player has moved on or more routes came in (AK-2 cost run 2026-12-06: tracing every 2 s
+  -- on the 3 km routes horizon, up to 36 ms a frame)
+  local q = S.mapGrowPos
+  if p and q and left > M.MAP_GROW_M and routesSeen == S.mapGrowRoutes
+      and (p.x - q.x) ^ 2 + (p.y - q.y) ^ 2 < M.MAP_RETRY_M ^ 2 then return true end
+  S.mapGrowT, S.mapGrowPos, S.mapGrowRoutes = now, p and { x = p.x, y = p.y } or nil, routesSeen
+  local ncor = p and corridorLoad.buildHere(config.v.usAhead_m, config.v.usBehind_m)
+  if not ncor then return left >= M.MAP_END_M end
+  if config.t.earthRoutes then M.extendRoutes(ncor) end
+  local job2, why, lost = mapstream.prepare(S.cor, S.W, ncor, p.x, p.y, S.playerCw)
+  if not job2 then
+    if why ~= S.mapGrowWhy then S.mapGrowWhy = why; diag.log('I', 'corridor', 'estimated road not grown: %s', why) end
+    -- the player's road is no longer the corridor's (took the other branch where the route went on): build it again
+    -- here now, rather than keep a corridor drifting away until it unloads (AK-2 game check 2026-12-06: 318 m apart)
+    S.mapLostN = lost and (S.mapLostN or 0) + 1 or 0
+    if S.mapLostN >= 2 then          -- twice running (MAP_GROW_S apart): not a brief swerve or a ramp beside it
+      S.mapLostN = 0
+      diag.log('I', 'corridor', 'the player left the estimated road (%s): traced again here', why)
+      S.mapOffT, S.mapT, S.easeNext = nil, now, true
+      if not mapFallback(true) then M.unloadCorridor(true) end
+      return true
+    end
+    return false
+  end
+  local o = S.cor.cways[S.playerCw].spec.chain
+  local n = job2.cways[S.playerCw] and job2.cways[S.playerCw].spec.chain
+  -- not worth a move yet (Earth's graph reaches no further): try again in MAP_GROW_S
+  if not n or n.s1 - o.s1 < M.MAP_GAIN_M then return left >= M.MAP_END_M end
+  S.mapJob, S.mapGrowWhy, S.mapLostN = job2, nil, 0
+  if job2.kept then diag.log('I', 'corridor', 'estimated road grows on; kept as it was: %s', job2.kept) end
+  return true
+end
+
 -- Keeps a map-fallback corridor under the player: built again (easing in) near the end of the traced road, after
 -- leaving it for a few seconds, and after a BeamNG.Earth rebase (its lines are game coordinates, with no latitude /
 -- longitude to place again); every few seconds the data is asked again, and a data road found replaces it.
@@ -368,6 +475,7 @@ local function followMap(now)
   end
   local cw = S.playerCw and S.cor.cways[S.playerCw]
   local near = S.onCorridor and cw and S.player and cw.line.length - S.player.s < M.MAP_END_M
+  if S.onCorridor and cw and S.player and growMap(now, cw.line.length - S.player.s) then S.mapOffT = nil; return end
   if S.onCorridor and not near then S.mapOffT = nil; return end
   S.mapOffT = S.mapOffT or now
   if near or now - S.mapOffT > 3 then
@@ -375,6 +483,21 @@ local function followMap(now)
     S.easeNext = true
     if not mapFallback(true) and not near then M.unloadCorridor(true) end
   end
+end
+
+-- A road-pack corridor (not US data: stepUSSoft looks after that) that the player is over FAR_DATA_M from for a few
+-- seconds (a teleport: the rebase placed it again far off) gives way to estimated traffic here, or is dropped.
+local function followFar(now)
+  if not (S.cor and S.W) or S.cor.auto == 'map' or S.cor.us or S.usJob or world.rebasing() then S.farSince = nil; return end
+  if now - (S.farCorT or 0) < 1 then return end
+  S.farCorT = now
+  if S.onCorridor or not farFromCorridor() then S.farSince = nil; return end
+  S.farSince = S.farSince or now
+  if now - S.farSince < 3 then return end
+  S.farSince = nil
+  diag.log('I', 'corridor', 'the loaded road "%s" is over %d m away: dropped', tostring(S.cor.name), M.FAR_DATA_M)
+  S.easeNext, S.packsFar = true, true
+  if not mapFallback() then M.unloadCorridor(true) end
 end
 
 function M.buildHere(ahead, behind)
@@ -385,6 +508,7 @@ function M.buildHere(ahead, behind)
 end
 
 function M.unloadCorridor(quiet)
+  S.mapJob = nil
   if S.W then
     for _, id in ipairs(S.W.cor.order) do
       for _, c in ipairs(S.W.mic[id].cars) do if c.vid then real.unbind(c) end end
@@ -478,12 +602,16 @@ local function locatePlayer()
       if d2 and (s <= 0.01 or s >= cw.line.length - 0.01) then lat = (lat < 0 and -1 or 1) * math.sqrt(d2) end
       lat = lanefix.unmap(cw, s, lat)
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
-      local along = math.abs(mx * dx + my * dy)
+      local signed = mx * dx + my * dy
+      local along = math.abs(signed)
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
       local half = n * v.laneWidth_m / 2 + 5
       local mine = id == S.playerCw
       if mine then cur, curS, curLat, curHalf = id, s, lat, half end
       local score = math.abs(lat) - (mine and v.stickLat_m or 0)
+      -- moving against a carriageway the player is not on: the other half of a two-way road, ~2 lanes off, is not taken
+      -- over theirs on a near tie (AK-2 game check 2026-12-06: matched to B while driving A's way)
+      if not mine and signed < -0.3 then score = score + v.laneWidth_m end
       if not nearLat or math.abs(lat) < math.abs(nearLat) then near, nearS, nearLat = id, s, lat end
       if math.abs(lat) < half and (mine or along > 0.3) and (not bestScore or score < bestScore) then
         best, bestScore, bestS, bestLat = id, score, s, lat
@@ -1070,8 +1198,16 @@ local function tryAutoLoad()
     M.loadUSSoft()   -- US data installed: only the road under the player (not on a motorway yet: try again in 3 s)
     return
   end
-  local packs = corridorLoad.listPacks()
-  if #packs > 0 then M.loadPack(packs[1]); return end
+  -- a road pack (settings/hwTraffic/corridors) only where the player is: with no US data (a code-only test build,
+  -- Aidan's drive 2026-12-06) the old I-405 pack loaded on I-70 in Colorado, was carried along by the rebase, and the
+  -- estimated-traffic fallback never ran
+  local packs = S.packsFar and {} or corridorLoad.listPacks()
+  if #packs > 0 then
+    local cor = corridorLoad.loadPack(packs[1])
+    if cor and not farFromCorridor(cor) then startModel(cor); return end
+    S.packsFar = true            -- (tried again after the next rebase)
+    if cor then diag.log('I', 'corridor', 'road pack "%s" not loaded: over %d m away', tostring(cor.name), M.FAR_DATA_M) end
+  end
   if mapFallback() then return end
   -- no road data at all: the zip ships none (it is built on the player's PC). Say where it goes, once per level.
   if not S.noDataSaid then
@@ -1102,6 +1238,7 @@ local function coverEnd(why)
   nearbuild.boostMs = nil
   local gs = rawget(_G, 'core_gamestate')
   if gs and gs.requestExitLoadingScreen then pcall(gs.requestExitLoadingScreen, COVER_TAG) end
+  uiplay.released(wall())   -- then back to the driving screen: nothing in the game does it (uiplay.lua)
   diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
   diag.event('poolCover', { why = S.cover.why, spawned = fleet.stats.spawned, s = wall() - S.cover.t0, ended = why })
   S.cover = nil
@@ -1138,6 +1275,9 @@ coverWork = function()
   end
   return false
 end
+
+-- the game's hook once the loading screen has faded out: after our cover, show the driving screen (uiplay.lua)
+function M.onLoadingScreenFadeout() pcall(uiplay.onFadeout) end
 
 -- only where there is road data (as before, a map without any never spawns the pool)
 function M.onPlayerCameraReady()
@@ -1264,12 +1404,23 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   local t = world.now()
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
   S.lastFrameT = t
+  -- Earth's whole road graph for the traced roads, lane fitting and road heights (earthroads.lua), a slice a frame
+  earthroads.ON = config.t.earthRoads ~= false
+  diag.run('earthroads', earthroads.update, earthroads.BUDGET_MS)
   tryAutoLoad()
   pcall(earthcompat.update)
+  pcall(uiplay.update, wall())
   pcall(tdscompat.update)
   pcall(earthlights.update, { mode = config.t.earthLights, cor = S.cor })
+  -- Earth's distant-traffic routes (earthroutes.lua): asked for only while a road with no data is loaded
+  if t - (S.routesT or 0) >= 1 then
+    S.routesT = t
+    diag.run('earthroutes', earthroads.routesUpdate, { on = config.t.earthRoutes, need = S.cor ~= nil and S.cor.auto == 'map',
+      off = not config.modEnabled })
+  end
   diag.run('usdata', followUS, t)
   diag.run('mapfallback', followMap, t)
+  diag.run('farcorridor', followFar, t)
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
     if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
@@ -1309,6 +1460,8 @@ function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onNavgraphReloaded() real.onNavgraphReloaded() end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
+  earthroads.rebased()   -- its converted graph is in the old game coordinates
+  pcall(earthroads.routesRebased)   -- route tiles stay (lat / lon); their game copies go
   S.lastPos = nil
   S.jumpT = world.now()   -- a long teleport rebases: the new place fills at once
   -- the lines are placed again from their latitude / longitude / height with the offset already measured, so a
@@ -1320,6 +1473,7 @@ function M.onBeamNGEarthRebased(info)
     M.unloadCorridor(true)
     S.autoTried = 0
   elseif S.cor then corridorLoad.replace(S.cor) end
+  S.packsFar = nil
   earthlights.rebased()
   ground.reset()
   navgap.reset(); lanefix.reset()
@@ -1364,6 +1518,7 @@ local function teardown()
   pcall(lampglow.reset)
   local lu = package.loaded['hwTraffic/lineup']
   if lu then pcall(lu.clear) end
+  pcall(earthroads.routesUnload)      -- Earth's route functions restored and our ask stopped (the tiles stay)
   world.flush()
 end
 
@@ -1376,7 +1531,7 @@ function M.onClientEndMission()
     diag.log('I', 'stats', 'level end: driving counted %ds, stopped %ds, no region %ds, off corridors %ds; %d queued',
       sec.counted or 0, sec.stopped or 0, sec.noRegion or 0, sec.offCorridor or 0, st.queued or 0)
   end
-  teardown(); S.cor, S.W, S.noDataSaid = nil, nil, nil; S.status = 'level unloaded'
+  teardown(); S.cor, S.W, S.noDataSaid, S.packsFar = nil, nil, nil, nil; S.status = 'level unloaded'
   pcall(puppets.resetMaterials)
 end
 -- our puppet materials go in before any puppet shape is imported (else the game writes grey stand-ins for them)
@@ -1546,6 +1701,7 @@ function M.uiState()
     pauseTab = pausetab.lastErr,
     world = worldtraffic.summary(),
     earthLights = earthlights.summary(),
+    earthRoutes = earthroads.routesSummary(),
     privacy = M.privacyState(),
   }
 end

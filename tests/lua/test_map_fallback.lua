@@ -3,6 +3,7 @@
 -- with or without data installed; a slow road does not; a rebase drops the traced corridor and traces it again.
 -- The fake engine's road graph is a divided highway along +y (engine_stub.lua), 29 m/s links.
 local json = require('json')
+local geo = require('hwTraffic/geo')
 
 local S = {}
 local DIR = HW_ROOT .. '/tests/golden/us/'
@@ -18,7 +19,6 @@ end
 
 -- BeamNG.Earth stand-in: game x, y = metres east, north of (lat0, lon0)
 local function earth(E, lat0, lon0)
-  local geo = require('hwTraffic/geo')
   rawset(_G, 'beamngEarth_api', {
     version = function() return 1 end, ready = function() return true end,
     toGame = function(lat, lon, h) local x, y = geo.llToLocal(lat, lon, lat0, lon0); return x, y, (h or 0) end,
@@ -62,9 +62,18 @@ local function cleanup(main)
   require('hwTraffic/config').t.mapFallback = true
   setSpeed(29)
   for _, nd in pairs(map.getMap().nodes) do
-    for _, l in pairs(nd.links) do if l.wasOneWay ~= nil then l.oneWay, l.wasOneWay = l.wasOneWay, nil end end
+    for _, l in pairs(nd.links) do
+      if l.wasOneWay ~= nil then l.oneWay, l.wasOneWay = l.wasOneWay, nil end
+      l.roadClass = nil
+    end
   end
+  require('hwTraffic/corridorLoad').classSources = {}
   rawset(_G, 'beamngEarth_api', nil)
+  if S.gameMap then rawset(_G, 'map', S.gameMap); S.gameMap = nil end
+  package.loaded['beamngEarth/navgraph'] = nil
+  require('hwTraffic/earthroads').reset()
+  require('hwTraffic/config').t.earthRoads = true
+  rawset(_G, 'beamngEarth_navgraph', nil)
 end
 
 -- data installed (the US fixture) but the player on a highway far from any of it, as in Ontario
@@ -99,6 +108,48 @@ function S.unknown_highway_gets_estimated_traffic()
   T.ok(S2.cor and S2.cor ~= first and S2.cor.auto == 'map', 'traced again after the rebase: ' .. tostring(S2.status))
   noErrors()
   cleanup(main)
+end
+
+-- Aidan's drive 2026-12-06 (a code-only test build, so no US data): the old I-405 pack in settings/hwTraffic/corridors
+-- loaded wherever he was, the rebase carried it to I-70 in Colorado and the estimated-traffic fallback never ran.
+-- A pack far from the player is not loaded; one left far away (a teleport) gives way to estimated traffic.
+function S.far_road_pack_gives_way_to_estimated_traffic()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  local corridor = require('hwTraffic/corridor')
+  cleanup(main)
+  local function farPack()
+    local c = corridor.new('I-405 far away', 'pack')
+    local pts = {}
+    for k = 0, 10 do pts[#pts + 1] = { 50000, k * 1000, 0 } end
+    local cw = corridor.buildCarriageway({ id = 'A', name = 'A', points = pts, lanes = 3, speed_kmh = 100, ramps = {},
+      demand = { aadt = 100000, tier = 1 } })
+    corridor.add(c, cw)
+    return c
+  end
+  local saved = { corridorLoad.listPacks, corridorLoad.loadPack, corridorLoad.usAvailable }
+  corridorLoad.listPacks = function() return { 'i405.json' } end
+  corridorLoad.loadPack = function() return farPack() end
+  corridorLoad.usAvailable = function() return false end
+  local ok, err = pcall(function()
+  earth(E, 64.0, -149.0)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  run(E, main, 8)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor.auto == 'map', 'estimated traffic, not the far pack: ' .. tostring(main.S.status))
+  -- a far pack loaded anyway (by hand, or carried by a rebase) is dropped for estimated traffic within seconds
+  main.unloadCorridor(true)
+  main.loadPack('i405.json')
+  T.ok(main.S.cor and main.S.cor.name == 'I-405 far away', 'far pack loaded by hand')
+  run(E, main, 8)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor.auto == 'map', 'gave way to estimated traffic: ' .. tostring(main.S.status))
+  end)
+  corridorLoad.listPacks, corridorLoad.loadPack, corridorLoad.usAvailable = saved[1], saved[2], saved[3]
+  cleanup(main)
+  if not ok then error(err, 0) end
 end
 
 -- Bug report 7e9c8f1f (2026-12-06, Aidan, AK 2 in Fairbanks): teleported from I-405 to a divided highway no pack
@@ -325,6 +376,371 @@ function S.fast_two_way_highway()
     end
   end
   cleanup(main)
+end
+
+-- Reach ahead, Stage 1 (2026-12-06, Aidan: "roads using in game generated data often don't extend far from the
+-- player"). On BeamNG.Earth the game's map is Earth's graph clipped to the 1 km terrain block round the player; Earth's
+-- own whole graph (beamngEarth/navgraph graph(), +-1100 m and more) is converted by earthroads.lua and the road is
+-- traced on that. Here: the game's map is the stub highway clipped to 1 km round the player, Earth's graph the whole of
+-- it; the traced corridor must reach past the clipped end.
+local function clippedGame(y0, half)
+  local full = map.getMap().nodes
+  local nodes = {}
+  for name, nd in pairs(full) do
+    if math.abs(nd.pos.y - y0) <= half then nodes[name] = { pos = nd.pos, radius = nd.radius, links = {} } end
+  end
+  for name, nd in pairs(nodes) do
+    for b, l in pairs(full[name].links) do if nodes[b] then nd.links[b] = l end end
+  end
+  local full0 = map
+  return {
+    getMap = function() return { nodes = nodes } end,
+    findClosestRoad = function(p)
+      local a, b, d = full0.findClosestRoad(p)
+      if a and nodes[a] and nodes[b] then return a, b, d end
+      return nil
+    end,
+  }
+end
+
+-- the stub's whole graph in Earth's server format ({ a, b, oneWay, out, back, speed, drivability, inRadius })
+local function earthGraphOf(m, serial, keep)
+  local g = { nodes = {}, edges = {}, serial = serial or 1, anchor = 1 }
+  local seen = {}
+  for name, nd in pairs(m.nodes) do
+    if not keep or keep(nd.pos) then g.nodes[name] = { nd.pos.x, nd.pos.y, nd.pos.z or 0, nd.radius } end
+    for b, l in pairs(nd.links) do
+      local a = l.inNode or name
+      local o = a == name and b or name
+      if g.nodes[a] and g.nodes[o] and not seen[a .. '|' .. o] and not seen[o .. '|' .. a] then
+        seen[a .. '|' .. o] = true
+        local lanes = math.max(1, math.floor(2 * nd.radius / 3.65 + 0.3))
+        g.edges[#g.edges + 1] = { a, o, l.oneWay and 1 or 0, l.oneWay and lanes or 1, l.oneWay and 0 or 1,
+          l.speedLimit or 29, 1, nd.radius }
+      end
+    end
+  end
+  return g
+end
+
+function S.estimated_road_reaches_past_the_clipped_map()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local config = require('hwTraffic/config')
+  local function ahead()
+    local cw = main.S.cor and main.S.playerCw and main.S.cor.cways[main.S.playerCw]
+    return cw and (cw.line.length - main.S.player.s) or 0
+  end
+  for _, on in ipairs({ false, true }) do
+    cleanup(main)
+    local whole = earthGraphOf(map.getMap())
+    S.gameMap = map
+    rawset(_G, 'map', clippedGame(3000, 500))
+    package.loaded['beamngEarth/navgraph'] = { graph = function() return whole end, rules = { rightHandDrive = false } }
+    config.t.earthRoads = on
+    earth(E, 64.0, -149.0)
+    main.onExtensionLoaded()
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+    run(E, main, 4)
+    noErrors()
+    T.ok(main.S.cor and main.S.cor.auto == 'map', 'estimated corridor (' .. tostring(on) .. '): '
+      .. tostring(main.S.mapWhyLogged))
+    local er = require('hwTraffic/earthroads').status()
+    if on then
+      T.eq(er.source, 'earth graph', 'roads from Earth\'s whole graph')
+      T.ok(ahead() > 3000, string.format('traced well past the clipped map: %.0f m ahead', ahead()))
+      T.eq(#main.S.cor.order, 2, 'the other carriageway found on the same graph')
+      T.ok(main.S.cor.cways.B.line.length > 3000, 'and it is long too')
+    else
+      T.eq(er.source, 'game map', 'switched off: the game\'s map')
+      T.ok(ahead() < 600, string.format('the clipped map ends ~500 m ahead: %.0f m', ahead()))
+    end
+  end
+  cleanup(main)
+end
+
+-- Stage 1b: Earth's graph only reaches ~1.1 km round a centre that moves with the player, so the estimated corridor
+-- must grow on ahead as he drives. Before, followMap unloaded it near its end and started a new model (every car round
+-- the player dropped and eased in again); now the same model moves onto the new trace with its cars carried over.
+function S.estimated_road_grows_on_with_its_traffic()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local mapstream = require('hwTraffic/mapstream')
+  cleanup(main)
+  local full = map.getMap()
+  local serial, centre, graph = 0, nil, nil
+  local function graphNow()
+    local y = E.player and E.player.pos.y or 3000
+    if not centre or math.abs(y - centre) > 200 then
+      centre, serial = y, serial + 1
+      local c = centre + 300                       -- Earth's centre leads the car
+      graph = earthGraphOf(full, serial, function(p) return math.abs(p.y - c) <= 1100 end)
+    end
+    return graph
+  end
+  S.gameMap = map
+  rawset(_G, 'map', clippedGame(3000, 500))         -- (the game's own map is not used: Earth's graph is converted)
+  package.loaded['beamngEarth/navgraph'] = { graph = graphNow, rules = { rightHandDrive = false } }
+  earth(E, 64.0, -149.0)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  E.player.vel = vec3(0, 30, 0)
+  local grown0 = mapstream.stats.grown
+  run(E, main, 4)
+  noErrors()
+  local cor, W = main.S.cor, main.S.W
+  T.ok(cor and cor.auto == 'map' and W, 'estimated corridor: ' .. tostring(main.S.mapWhyLogged))
+  local cells = cor.cways.A.cells
+  T.ok(math.abs(cells.len - require('hwTraffic/config').v.cell_m) < 0.01, 'whole cells: ' .. cells.len)
+  local end0 = cor.cways.A.spec.chain.s1
+  local maxCars = 0
+  for _ = 1, 12 do
+    run(E, main, 5)
+    noErrors()
+    T.ok(main.S.cor == cor and main.S.W == W, string.format('the same corridor and model at y %.0f (not loaded again)',
+      E.player.pos.y))
+    T.ok(main.S.onCorridor, 'player on it at y ' .. math.floor(E.player.pos.y))
+    maxCars = math.max(maxCars, #W.mic.A.cars)
+  end
+  T.ok(mapstream.stats.grown - grown0 >= 2, 'grown on ' .. (mapstream.stats.grown - grown0) .. ' times; failed '
+    .. mapstream.stats.failed .. ' ' .. tostring(mapstream.stats.lastWhy) .. ' / ' .. tostring(main.S.mapGrowWhy))
+  T.ok(cor.cways.A.spec.chain.s1 > end0 + 1000, 'the road reaches on ahead')
+  local A = cor.cways.A
+  T.ok(A.line.length - main.S.player.s > 300, string.format('road ahead of the player: %.0f m', A.line.length - main.S.player.s))
+  T.ok(maxCars > 0, 'cars on the road round the player')
+  T.ok(cor.cways.B, 'the other carriageway grew on too')
+  cleanup(main)
+end
+
+-- AK-2 game check (2026-12-06, PR 127): the corridor was traced with A the way the car faced, then the player drove
+-- the other way (on B). Every new trace has its A the player's own way, and the old A was matched to the new A by id:
+-- "A: lines 5.0 m apart", never grown again, unloaded at its end. Now each old carriageway is paired with the new line
+-- running its way at the player's place. And when the player's own road is no longer the corridor's (took the other
+-- branch), the corridor is traced again there instead of being kept until it unloads.
+function S.estimated_road_grows_on_for_a_player_on_b()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local mapstream = require('hwTraffic/mapstream')
+  cleanup(main)
+  local full = map.getMap()
+  local serial, centre, graph = 0, nil, nil
+  local function graphNow()
+    local y = E.player and E.player.pos.y or 3000
+    if not centre or math.abs(y - centre) > 200 then
+      centre, serial = y, serial + 1
+      local c = centre - 300                       -- Earth's centre leads the car (south here)
+      graph = earthGraphOf(full, serial, function(p) return math.abs(p.y - c) <= 1100 end)
+    end
+    return graph
+  end
+  S.gameMap = map
+  rawset(_G, 'map', clippedGame(3000, 500))
+  package.loaded['beamngEarth/navgraph'] = { graph = graphNow, rules = { rightHandDrive = false } }
+  earth(E, 64.0, -149.0)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 0)   -- standing, facing north: A runs north
+  run(E, main, 4)
+  noErrors()
+  local cor, W = main.S.cor, main.S.W
+  T.ok(cor and cor.cways.B, 'estimated corridor both ways: ' .. tostring(main.S.mapWhyLogged))
+  -- now on B, driving south along it
+  local B = cor.cways.B
+  local s = geo.project(B.line, 1.8, 3000)
+  local x, y, _, dx, dy = geo.sample(B.line, s, 0)
+  E.player.pos, E.player.dir, E.player.vel = vec3(x, y, 0.5), vec3(dx, dy, 0), vec3(dx * 30, dy * 30, 0)
+  local grown0 = mapstream.stats.grown
+  for _ = 1, 10 do
+    run(E, main, 5)
+    noErrors()
+    T.ok(main.S.cor == cor and main.S.W == W, string.format('the same corridor at y %.0f', E.player.pos.y))
+    T.eq(main.S.playerCw, 'B', 'on B at y ' .. math.floor(E.player.pos.y))
+  end
+  T.ok(mapstream.stats.grown - grown0 >= 2, 'grown on ' .. (mapstream.stats.grown - grown0) .. ' times: '
+    .. tostring(main.S.mapGrowWhy) .. ' / ' .. tostring(mapstream.stats.lastWhy))
+  local Bn = cor.cways.B
+  T.ok(Bn.line.length - main.S.player.s > 300, string.format('B ahead of the player: %.0f m', Bn.line.length - main.S.player.s))
+  T.eq(Bn.opposite, 'A', 'B still pairs with A')
+  T.eq(cor.cways.A.opposite, 'B', 'and A with B')
+  cleanup(main)
+end
+
+-- mapstream.prepare: lines paired by direction, not by id; the player's own line far from every new one is "lost"
+function S.grow_pairs_lines_by_direction()
+  local mapstream = require('hwTraffic/mapstream')
+  local corridor = require('hwTraffic/corridor')
+  local model = require('hwTraffic/model')
+  local function spec(id, x, y0, y1)
+    return { id = id, name = id, points = { { x, y0, 0 }, { x, (y0 + y1) / 2, 0 }, { x, y1, 0 } }, lanes = 2,
+      speed_kmh = 100, ramps = {}, demand = { aadt = 20000, tier = 4 } }
+  end
+  local function cor2(xA, xB, a0, a1)
+    local c = corridor.new('t', 'map')
+    local A, B = corridor.buildCarriageway(spec('A', xA, a0, a1)), corridor.buildCarriageway(spec('B', xB, a1, a0))
+    A.opposite, B.opposite = 'B', 'A'
+    corridor.add(c, A); corridor.add(c, B)
+    return c
+  end
+  local old = cor2(2, -2, 0, 2000)
+  T.ok(mapstream.snap(old), 'snapped')
+  local W = model.new(old, { hour = 12, dayType = 'weekday', seed = 3 })
+  -- the new trace from a player driving south: its A is the old B
+  local new = cor2(-2, 2, 2400, -400)
+  local job, why = mapstream.prepare(old, W, new, -2, 1000, 'B')
+  T.ok(job, 'paired: ' .. tostring(why))
+  if job then
+    T.eq(job.cways.A.id, 'A', 'old A keeps its id'); T.eq(job.cways.B.id, 'B', 'old B keeps its id')
+    T.ok(math.abs(job.cways.B.line.xs[1] + 2) < 0.01, 'old B on the line that runs its way')
+    T.eq(job.cways.B.opposite, 'A', 'B opposite A')
+  end
+  -- the player's line has nothing near it in the new trace: lost
+  local far = cor2(60, 56, 2400, -400)
+  local j2, why2, lost = mapstream.prepare(old, W, far, -2, 1000, 'B')
+  T.ok(not j2 and lost, 'lost: ' .. tostring(why2))
+  -- 5 m off is not lost (just not lined up)
+  local near = cor2(-7, 3, 2400, -400)
+  local j3, _, lost3 = mapstream.prepare(old, W, near, -2, 1000, 'B')
+  T.ok(not j3 and not lost3, 'a near line is not lost')
+  -- the player's line pairs, the other does not (its new line went another way): the player's grows on, the other
+  -- stays as it was (AK-2 autopilot run 2026-12-06: "B: lines part 300 m along", nothing grew for 110 s)
+  local split = cor2(2, -40, -400, 2400)
+  local j4, why4 = mapstream.prepare(old, W, split, 2, 1000, 'A')
+  T.ok(j4 and j4.kept, 'grows with B kept: ' .. tostring(why4))
+  if j4 then
+    T.ok(j4.cways.A.spec.chain.s1 > old.cways.A.spec.chain.s1, 'A reaches further')
+    T.eq(j4.cways.B.spec.chain.s1, old.cways.B.spec.chain.s1, 'B as it was')
+    T.eq(j4.cways.B.line.length, old.cways.B.line.length, 'same line')
+  end
+  -- but never the player's own
+  local j5 = mapstream.prepare(old, W, split, -2, 1000, 'B')
+  T.ok(not j5, 'the player\'s carriageway must line up')
+end
+
+-- Aidan 2026-12-06 ("a better indicator than speed limit"): a two-way trunk road (the Trans-Canada across northern
+-- Ontario, the Yellowhead through Jasper: posted 90 km/h) gets traffic from 70 km/h; a primary road still needs 95,
+-- and a trunk road through town (60 km/h) gets nothing. The class comes from the link, else a registered source.
+function S.trunk_two_way_by_class()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  local cases = {
+    { 90, 'trunk', 'link', true }, { 90, 'trunk', 'source', true }, { 75, 'motorway', 'link', true },
+    { 90, 'primary', 'link', false }, { 90, nil, nil, false }, { 60, 'trunk', 'link', false },
+    { 100, 'primary', 'link', true }, { 90, 'bogus', 'link', false },
+    { 90, 'trunk', 'earth', true }, { 90, 'primary', 'earth', false }, { 90, 'trunk', 'earth-divided', false },
+  }
+  for _, c in ipairs(cases) do
+    cleanup(main)
+    setSpeed(c[1] / 3.6)
+    for _, nd in pairs(map.getMap().nodes) do
+      for _, l in pairs(nd.links) do
+        if l.wasOneWay == nil then l.wasOneWay, l.oneWay = l.oneWay, false end
+        if c[3] == 'link' then l.roadClass = c[2] end
+      end
+    end
+    if c[3] == 'source' then corridorLoad.classSources = { function() return c[2] end } end
+    if c[3] == 'earth' or c[3] == 'earth-divided' then
+      -- BeamNG.Earth's raw graph: one traffic profile for the road nearest the player (a divided one is another road)
+      local tp = { roadClass = c[2], divided = c[3] == 'earth-divided', carriageway = 'both' }
+      rawset(_G, 'beamngEarth_navgraph', { graph = function() return { trafficProfile = tp } end })
+    end
+    earth(E, 49.8, -93.3)
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+    local ok, why = corridorLoad.fastRoadHere()
+    T.eq(ok, c[4], string.format('%d km/h %s (%s): %s', c[1], tostring(c[2]), tostring(c[3]), tostring(why)))
+  end
+  -- and it loads end to end
+  cleanup(main)
+  setSpeed(90 / 3.6)
+  for _, nd in pairs(map.getMap().nodes) do
+    for _, l in pairs(nd.links) do l.wasOneWay, l.oneWay, l.roadClass = l.oneWay, false, 'trunk' end
+  end
+  earth(E, 49.8, -93.3)
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+  run(E, main, 8)
+  noErrors()
+  T.ok(main.S.cor and main.S.cor.auto == 'map', '90 km/h trunk loads: ' .. tostring(main.S.mapWhyLogged))
+  cleanup(main)
+end
+
+-- Plan step 3 (Aidan 2026-12-06, "go for step 3"): with Earth's distant routes on, an estimated corridor goes on along
+-- them kilometres past Earth's road graph (here: the graph reaches 1.1 km round a centre near the player; the routes
+-- carry the whole highway, in 1 km pieces whose ids never continue, as Earth sends them).
+function S.estimated_road_runs_on_along_earths_routes()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local config = require('hwTraffic/config')
+  local routes = require('hwTraffic/earthroutes')
+  local geodesy = require('beamngEarth/geodesy')
+  cleanup(main)
+  routes._reset()
+  local LAT, LONG = 64.0, -149.0
+  local game = geodesy.newAnchor(LAT, LONG)
+  local full = map.getMap()
+  local serial, centre, graph = 0, nil, nil
+  local function graphNow()
+    local y = E.player and E.player.pos.y or 3000
+    if not centre or math.abs(y - centre) > 200 then
+      centre, serial = y, serial + 1
+      local c = centre + 300
+      graph = earthGraphOf(full, serial, function(p) return math.abs(p.y - c) <= 1100 end)
+    end
+    return graph
+  end
+  S.gameMap = map
+  rawset(_G, 'map', clippedGame(3000, 500))
+  package.loaded['beamngEarth/navgraph'] = { graph = graphNow, rules = { rightHandDrive = false } }
+  package.loaded['beamngEarth/geodesy'] = geodesy
+  local tv = { onMessage = function() end, status = function() return { capable = true, requested = false } end }
+  package.loaded['beamngEarth/trafficvisuals'] = tv
+  rawset(_G, 'beamngEarth_api', {
+    version = function() return 1 end, ready = function() return true end,
+    toGame = function(lat, lon, h) return game:geodeticToWorld(lat, lon, h) end,
+    pose = function()
+      local p = E.player and E.player.pos or { x = 0, y = 3000, z = 0 }
+      local lat, lon = game:worldToGeodetic(p.x, p.y, 0)
+      return { lat = lat, lon = lon, alt = p.z, heading = 0, camera = false, anchorLat = LAT, anchorLon = LONG }
+    end,
+  })
+  local routesWas = config.t.earthRoutes
+  config.t.earthRoutes = true
+  main.onExtensionLoaded()
+  -- Earth's tiles: northbound at x = 0 and southbound at x = -25 (their direction lines), y -5 to +25 km, 1 km pieces
+  local paths = {}
+  for k = -5, 24 do
+    local nb, sb = {}, {}
+    for j = 0, 10 do nb[#nb + 1] = { 1.2, k * 1000 + j * 100, 0 } end
+    for j = 10, 0, -1 do sb[#sb + 1] = { -26.2, k * 1000 + j * 100, 0 } end
+    paths[#paths + 1] = { id = 'nb' .. k .. ':g0c0:1', roadClass = 'motorway', speed = 28, points = nb }
+    paths[#paths + 1] = { id = 'sb' .. k .. ':g0c0:1', roadClass = 'motorway', speed = 28, points = sb }
+  end
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 30)
+  run(E, main, 1.5)                     -- (the tap is installed within a second)
+  tv.onMessage({ type = 'traffic_tile', key = 't', data = { key = 't', frame = { LAT, LONG }, pivot = 0, paths = paths } })
+  run(E, main, 4)
+  noErrors()
+  local S2 = main.S
+  T.ok(S2.cor and S2.cor.auto == 'map', 'estimated corridor: ' .. tostring(S2.mapWhyLogged))
+  local rs = routes.summary()
+  T.ok(rs.pieces == #paths, 'route pieces kept: ' .. rs.pieces)
+  local A = S2.cor.cways.A
+  local ahead = A.line.length - S2.player.s
+  T.ok(ahead > 4500, string.format('runs on along the routes: %.0f m ahead (Earth\'s graph gives ~1.4 km)', ahead))
+  local B = S2.cor.cways.B
+  T.ok(B and B.line.length > 4500, string.format('the other way too: %.0f m', B and B.line.length or 0))
+  local bx, by = geo.sample(B.line, 0, 0)
+  T.ok(by > 4500 and math.abs(bx + 25) < 3, string.format('B starts far ahead on the southbound line (%.0f, %.0f)', bx, by))
+  -- driving on: never reloaded
+  local cor = S2.cor
+  for _ = 1, 4 do
+    run(E, main, 5)
+    noErrors()
+    T.ok(S2.cor == cor, 'the same corridor at y ' .. math.floor(E.player.pos.y))
+  end
+  cleanup(main)
+  routes._reset()
+  config.t.earthRoutes = routesWas
+  package.loaded['beamngEarth/trafficvisuals'] = nil
 end
 
 return S
