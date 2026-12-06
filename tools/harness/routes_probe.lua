@@ -25,6 +25,20 @@ local ok, err = pcall(function()
     out.cor = S.cor and { name = S.cor.name, auto = S.cor.auto, on = S.onCorridor, cw = S.playerCw,
       len = cw and math.floor(cw.line.length) or nil, s = S.player and S.player.s and math.floor(S.player.s) or nil,
       ahead = (cw and S.player and S.player.s) and math.floor(cw.line.length - S.player.s) or nil } or nil
+    -- every carriageway: length and the player's projection on it (s, lat; lat past an end is off the end
+    -- segment's line), to see which line a 'B: lines N m apart' comes from
+    local geo = package.loaded['hwTraffic/geo']
+    if S.cor and geo and S.lastPos then
+      out.cways = {}
+      for _, id in ipairs(S.cor.order or {}) do
+        local c = S.cor.cways[id]
+        if c and c.line then
+          local okP, sP, latP = pcall(geo.project, c.line, S.lastPos.x, S.lastPos.y)
+          out.cways[id] = { len = math.floor(c.line.length), s = okP and sP and math.floor(sP) or nil,
+            lat = okP and latP and math.floor(latP * 10) / 10 or nil }
+        end
+      end
+    end
     local mem = rawget(_G, '__hwtRoutesRun')
     if not mem then mem = { rebuilds = 0, lastMapT = S.mapT, corName = S.cor and S.cor.name }; rawset(_G, '__hwtRoutesRun', mem) end
     if S.mapT ~= mem.lastMapT then mem.rebuilds = mem.rebuilds + 1; mem.lastMapT = S.mapT end
