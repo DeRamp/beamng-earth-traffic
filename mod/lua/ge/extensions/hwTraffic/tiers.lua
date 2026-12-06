@@ -272,6 +272,12 @@ function M.cameraKey(c, ctx, cwId)
   if ax * ax + ay * ay < v.camApart_m * v.camApart_m then return nil end
   local x, y, z = ctx.posOf(c, cwId)
   if not x then return nil end
+  -- (owner 2026-12-06, top-down screenshot: "a radius of invisibility where the models fade out near the camera when
+  -- it's far away from the player car"): BeamNG.Earth builds terrain and roads only round the player's car (~450 m
+  -- road graph, 1 km terrain block), so a soft body near a far camera had nothing to stand on. Past camPhysMax_m from
+  -- the player the cars by the camera stay LOD 0 models (tiers.updateNear ranks those by camera distance already).
+  local px, py = x - p.x, y - p.y
+  if px * px + py * py > v.camPhysMax_m * v.camPhysMax_m then return nil end
   local dx, dy, dz = x - cam.x, y - cam.y, z + 0.8 - cam.z
   local d = sqrt(dx * dx + dy * dy + dz * dz)
   if d >= v.camNear_m * 2 then return nil end

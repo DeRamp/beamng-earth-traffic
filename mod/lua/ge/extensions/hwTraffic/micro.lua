@@ -683,7 +683,13 @@ function M.step(ms, st, dt, env)
       -- lateral: lane-change profile (smoothstep over lcDur), otherwise ease to the lane centre (lane drops)
       local target = M.laneLat(cw, d.lane, d.s)
       if d.lcT then
-        d.lcT = d.lcT + dt / lcDur
+        -- (owner 2026-12-06: "cars should only be able to merge when they have enough forward speed, they awkwardly
+        -- slide sideways"): the sideways speed never exceeds lcMaxSlope x the forward speed, so a car turns into the
+        -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off: the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
+        local span = abs(target - (d.lcFrom or d.lat))
+        local peak = 1.5 * span / lcDur
+        local k = peak > 1e-6 and min(1, d.v * (v.lcMaxSlope or 1e9) / peak) or 1
+        d.lcT = d.lcT + dt / lcDur * k
         if d.lcT >= 1 then d.lcT = nil; d.lat = target
         else
           local u = d.lcT
@@ -691,7 +697,9 @@ function M.step(ms, st, dt, env)
           d.lat = d.lcFrom + (target - d.lcFrom) * w
         end
       else
-        d.lat = d.lat + (target - d.lat) * min(1, dt / 1.5)
+        local dl = (target - d.lat) * min(1, dt / 1.5)
+        local cap = (d.v * (v.lcMaxSlope or 1e9) + 0.1) * dt        -- (the same limit; 0.1 m/s lets a stopped car settle)
+        d.lat = d.lat + max(-cap, min(cap, dl))
       end
       -- leaving: off-ramp done, past the window end, or past the corridor end
       if d.lane == -1 then

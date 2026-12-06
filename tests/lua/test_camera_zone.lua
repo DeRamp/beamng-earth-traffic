@@ -34,8 +34,9 @@ end
 
 function S.far_camera_claims_the_cars_next_to_it()
   local p, pc, far, pos = setup()
+  far.s = 1300                               -- 300 m ahead: inside the ground BeamNG.Earth builds round him
   -- a cinematic camera standing beside the road next to the far car
-  local cam = { x = 8, y = 1390, z = 3, fx = -1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+  local cam = { x = 8, y = 1290, z = 3, fx = -1, fy = 0, fz = 0, cosHalfFov = 0.5 }
   local k = tiers.cameraKey(far, { cam = cam, posOf = pos, player = p }, 'A')
   T.ok(k and k < 1, 'a car 8 m from the camera ranks like a 1 s reach: ' .. tostring(k))
   local Tt = tiers.new()
@@ -52,6 +53,22 @@ function S.far_camera_claims_the_cars_next_to_it()
   -- the camera key never beats a car about to reach the player in the ranking order
   T.ok(tiers.rankTime({ reachT = 0.2, pref = 1, camKey = 0.5 }) == 0.2, 'nearer of the two wins (player)')
   T.ok(tiers.rankTime({ reachT = 9, pref = 1, camKey = 0.5 }) == 0.5, 'nearer of the two wins (camera)')
+end
+
+-- owner 2026-12-06: with the camera far from his car, the cars by the camera faded out (soft bodies with no Earth
+-- ground under them). Past camPhysMax_m from the player the camera claims no slots: those cars stay models.
+function S.camera_past_the_built_ground_claims_nothing()
+  local p, pc, far, pos = setup()
+  far.s = 1500                               -- 500 m ahead: past the ground Earth builds round him
+  local cam = { x = 8, y = far.s - 10, z = 3, fx = -1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+  T.eq(tiers.cameraKey(far, { cam = cam, posOf = pos, player = p }, 'A'), nil, 'no camera key past the built ground')
+  local Tt = tiers.new()
+  local now = 1
+  for _ = 1, 30 do
+    now = now + 0.1
+    tiers.update(Tt, { now = now, cam = cam, posOf = pos, player = p, lists = { A = { cars = { pc, far } } }, freeSlots = 4 })
+    T.ok(not has(Tt.promote, far), 'the car by the far camera stays a model')
+  end
 end
 
 return S

@@ -149,6 +149,7 @@ M.v = {
   -- ranks like a reach time of camNearKey_s, closer ones lower. The nearer of the two (player or camera) wins.
   -- A car under camForceKey_s (about 20 m from such a camera) is swapped even in its view.
   camApart_m = 12, camNear_m = 60, camNearKey_s = 3.0, camForceKey_s = 1.0,
+  camPhysMax_m = 350,             -- the camera claim holds only for cars this near the player: Earth builds ground only round him (#67)
   bubbleHold_s = 0.75,            -- a car stays in the safety bubble this long after leaving it
   offCorridorGrace_s = 2.0,       -- the player keeps its carriageway this long after leaving its width (spins)
   stickLat_m = 2.0,               -- the current carriageway wins unless another line is this much closer
@@ -196,6 +197,7 @@ M.v = {
   puppetPixelSkip = 0.35,         -- skip a pose push while screen motion stays under this many pixels
   screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
   laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
+  lcMaxSlope = 0.18,              -- sideways speed at most this x forward speed (~10 deg) while changing lane (owner 2026-12-06: cars slid sideways)
   lcCooldown_s = 10,              -- pause after a lane change before the next discretionary one (x0.7..1.3)
   lcNoReturn_s = 30,              -- no discretionary change back to the lane just left within this time
 
