@@ -56,7 +56,7 @@ function S.player_across_two_lanes_holds_both()
 end
 
 function S.moving_player_keeps_the_old_yield()
-  local _, _, pc, car = setup()
+  local cw, ms, pc, car = setup()
   pc.v = 5
   local beside = car(2, 2900)
   for _ = 1, 40 * 5 do
