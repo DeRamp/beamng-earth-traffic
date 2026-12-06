@@ -81,6 +81,10 @@ def main():
                 print(f"ERROR {r['name']} seed {r['seed']}: {r['err'][:1500]}")
                 continue
             fail = r['failFrames'] > 0 or r.get('luaErrors') or r['capOver'] > 0
+            # #99: a jam scenario also fails when soft bodies near him flicker (model -> soft body -> model within 3 s)
+            if r.get('maxFlicker') is not None and (r.get('flickerReal') or 0) > r['maxFlicker']:
+                fail = True
+                print(f"       FLICKER {r['flickerReal']} soft-body flickers near him > {r['maxFlicker']}")
             if r['name'].startswith('control_'):
                 fail = r['failFrames'] == 0     # a control that sees nothing means a blind oracle
                 print(f"{'BLIND ORACLE' if fail else 'control ok (oracle sees model cars)'}: {r['name']} "

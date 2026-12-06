@@ -384,6 +384,26 @@ function M.worldReach(c, ctx, cwId, noSteer)
   return r
 end
 
+-- A soft body's priority with hysteresis (#99 jam flicker): the smallest reach it had in the last holdReach_s. In a
+-- jam the reach of a car creeping beside a stopped player swings between ~1 s and never with every 0.1 m/s of crawl,
+-- so two cars traded the slot every 1-3 s (a swap and a model each time). A car he was about to reach a moment ago
+-- keeps its slot until it has stayed out of reach that long.
+-- Only while he is crawling (jamSlow_ms, contrarian on the #99 code #1-2: at speed a held 0 s kept the only slot from
+-- the next car he closed on), and never below forceRetry_s or to 0 (0 = touching him: never given up).
+function M.jamCrawl(ctx)
+  local p = ctx.player
+  local w = p and sqrt((p.wvx or 0) ^ 2 + (p.wvy or 0) ^ 2) or huge
+  return w < (config.v.jamSlow_ms or 0)
+end
+function M.heldReach(r, ctx, now)
+  local rk = M.worldReach(r, ctx, r.cwId)
+  local v = config.v
+  local hold = v.holdReach_s or 0
+  if hold <= 0 or not now or rk <= 0 or not M.jamCrawl(ctx) then r.wrLow = nil; return rk end
+  if not r.wrLow or rk <= r.wrLow or now - (r.wrLowAt or -huge) > hold then r.wrLow, r.wrLowAt = rk, now end
+  return min(rk, max(r.wrLow, v.forceRetry_s))
+end
+
 -- May soft body c be handed back to the model for a fault of its own (stalled, slewed off the road)? Not while the
 -- player touches it or is about to (contact-noon 2026-12-04: a stalled soft body against the stopped player went back
 -- and came in again 0.08 s later, 6 frames of a model inside him). Uses the last update's context.
@@ -751,7 +771,7 @@ function M.update(T, ctx)
             local k
             local sh = false
             if must then
-              local rk = M.worldReach(r, ctx, r.cwId)
+              local rk = M.heldReach(r, ctx, now)
               local young = now - (r.realSince or -huge) < v.minResidency_s
               -- about to be hit (owner 2026-12-04: "I want it to swap a physics model in ... there are clearly more
               -- physics cars available that you haven't hit"): any soft body he is not touching, no margin
@@ -760,7 +780,16 @@ function M.update(T, ctx)
               -- it is still about as near as this car: contrarian on the round 5 code #1, a 6 s never-evict otherwise)
               local back = c.displacedBy == r and now - (c.displacedAt or -huge) < v.displacedCool_s
                 and rk <= ck + v.evictMargin_s
-              if rk > 0 and not back and (ck < v.giveWay_s and rk > ck or rk > ck + v.evictMargin_s * (young and 2 or 1)) then
+              -- (#99 jam flicker: a car not yet within forceRetry_s takes no soft body sitting right by him: in a jam
+              -- the cars ahead (reach ~1.5 s from a standstill) and the ones creeping up behind (never, then ~1 s)
+              -- took each other's slot every few seconds; it gets one once it is that close, or a free one)
+              local nearKeep = false
+              if ck >= v.forceRetry_s and (v.holdNear_m or 0) > 0 and ctx.posOf and p and p.x and M.jamCrawl(ctx) then
+                local rx, ry = ctx.posOf(r, r.cwId)
+                nearKeep = rx and (rx - p.x) ^ 2 + (ry - p.y) ^ 2 < v.holdNear_m ^ 2 or false
+              end
+              if rk > 0 and not back and not nearKeep
+                and (ck < v.giveWay_s and rk > ck or rk > ck + v.evictMargin_s * (young and 2 or 1)) then
                 k = rk
               end
             elseif not r.bubble and not keepWreck(r, p) and now - (r.realSince or now) >= v.displaceResidency_s then
@@ -906,6 +935,7 @@ function M.onPromoteFailed(T, c, why, now)
   end
 end
 function M.onDemoted(T, c, now)
+  c.wrLow, c.wrLowAt = nil, nil                -- a held priority is not carried into its next stint (#99)
   T.real[c] = nil
   c.pinned, c.realSince, c.vid, c.sightAt, c.sightShielded = false, nil, nil, nil, nil
   c.tier = 'micro'

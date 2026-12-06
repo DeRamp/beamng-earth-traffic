@@ -88,6 +88,9 @@ M.v = {
   displacedCool_s = 6.0,          -- (2.0 until 0.9.3: displaced cars came back 2.4 s later in jams; 4.0: back 4.0 s later)
            -- a displaced one waits this long before it may come back
   minResidency_s = 0.5,
+  jamSlow_ms = 3.0,               -- the two holds below apply only while the player is slower than this (#99)
+  holdNear_m = 15,                -- ... and a must car not yet within forceRetry_s leaves soft bodies this near him alone (#99)
+  holdReach_s = 4.0,              -- a soft body's priority is the smallest reach it had this long (tiers.heldReach, #99)
   displaceResidency_s = 3.0,      -- a soft body is displaced by a car that is not in the bubble only after this long (2026-12-04
                                   -- drive: two pickups beside the player traded the slot 5 times in 16 s, a snap each time)
   spareKeepAhead_m = 150,         -- with slots to spare (nobody waiting), a real car this near ahead ...
