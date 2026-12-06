@@ -454,10 +454,6 @@ function M.slip(tag)
     string.format('%q', tostring(tag or '')), ok and s or -1))
 end
 
-function M.lights(on)
-  pcall(function() electrics.setLightsState(on and 1 or 0) end)
-end
-
 -- keepLights(state): the headlight state this car must keep (0 off, 1 low beams) until told otherwise (0.11.0,
 -- Aidan 2026-12-05: "headlights seem to be unreliable at night" on soft bodies). One set at the bind was lost to a
 -- physics reset after it, and the game's AI can switch them itself, so it is checked again every second here.
@@ -565,14 +561,6 @@ function M.couplerInfo()
     'if hwTraffic_main and hwTraffic_main.onCouplerInfo then hwTraffic_main.onCouplerInfo(%d, %s, %s, %q, %q) end',
     obj:getId(), along and string.format('%.3f', along) or 'nil', up and string.format('%.3f', up) or 'nil',
     tostring(bestKind), tostring(tagName)))
-end
-
--- probe P5 / P6: the AI's state for the debug window
-function M.aiReport(tag)
-  local ok, st = pcall(function() return ai.getState and ai.getState() or {} end)
-  local mode = ok and st and (st.mode or st.aiMode) or '?'
-  obj:queueGameEngineLua(string.format('if hwTraffic_main then hwTraffic_main.onAiReport(%d, %q, %q) end', obj:getId(),
-    tostring(tag or ''), tostring(mode)))
 end
 
 return M

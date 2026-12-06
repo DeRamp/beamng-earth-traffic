@@ -242,15 +242,4 @@ function M.balance(W, id)
   return st.totalIn - st.totalOut - macro.vehicles(st) - pending
 end
 
--- every model car with its carriageway, for the tier logic and the debug tools
-function M.allCars(W, out)
-  out = out or {}
-  local n = 0
-  for _, id in ipairs(W.cor.order) do
-    for _, c in ipairs(W.mic[id].cars) do n = n + 1; out[n] = c end
-  end
-  for i = n + 1, #out do out[i] = nil end
-  return out
-end
-
 return M
