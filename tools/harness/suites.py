@@ -1523,14 +1523,18 @@ SUITES['diag-reach-quick'] = {
 _ROUTES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'routes_probe.lua'), encoding='utf-8').read()
 
 
-def routes_steps(tag, n=24, every=10):
+def routes_steps(tag, n=24, every=10, ai=False):
+    # ai=False: our autopilot, which keeps to the corridor. The game's AI (traffic mode) took a side road off AK-2
+    # 70 s in on run 20261206_122144 and the corridor unloaded behind it.
+    go = ([{'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100}]
+          if ai else [{'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True}])
     steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
              {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_{tag}_s00'},
-             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'},
-             {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100}]
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'}] + go
     for k in range(1, n + 1):
         steps += [{'sleep': every}, {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_{tag}_s{k:02d}'}]
-    return steps + [{'do': 'drive', 'mode': 'stop'}, {'do': 'perf', 'on': False}, {'mark': 'end'}]
+    return steps + [{'do': 'drive', 'mode': 'stop'} if ai else {'do': 'autopilot', 'on': False},
+                    {'do': 'perf', 'on': False}, {'mark': 'end'}]
 
 
 SUITES['diag-routes-ak2'] = {
