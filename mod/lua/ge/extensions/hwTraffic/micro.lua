@@ -539,6 +539,7 @@ end
 M.macroSetWindow = macroSetWindow
 
 -- Spawn the cars of macro cell i into the micro window (cell just entered the window).
+M.SPOT_STEP_M, M.SPOT_TRIES = 12, 8   -- a car that does not fit where LOD 2 drew it: tried up to +-48 m from there
 local function spawnCell(ms, st, i, by, env, fresh)
   local cw = ms.cw
   local c = cw.cells
@@ -566,18 +567,32 @@ local function spawnCell(ms, st, i, by, env, fresh)
   local ph = not fresh and imp and imp.phase and imp.phase[st] and imp.phase[st][i]
   if ph and spawnN > 0 then
     -- where LOD 2 drew them (impostors.lua: car k in lane (k - 1) mod lanes at ((k x GOLD) + phase) mod 1 of the cell)
+    local missed = {}
     for k = 1, spawnN do
       local s = s0 + (((k * GOLD) + ph) % 1) * c.len
-      if tryInsert(ms, (k - 1) % lanes, s, vCell, true, by) then placed = placed + 1 end
+      if tryInsert(ms, (k - 1) % lanes, s, vCell, true, by) then placed = placed + 1
+      else missed[#missed + 1] = { (k - 1) % lanes, s } end
     end
     -- (in game 2026-12-07, E115 at 170 km/h: 2-5 invisible ghosts in every cell round the player): car k and car
     -- k + lanes share a lane (lanes x GOLD) mod 1 of a cell apart, 18 m on 5 lanes of a 206 m cell, under the gap a
     -- car needs at speed, so from the (lanes + 1)th car on a cell's cars stayed ghosts for as long as it was in the
     -- window. The cars LOD 2 drew that do not fit on their spot go anywhere in the cell there is room.
-    local tries = 0
-    while placed < spawnN and tries < 4 * spawnN do
-      tries = tries + 1
-      if tryInsert(ms, floor(ms.r() * lanes), s0 + ms.r() * c.len, vCell, true, by) then placed = placed + 1 end
+    -- (PR 131 review) The nearest free spot to where LOD 2 drew it (not anywhere in the cell: a car seen at one spot
+    -- must not jump up to a cell away), its own lane first, never where nothing may appear near the camera
+    -- (env.noSpawnNear).
+    local near = env and env.noSpawnNear
+    for _, m in ipairs(missed) do
+      local done = false
+      for j = 1, M.SPOT_TRIES do
+        local off = (j % 2 == 1 and 1 or -1) * floor((j + 1) / 2) * M.SPOT_STEP_M
+        local s = m[2] + off
+        if s >= s0 and s < s0 + c.len and not (near and near(cw, s)) then
+          for dl = 0, lanes - 1 do
+            if tryInsert(ms, (m[1] + dl) % lanes, s, vCell, true, by) then done = true; break end
+          end
+        end
+        if done then placed = placed + 1; break end
+      end
     end
     spawnN, perLane = 0, 0
   end

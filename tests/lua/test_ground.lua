@@ -496,7 +496,8 @@ end
 function S.estimate_to_measured_snaps_once()
   local pts = {}
   for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 5 } end      -- the line's heights 5 m over the road (at 0)
-  local cw = { id = 'EST', line = geo.polyline(pts) }
+  -- (PR 131 review: only on a line with the road graph's heights; US data keeps the glide, see below)
+  local cw = { id = 'EST', line = geo.polyline(pts), spec = { lineZ = true } }
   ground.reset()
   local car = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
   local t = 0
@@ -515,6 +516,43 @@ function S.estimate_to_measured_snaps_once()
   t = t + 1 / 60
   z = ground.carZ(cw, car, 0, 1000, 5, false, t, 1000)
   T.ok(z > 0 and z < 0.2, string.format('measured to measured: rate limited (%.3f)', z))
+  -- a line without the road's heights (US data): glides as before
+  local function arrive(spec)
+    local cw2 = { id = 'EST2', line = cw.line, spec = spec }
+    ground.reset()
+    local car2 = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+    local t2 = 0
+    for _ = 1, 30 do t2 = t2 + 1 / 60; ground.carZ(cw2, car2, 0, 1000, 5, false, t2, 1000) end
+    local p2 = { line = cw.line, z = {}, est = {}, t = {} }
+    for i = 90, 110 do p2.z[i] = 0 end
+    ground.prof[cw2.id] = p2
+    return ground.carZ(cw2, car2, 0, 1000, 5, false, t2 + 1 / 60, 1000), p2
+  end
+  T.ok(arrive(nil) > 4, 'no lineZ: glides down, no snap')
+  -- an estimated sample is no measurement: no snap
+  local cw3 = { id = 'EST3', line = cw.line, spec = { lineZ = true } }
+  ground.reset()
+  local car3 = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+  local t3 = 0
+  for _ = 1, 30 do t3 = t3 + 1 / 60; ground.carZ(cw3, car3, 0, 1000, 5, false, t3, 1000) end
+  local p3 = { line = cw.line, z = {}, est = {}, t = {} }
+  for i = 90, 110 do p3.z[i], p3.est[i] = 0, true end
+  ground.prof[cw3.id] = p3
+  T.ok(ground.carZ(cw3, car3, 0, 1000, 5, false, t3 + 1 / 60, 1000) > 4, 'estimate to estimate: no snap')
+  -- more than SNAP_MAX_M off: glides (a re-chain must not throw a car)
+  local pp = { line = cw.line, z = {}, est = {}, t = {} }
+  for i = 90, 110 do pp.z[i] = 0 end
+  local q4 = {}
+  for y = 0, 2000, 50 do q4[#q4 + 1] = { 0, y, 12 } end
+  local cw4 = { id = 'EST4', line = geo.polyline(q4), spec = { lineZ = true } }
+  pp.line = cw4.line
+  ground.reset()
+  local car4 = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+  local t4 = 0
+  for _ = 1, 30 do t4 = t4 + 1 / 60; ground.carZ(cw4, car4, 0, 1000, 12, false, t4, 1000) end
+  ground.prof[cw4.id] = pp
+  T.ok(ground.carZ(cw4, car4, 0, 1000, 12, false, t4 + 1 / 60, 1000) > 11, 'over SNAP_MAX_M: no snap')
+  ground.reset()
 end
 
 -- In game 2026-12-07 (E115, owner: "the far cars jump at the moment of spawn"): a line traced from the game's road
@@ -558,6 +596,27 @@ function S.graph_line_heights_are_the_road()
   T.near(z, road(2100), 1e-6, 'model car past the profile on the line')
   be = saved
   if not savedVec then vec3 = nil end
+end
+
+-- PR 131 review: spec.lineZ as a range. Only the stretch traced from the road graph is trusted; the kilometres 0.13.0
+-- carries an estimated road on along Earth's distant routes (guessed heights) are not, and a cut keeps the range in
+-- its own s.
+function S.line_heights_trusted_only_on_the_traced_stretch()
+  local mapstream = require('hwTraffic/mapstream')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 10 } end
+  local line = geo.polyline(pts)
+  T.ok(ground.lineZ({ line = line, spec = { lineZ = true } }, 1500), 'true: all of it')
+  local cw = { line = line, spec = { lineZ = { 0, 1000 } } }
+  T.ok(ground.lineZ(cw, 900) and not ground.lineZ(cw, 1100), 'a range: only inside it')
+  T.eq(ground.lineHeight(cw, 1100), nil, 'no line height outside it')
+  T.near(ground.lineHeight(cw, 500), 10, 1e-6, 'the line height inside it')
+  local cut = mapstream.cutSpec({ points = pts, lineZ = { 0, 1000 }, lanes = 2, speed_kmh = 100 }, 600, 1800)
+  T.ok(cut.lineZ and math.abs(cut.lineZ[1]) < 1e-6 and math.abs(cut.lineZ[2] - 400) < 1e-6, 'cut: the range moves with it')
+  local cut2 = mapstream.cutSpec({ points = pts, lineZ = { 0, 1000 }, lanes = 2, speed_kmh = 100 }, 1200, 1800)
+  T.eq(cut2.lineZ, nil, 'cut past the range: none of it trusted')
+  local cut3 = mapstream.cutSpec({ points = pts, lineZ = true, lanes = 2, speed_kmh = 100 }, 200, 1800)
+  T.ok(cut3.lineZ and math.abs(cut3.lineZ[2] - 1600) < 1e-6, 'true: the whole cut')
 end
 
 return S

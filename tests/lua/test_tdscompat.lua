@@ -170,7 +170,7 @@ function S.no_mod_no_change()
   local a = make(20)
   for _, c in ipairs(a) do T.ok(c.tds == nil and c.politeness == nil and c.keepRight == nil, 'no driver of theirs') end
   T.ok(tdscompat.api() == nil, 'no api')
-  T.ok(tdscompat.equip(5, a[1]) == false, 'equip: nothing to call')
+  T.ok(tdscompat.equip(5, a[1]) == nil, 'equip: nothing to call')
   T.ok(tdscompat.aggression(a[1]) == nil, 'aggression: ours')
 end
 
@@ -196,8 +196,11 @@ function S.their_drivers_on_model_cars()
       seen[c.tds.style] = true
       T.ok(c.T >= tdscompat.MIN_T_S, 'time gap floored')
       T.ok(c.politeness ~= nil and c.keepRight ~= nil, 'MOBIL terms per car')
-      local want = ({ calm = 0.95, normal = 1.1, reckless = 1.25 })[c.tds.style] * (config.v.v0_ms / 30)
-      T.near(c.v0f, want, 1e-9, 'desired speed from their model')
+      -- on top of our own spread (the same car unstyled), within the limits
+      local lim = config.v.v0_ms / 30
+      local want = ({ calm = 0.95, normal = 1.1, reckless = 1.25 })[c.tds.style] * p.v0f
+      want = math.max(tdscompat.V0F_MIN * lim, math.min(tdscompat.V0F_MAX * lim, want))
+      T.near(c.v0f, want, 1e-9, 'desired speed: ours times their model\'s')
     end
   end
   T.ok(seen.calm and seen.normal, 'several styles')
@@ -229,13 +232,45 @@ function S.soft_bodies_get_their_helpers()
   T.ok(tdscompat.equip(77, c), 'equipped')
   T.eq(calls.equip[1].vid, 77, 'their equip called with the vid')
   T.eq(calls.equip[1].d, c.tds.d, 'and its driver')
-  T.eq(tdscompat.aggression(c), c.tds.aggression, 'the driver aggression for the game AI')
+  T.eq(tdscompat.aggression(c), math.max(tdscompat.AGGR_MIN, math.min(tdscompat.AGGR_MAX, c.tds.aggression)),
+    'the driver aggression for the game AI, clamped')
   T.ok(tdscompat.unequip(77), 'unequipped')
   T.eq(calls.unequip[1], 77, 'their unequip called')
-  -- switched off later: helpers still taken out (their unequip does not need the mod on)
+  -- switched off later: helpers still taken out (their unequip does not need the mod on); aggression ours again
   on.v = false
-  T.ok(tdscompat.equip(78, c) == false, 'off: no equip')
+  T.ok(tdscompat.equip(78, c) == nil, 'off: no equip')
+  T.ok(tdscompat.aggression(c) == nil, 'off: our aggression again')
   T.ok(tdscompat.unequip(77), 'off: unequip still goes through')
+  cleanup()
+end
+
+-- PR 131 review fixes: unstyled cars get no helpers; the API that equipped a car takes them out (even after the
+-- other host appeared or the mod was unloaded); our own switch turns it all off; neighbouring ids spread over styles
+function S.review_fixes()
+  cleanup()
+  local plain = make(1)[1]
+  local on = { v = true }
+  local calls = fakeTds(on)
+  tdscompat.update()
+  T.ok(tdscompat.equip(10, plain) == nil and #calls.equip == 0, 'a car with no driver of theirs: no helpers')
+  local c = make(1)[1]
+  local a = tdscompat.equip(11, c)
+  T.ok(a == rawget(_G, 'trafficDriverStyles').api, 'equip returns the API that did it')
+  rawset(_G, 'trafficDriverStyles', nil)
+  T.ok(tdscompat.unequip(11, a) and calls.unequip[1] == 11, 'unequipped through it after the mod went away')
+  fakeTds(on)
+  config.t.driverStyles = false
+  tdscompat.update()
+  T.ok(tdscompat.api() == nil and cars.styler == nil, 'driverStyles off: nothing of theirs')
+  config.t.driverStyles = true
+  -- first draws of neighbouring ids' seeds: not clumped
+  local prev, same = nil, 0
+  for id = 1, 200 do
+    local x = cars.rng(tdscompat.seedOf(id))()
+    if prev and math.abs(x - prev) < 0.05 then same = same + 1 end
+    prev = x
+  end
+  T.ok(same < 30, 'neighbouring ids draw apart (' .. same .. ' of 199 within 0.05)')
   cleanup()
 end
 
