@@ -109,11 +109,13 @@ return { done = (okR and ready and here and ground) and true or false, ready = o
 """
 
 
-def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=False):
+def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=False, corridor=True):
     """BeamNG.Earth: go to lat, lon, let the mod load the corridor, park the player on its shoulder at s.
 
     hour: the game clock is set before the corridor loads, because the traffic model takes its clock (and the
-    demand of that hour) once, when the corridor starts (main.startModel, world.todHour)."""
+    demand of that hour) once, when the corridor starts (main.startModel, world.todHour).
+    corridor=False: stop after the place has loaded (no corridor wait, no parking): for probes that let the game's AI
+    drive (diag-skel-ak2: at the AK-2 spot the game graph gave only 60-100 m for 70-300 s, under MAP_MIN_M)."""
     clock = [{'do': 'setTime', 'hour': hour, 'play': False}] if hour is not None else []
     park = {'do': 'teleport', 's': s, 'shoulder': True}
     if cw:
@@ -132,13 +134,13 @@ def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=Fal
         # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
         # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
         # snap onto the corridor's shoulder before waiting for ready
-    ] + (US_LOAD if us else [{'do': 'loadUS', 'may_fail': True}]) + [
+    ] + (US_LOAD if us else [{'do': 'loadUS', 'may_fail': True}]) + ([] if not corridor else [
         {'wait': 'corridor', 'timeout': 300},
     ] + clock + [
         park,
         {'do': 'freeze', 'on': True},
         {'wait': 'ready', 'timeout': 180},
-    ]
+    ])
 
 
 EARTH_START = earth_start()
@@ -1541,10 +1543,11 @@ def _skel(action, name, timeout=60):
     return {'do': 'lua', 'code': _SKEL.replace('@ACTION@', action), 'timeout': timeout, 'save': f'skel_{name}'}
 
 
-def skel_steps(tag, every=10, night_hour=21.5):
+def skel_steps(tag, every=10, night_hour=21.5, park=True):
     steps = [{'do': 'lua', 'code': _SKEL_RESET, 'timeout': 30},
              {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'base'},
-             {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}, {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100},
+             ] + ([{'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50}] if park else []) + [
+             {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100},
              {'sleep': every}, _skel('sample', f'{tag}_base'),
              {'mark': 'request'}, _skel('request', f'{tag}_req')]
     for k in range(6):
@@ -1566,9 +1569,24 @@ def skel_steps(tag, every=10, night_hour=21.5):
                     {'mark': 'end'}]
 
 
+_SHORTGRAPH = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shortgraph_probe.lua'), encoding='utf-8').read()
+# done when the mod has a corridor or 60 s after the first poll (the suite goes on either way)
+_CORRIDOR_OR_60S = ("local m = rawget(_G, 'hwTraffic_main'); local S = m and m.S; local c = os.time(); "
+                    "local t0 = rawget(_G, '__hwtCorWait') or c; rawset(_G, '__hwtCorWait', t0); "
+                    "local has = S and S.cor ~= nil; if has or c - t0 > 60 then rawset(_G, '__hwtCorWait', nil) end "
+                    "return { done = has or c - t0 > 60, corridor = has, name = S and S.cor and S.cor.name, waited = c - t0 }")
 SUITES['diag-skel-ak2'] = {
     'earth': True,
-    'steps': earth_start(**AK2_FAIRBANKS) + skel_steps('ak2'),
+    # no corridor wait: the AK-2 spot's game graph stayed at 60-100 m for 300 s on 2026-12-06 11:04 (run
+    # 20261206_110325_diagskelak2; the reach runs waited 72-110 s for the same); the AI drives off from where Earth
+    # put the car, and the mod builds its map corridor once the car is on a longer road
+    # (owner 2026-12-06: keep the failing spot, save the evidence: tools/harness/shortgraph_probe.lua before and after
+    # a 60 s corridor wait that does not stop the suite)
+    'steps': earth_start(**dict(AK2_FAIRBANKS, corridor=False)) + [
+        {'do': 'lua', 'code': _SHORTGRAPH, 'timeout': 60, 'save': 'shortgraph_before'},
+        {'poll': _CORRIDOR_OR_60S, 'every': 2, 'max_s': 90, 'save': 'corridor_wait'},
+        {'do': 'lua', 'code': _SHORTGRAPH, 'timeout': 60, 'save': 'shortgraph_after'},
+    ] + skel_steps('ak2', park=False),
 }
 SUITES['diag-skel-i405'] = {
     'earth': True,
