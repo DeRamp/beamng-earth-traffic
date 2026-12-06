@@ -570,6 +570,15 @@ local function spawnCell(ms, st, i, by, env, fresh)
       local s = s0 + (((k * GOLD) + ph) % 1) * c.len
       if tryInsert(ms, (k - 1) % lanes, s, vCell, true, by) then placed = placed + 1 end
     end
+    -- (in game 2026-12-07, E115 at 170 km/h: 2-5 invisible ghosts in every cell round the player): car k and car
+    -- k + lanes share a lane (lanes x GOLD) mod 1 of a cell apart, 18 m on 5 lanes of a 206 m cell, under the gap a
+    -- car needs at speed, so from the (lanes + 1)th car on a cell's cars stayed ghosts for as long as it was in the
+    -- window. The cars LOD 2 drew that do not fit on their spot go anywhere in the cell there is room.
+    local tries = 0
+    while placed < spawnN and tries < 4 * spawnN do
+      tries = tries + 1
+      if tryInsert(ms, floor(ms.r() * lanes), s0 + ms.r() * c.len, vCell, true, by) then placed = placed + 1 end
+    end
     spawnN, perLane = 0, 0
   end
   for l = 0, lanes - 1 do
