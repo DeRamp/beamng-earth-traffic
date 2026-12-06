@@ -1473,3 +1473,35 @@ SUITES['diag-ramps-ut-i80'] = {
     'earth': True,
     'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + _ramp_drive('i80'),
 }
+
+
+# Research (2026-12-06, Aidan: "roads using in game generated data often don't extend far from the player"): how far
+# ahead the mod can see the road. reach_probe.lua every 10 s while driving: the clipped game graph (map.getMap), Earth's
+# unclipped server graph and, after a minute, Earth's distant-traffic routes (asked for by day, as its night lights do),
+# chained along the player's road. AK-2 Fairbanks has no data (map fallback); I-405 is a data road. By day, so Earth's
+# own lights are not asking for the routes too.
+_REACH = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reach_probe.lua'), encoding='utf-8').read()
+AK2_FAIRBANKS = {'lat': 64.8205, 'lon': -147.6941, 's': 'here', 'cw': None, 'hour': 12.5, 'us': True}
+
+
+def reach_steps(tag, base=6, asked=18, every=10):
+    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtReach', nil) return true", 'timeout': 30},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'base'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True}]
+    for k in range(base):
+        steps += [{'sleep': every}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'sample'), 'timeout': 60, 'save': f'reach_{tag}_b{k:02d}'}]
+    steps += [{'mark': 'routes'}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'request'), 'timeout': 60, 'save': f'reach_{tag}_req'}]
+    for k in range(asked):
+        steps += [{'sleep': every}, {'do': 'lua', 'code': _REACH.replace('@ACTION@', 'sample'), 'timeout': 60, 'save': f'reach_{tag}_r{k:02d}'}]
+    return steps + [{'do': 'lua', 'code': _REACH.replace('@ACTION@', 'stop'), 'timeout': 60, 'save': f'reach_{tag}_stop'},
+                    {'do': 'autopilot', 'on': False}, {'do': 'perf', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['diag-reach-ak2'] = {
+    'earth': True,
+    'steps': earth_start(**AK2_FAIRBANKS) + [{'do': 'config', **_PLAYER}] + _WARM + reach_steps('ak2'),
+}
+SUITES['diag-reach-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + reach_steps('i405'),
+}
