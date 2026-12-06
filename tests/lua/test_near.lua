@@ -533,4 +533,15 @@ function S.collada_index_and_build_yield_inside_the_build_job_only()
   d.sliceMs = nil
 end
 
+-- #68 (player: "LOD van boxy"): a van's LOD 1 gets twice a car's triangles, a car keeps the base budget
+function S.lod1_budget_grows_with_the_body()
+  local nb = require('hwTraffic/nearbuild')
+  local cfgm = require('hwTraffic/config')
+  local base = cfgm.v.lod1Tris
+  T.eq(nb.lod1Target('van_beamcom'), base * 2, 'van: double')
+  T.eq(nb.lod1Target('pickup_d35'), math.floor(base * 1.5 + 0.5), 'pickup: 1.5x')
+  T.eq(nb.lod1Target('covet_base'), base, 'small car: the base budget')
+  T.eq(nb.lod1Target(nil), base, 'no name: the base budget')
+end
+
 return S
