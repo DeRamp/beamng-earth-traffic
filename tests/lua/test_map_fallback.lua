@@ -467,6 +467,9 @@ function S.estimated_road_grows_on_with_its_traffic()
   T.ok(A.line.length - main.S.player.s > 300, string.format('road ahead of the player: %.0f m', A.line.length - main.S.player.s))
   T.ok(maxCars > 0, 'cars on the road round the player')
   T.ok(cor.cways.B, 'the other carriageway grew on too')
+  cleanup(main)
+end
+
 -- Aidan 2026-12-06 ("a better indicator than speed limit"): a two-way trunk road (the Trans-Canada across northern
 -- Ontario, the Yellowhead through Jasper: posted 90 km/h) gets traffic from 70 km/h; a primary road still needs 95,
 -- and a trunk road through town (60 km/h) gets nothing. The class comes from the link, else a registered source.
