@@ -56,6 +56,7 @@ FILE_AREAS = [
     (EXT + 'earthcompat.lua', ['swap']),
     (EXT + 'contactguard.lua', ['swap', 'looks']),   # draw-side guard: hides a model the player is about to reach
     (EXT + 'obstacles.lua', ['swap', 'sim']),       # vehicles not ours block their lanes, no stand-in on them (#63, #66)
+    (EXT + 'gpsarrows.lua', ['looks']),          # GPS route arrows kept off the model cars (#89)
     ('mod/lua/vehicle/*', ['swap', 'core']),
     # the traffic model
     (EXT + 'micro.lua', ['sim', 'perf']),

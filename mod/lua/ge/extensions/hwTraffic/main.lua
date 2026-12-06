@@ -9,6 +9,7 @@ local corridorLoad = require('hwTraffic/corridorLoad')
 local earthcompat = require('hwTraffic/earthcompat')
 local earthlights = require('hwTraffic/earthlights')
 local lampglow = require('hwTraffic/lampglow')
+local gpsarrows = require('hwTraffic/gpsarrows')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -1061,6 +1062,34 @@ end
 -- Ctrl + Alt + B (core/input/actions/hwTraffic.json) and the "Report a bug" app
 function M.openReport() report.toggle() end
 
+-- #89: the game's GPS route arrows are drawn onto anything on the route, our model cars too: give gpsarrows the
+-- model cars (LOD 0 and LOD 1) within GPS_RANGE_M of the player. Only while a route is shown.
+local GPS_RANGE_M = 250
+local gpsCars = {}
+local function stepGpsArrows()
+  local gm = rawget(_G, 'core_groundMarkers')
+  local n = 0
+  if gm and (gm.activeDecalCount or 0) > 0 and S.W and S.playerX then
+    gpsarrows.install()
+    local r2 = GPS_RANGE_M * GPS_RANGE_M
+    for _, ms in pairs(S.W.mic) do
+      for _, c in ipairs(ms.cars) do
+        if (c.tier == 'near' or c.tier == 'puppet') and not c.removed then
+          local x, y, _, dx, dy = micro.pose(ms, c, S.W.alpha)
+          if x and dx and (x - S.playerX) ^ 2 + (y - S.playerY) ^ 2 < r2 then
+            n = n + 1
+            local e = gpsCars[n] or {}
+            e.x, e.y, e.dx, e.dy, e.len, e.width = x, y, dx, dy, c.len or 4.6, c.width or 1.9
+            gpsCars[n] = e
+          end
+        end
+      end
+    end
+  end
+  for i = #gpsCars, n + 1, -1 do gpsCars[i] = nil end
+  gpsarrows.update(gpsCars)
+end
+
 function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.alive then pcall(pausetab.update, world.now()) end   -- the ESC menu tab, also while the mod is off
   if S.alive then
@@ -1102,6 +1131,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     if lu and lu.count() > 0 then lu.update(cam) end
   end
   pcall(lampglow.endFrame)
+  diag.run('gpsarrows', stepGpsArrows)
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
   if S.frame % 60 == 0 then world.flush() end
@@ -1151,6 +1181,7 @@ function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag,
 
 local function teardown()
   pcall(coverEnd, 'teardown')
+  pcall(gpsarrows.reset)
   pcall(capture.cancel)
   pcall(worldtraffic.stop, S.W)
   pcall(M.releaseTraffic)
