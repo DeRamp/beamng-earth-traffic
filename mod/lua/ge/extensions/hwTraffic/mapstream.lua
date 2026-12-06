@@ -70,12 +70,15 @@ function M.cutSpec(spec, a, b)
   return out
 end
 
--- A carriageway rebuilt over [a, b] of its line, or nil
-local function cutCw(cw, a, b)
+-- A carriageway rebuilt over [a, b] of its line, or nil. as: the running carriageway it takes the place of (its id,
+-- name and opposite), when that is not cw itself
+local function cutCw(cw, a, b, as)
   local spec = M.cutSpec(cw.spec, a, b)
   if not spec then return nil end
+  as = as or cw
+  spec.id, spec.name = as.id, as.name
   local ncw = corridor.buildCarriageway(spec)
-  if ncw then ncw.opposite = cw.opposite end
+  if ncw then ncw.opposite = as.opposite end
   return ncw
 end
 
@@ -121,6 +124,28 @@ local function offsetOf(old, new, px, py)
   return nil, 'no second point'
 end
 
+-- The carriageway of the new trace that runs on old carriageway cw: the same way at the player's place, the nearest
+-- line there. A new trace's A is always the player's own direction (corridorLoad.buildHere), so when the player drives
+-- the running corridor's B, the new A is the old B (AK-2 game check 2026-12-06: matched A to A, "lines 5.0 m apart",
+-- and the corridor was never grown again). Returns the new carriageway, or nil and the nearest gap (m).
+local function pairOf(cw, ncor, px, py)
+  local sO, latO = geo.project(cw.line, px, py)
+  if not sO then return nil end
+  local _, _, _, dxO, dyO = geo.sample(cw.line, sO, 0)
+  local best, bestD
+  for _, nid in ipairs(ncor.order) do
+    local nw = ncor.cways[nid]
+    local sN, latN = geo.project(nw.line, px, py)
+    if sN then
+      local _, _, _, dxN, dyN = geo.sample(nw.line, sN, 0)
+      local d = abs(latO - latN)
+      if dxO * dxN + dyO * dyN > 0.5 and (not bestD or d < bestD) then best, bestD = nw, d end
+    end
+  end
+  if best and bestD <= M.MATCH_M then return best end
+  return nil, bestD
+end
+
 -- the temp model of new carriageway ncw over [a, b] of its line (stream.lua's tempModel without the data)
 local function tempModel(ncw, a, b, cw, W, k)
   local spec = M.cutSpec(ncw.spec, a, b)
@@ -138,14 +163,25 @@ end
 
 -- Plan growing the running corridor cor (model W) onto the new trace ncor (corridorLoad.buildHere from the player's
 -- place px, py): line up every carriageway, cut the new lines to whole cells, start warming the new road.
--- Returns a job (stream.step it, then M.apply), or nil, why (the caller rebuilds as before).
-function M.prepare(cor, W, ncor, px, py)
+-- Returns a job (stream.step it, then M.apply), or nil, why, lost (the caller rebuilds as before). lost: the
+-- player's own carriageway (playerId) has no line of the new trace near it: the player is on another road now.
+M.LOST_M = 10
+function M.prepare(cor, W, ncor, px, py, playerId)
   local g = config.v.cell_m
   local pad = config.v.usPrewarmPad_m
   local job = { temps = {}, t0 = W.t, ms = 0, cways = {} }
-  for _, id in ipairs(cor.order) do
-    local cw, nw = cor.cways[id], ncor.cways[id]
-    if not nw then return nil, 'carriageway ' .. id .. ' not traced again' end
+  local taken, ids = {}, {}
+  -- the player's carriageway first: whether the player is still on the corridor's road is the question that matters most
+  if cor.cways[playerId] then ids[1] = playerId end
+  for _, id in ipairs(cor.order) do if id ~= playerId then ids[#ids + 1] = id end end
+  for _, id in ipairs(ids) do
+    local cw = cor.cways[id]
+    local nw, gap = pairOf(cw, ncor, px, py)
+    if not nw or taken[nw] then
+      local why = gap and string.format('%s: lines %.1f m apart', id, gap) or ('carriageway ' .. id .. ' not traced again')
+      return nil, why, id == playerId and (not gap or gap > M.LOST_M)
+    end
+    taken[nw] = true
     local o = cw.spec and cw.spec.chain
     if not o or abs(cw.cells.len - g) > 0.01 then return nil, 'the running corridor is not on the cell grid' end
     local off, why = offsetOf(cw.line, nw.line, px, py)
@@ -154,7 +190,7 @@ function M.prepare(cor, W, ncor, px, py)
     local t = ceil(off / g - 1e-6) * g - off
     local L = floor((nw.line.length - t) / g) * g
     if L < 2 * g then return nil, id .. ': new line too short' end
-    local ncw = cutCw(nw, t, t + L)
+    local ncw = cutCw(nw, t, t + L, cw)
     if not ncw then return nil, id .. ': could not cut the new line' end
     local s0 = o.s0 + off + t
     ncw.spec.chain = { id = o.id, s0 = s0, s1 = s0 + L }
