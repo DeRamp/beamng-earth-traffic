@@ -113,6 +113,14 @@ local function idm(d, v, s, vl, v0)
 end
 M.idm = idm
 
+-- the lane a car changing lane is still partly in (#103), or nil
+function M.leavingLane(ms, c)
+  local pl = c.lcT and c.lcPrevLane
+  if pl and pl ~= c.lane and pl >= 0 and ms.cw and c.lat
+    and abs(c.lat - M.laneLat(ms.cw, pl, c.s)) < (config.v.laneWidth_m + (c.width or 1.9)) / 2 then return pl end
+  return nil
+end
+
 -- lane lists sorted by s
 function M.sortLanes(ms)
   local by = ms.by
@@ -122,6 +130,17 @@ function M.sortLanes(ms)
       local l = by[c.lane]
       if not l then l = {}; by[c.lane] = l end
       l[#l + 1] = c
+      -- (#103 owner 2026-12-06, stop and go: "some models can pass through each other"): a car changing lane is still
+      -- partly in the lane it left until the change is done, so it stays in that lane's list too: the car behind it
+      -- there keeps following it (with the lateral speed tied to forward speed, #100, a change at a crawl takes long)
+      -- (only while its body still reaches into that lane: a ghost to the end of the change put it in the old lane's
+      -- list 3.4 m clear of it, test_shoulder_probe)
+      local pl = M.leavingLane(ms, c)
+      if pl then
+        local o = by[pl]
+        if not o then o = {}; by[pl] = o end
+        o[#o + 1] = c
+      end
     end
   end
   for _, l in pairs(by) do table.sort(l, function(a, b) return a.s < b.s end) end
@@ -658,7 +677,21 @@ function M.step(ms, st, dt, env)
   local nDelay = floor(v.reaction_s / dt + 0.5)
   for _, d in ipairs(ms.cars) do
     if not d.pinned then
-      local a = accIn(ms, d, d.lane, d.s, d.v, by, true) + noise * ms.r.normal() * sqrt(0.2 / dt)
+      local a = accIn(ms, d, d.lane, d.s, d.v, by, true)
+      -- (#103: still partly in the lane it is leaving, it keeps clear of the car ahead there too)
+      -- Only a no-touch limit there (bumper gap lcOldGap_m, braking at 4 m/s^2), not the full following distance: a car
+      -- stopped behind a block or a queue must still be able to creep forward while it turns out of the lane.
+      local pl = d.lcT and M.leavingLane(ms, d)
+      d.lcStuck = nil
+      if pl then
+        local lead = neigh(by[pl], d.s, d)
+        if lead then
+          local g = lead.s - lead.len - d.s - (v.lcOldGap_m or 0.5)
+          if g < d.v * d.v / 8 + 0.2 then a = min(a, g <= 0 and -9 or -(d.v * d.v) / (2 * max(g, 0.1))) end
+          if g < 0.6 and d.v < 0.5 then d.lcStuck = true end
+        end
+      end
+      a = a + noise * ms.r.normal() * sqrt(0.2 / dt)
       local cmd = a
       if nDelay > 0 then
         local q = d.accQ
@@ -688,7 +721,10 @@ function M.step(ms, st, dt, env)
         -- lane. One that decided to change while stopped (queued behind a stopped car) pulls out as it moves off: the smoothstep's peak rate is 1.5 x width / lcDur, slowed in proportion below that
         local span = abs(target - (d.lcFrom or d.lat))
         local peak = 1.5 * span / lcDur
-        local k = peak > 1e-6 and min(1, d.v * (v.lcMaxSlope or 1e9) / peak) or 1
+        -- (a crawl turns tighter: up to lcSlopeCrawl at a standstill; one boxed in at the front of its old lane
+        -- (lcStuck) still edges out at lcCreep_ms, or a blocked lane would never empty)
+        local slope = (v.lcMaxSlope or 1e9) + max(0, (v.lcSlopeCrawl or 0) - (v.lcMaxSlope or 0)) * max(0, 1 - d.v / 8)
+        local k = peak > 1e-6 and min(1, (d.v * slope + (d.lcStuck and (v.lcCreep_ms or 0) or 0)) / peak) or 1
         d.lcT = d.lcT + dt / lcDur * k
         if d.lcT >= 1 then d.lcT = nil; d.lat = target
         else
@@ -834,7 +870,8 @@ end
 function M.advance(d)
   local ds = d.s - d.sPrev
   -- (standing still: no lateral rate to carry on, contrarian on the round 2 code #6)
-  d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or 0
+  -- (#103: a car stopped half way through a lane change keeps its angle instead of snapping straight)
+  d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or (d.lcT and d.kPrev) or 0
   d.sPrev, d.latPrev = d.s, d.lat
 end
 
@@ -854,7 +891,7 @@ function M.pose(ms, d, alpha)
     local kNow = (d.lat - d.latPrev) / ds
     local kPrev = d.kPrev or kNow
     k = kPrev + (kNow - kPrev) * alpha
-  end
+  elseif d.lcT then k = d.kPrev or 0 end
   -- (right of lane 0 in a game ramp zone the map is steeper, lanefix.mapK)
   k = kl * k + (lanefix.map(cw, s + 1, lat) - lanefix.map(cw, s - 1, lat)) / 2
   if k ~= 0 then

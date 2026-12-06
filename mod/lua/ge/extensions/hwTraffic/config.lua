@@ -198,6 +198,9 @@ M.v = {
   screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
   laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
   lcMaxSlope = 0.18,              -- sideways speed at most this x forward speed (~10 deg) while changing lane (owner 2026-12-06: cars slid sideways)
+  lcSlopeCrawl = 0.5,             -- ... rising to this (~27 deg) at a standstill: a crawl turns tighter
+  lcCreep_ms = 0.3,               -- ... a car boxed in at the front of the lane it is leaving edges out this fast
+  lcOldGap_m = 0.5,               -- a car changing lane keeps this bumper gap to the car ahead in the lane it leaves (#103)
   lcCooldown_s = 10,              -- pause after a lane change before the next discretionary one (x0.7..1.3)
   lcNoReturn_s = 30,              -- no discretionary change back to the lane just left within this time
 
