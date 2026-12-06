@@ -39,7 +39,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 DEFAULT_PORT = 47821                  # (Earth Rally's helper is 47820)
 DEFAULT_SERVER = os.environ.get("EARTH_TRAFFIC_SERVER", "https://earth-rally-stats.station68.workers.dev")
 BRIDGE_COLLECTOR_URL = os.environ.get(
