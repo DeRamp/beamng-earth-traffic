@@ -141,6 +141,11 @@ M.v = {
   -- soft-body slots first. Multiplier on reach time: in view up to x(1 - losBonus), within closeRange_m x(1 - closeBonus)
   losRange_m = 150, losBonus = 0.5,
   closeRange_m = 40, closeBonus = 0.4,
+  -- #67 (player: "the soft-body zone is centred on the car, not the camera"): a camera more than camApart_m from the
+  -- player (orbit, cinematic, free or a far chase camera) also ranks the cars near IT: a car camNear_m from the camera
+  -- ranks like a reach time of camNearKey_s, closer ones lower. The nearer of the two (player or camera) wins.
+  -- A car under camForceKey_s (about 20 m from such a camera) is swapped even in its view.
+  camApart_m = 12, camNear_m = 60, camNearKey_s = 3.0, camForceKey_s = 1.0,
   bubbleHold_s = 0.75,            -- a car stays in the safety bubble this long after leaving it
   offCorridorGrace_s = 2.0,       -- the player keeps its carriageway this long after leaving its width (spins)
   stickLat_m = 2.0,               -- the current carriageway wins unless another line is this much closer
