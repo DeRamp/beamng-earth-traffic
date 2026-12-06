@@ -119,6 +119,14 @@ function M.update(dtReal, S)
     line.a = a
     allocFrame = {}
   end
+  -- harness timers from tools/harness/costsplit_probe.lua (ms and calls since the last line)
+  local X = rawget(_G, '__hwtCost')
+  if X and next(X.cur) then
+    local x, xn = {}, {}
+    for k, v in pairs(X.cur) do x[k] = r3(v); xn[k] = X.n[k] end
+    line.x, line.xn = x, xn
+    X.cur, X.n = {}, {}
+  end
   bufN = bufN + 1
   buf[bufN] = enc(line)
   flushT = flushT + (dtReal or 0)

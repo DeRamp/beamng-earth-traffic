@@ -1548,6 +1548,33 @@ SUITES['diag-routes-ak2-ai'] = {
     'steps': [{'do': 'config', 't': {'earthRoutes': True}}] + earth_start(**AK2_FAIRBANKS) + routes_steps('ak2', ai=True),
 }
 
+_COSTSPLIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'costsplit_probe.lua'), encoding='utf-8').read()
+# Frame-cost split while Earth's route tiles stream in (2026-12-06), one launch, about 5 min after the load:
+#   1. parked baseline, earthRoutes OFF (Earth's lights off on our highway, earthLights 'ours'): does Earth's
+#      pendingPoints grow without our request? routes_probe every 10 s for 2 min, perf on, harness timers on.
+#   2. earthRoutes ON, timers again (now with tap / Earth's own onMessage), autopilot on AK-2 for 3 min.
+# perf.jsonl lines carry x = { part = ms } from costsplit_probe.lua; the mod's code is not changed.
+SUITES['diag-routes-ak2-cost'] = {
+    'earth': True,
+    'steps': [{'do': 'config', 't': {'earthRoutes': False}}] + earth_start(**AK2_FAIRBANKS) + [
+        {'do': 'lua', 'code': "rawset(_G, '__hwtRoutesRun', nil) return true", 'timeout': 30},
+        {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_off'},
+        {'do': 'perf', 'on': True}, {'mark': 'parked_off'},
+    ] + [x for k in range(13) for x in ([{'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': f'routes_off_s{k:02d}'}]
+                                         + ([{'sleep': 10}] if k < 12 else []))] + [
+        {'do': 'config', 't': {'earthRoutes': True}}, {'mark': 'routes_on'},
+        {'sleep': 2.5},
+        {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_on'},
+        {'do': 'lua', 'code': _ROUTES, 'timeout': 60, 'save': 'routes_on_s00'},
+        {'do': 'freeze', 'on': False}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True},
+    ] + [x for k in range(1, 19) for x in ({'sleep': 10}, {'do': 'lua', 'code': _ROUTES, 'timeout': 60,
+                                                             'save': f'routes_on_s{k:02d}'})] + [
+        {'do': 'lua', 'code': _COSTSPLIT, 'timeout': 30, 'save': 'cost_install_late'},
+        {'do': 'autopilot', 'on': False}, {'do': 'perf', 'on': False}, {'mark': 'end'},
+    ],
+}
+
 # Release smoke test (Aidan 2026-12-06, workflow rules: every release passes it, never skipped; the full suite stays
 # nightly). One Earth launch, about 7 min. Hard gates, each stops the run with an error:
 #   - soft bodies are being driven in BOTH drive modes ('traffic', the default, and our own 'path' routes): at least
