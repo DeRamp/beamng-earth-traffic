@@ -929,6 +929,7 @@ local function aheadNode(m, line, n1, n2, sHint)
   return n2
 end
 
+M.ROUTE_EXTEND_M = 100      -- a new plan is sent only when it reaches this much farther than the one being driven
 function M.route(e, cw, force)
   if config.t.freezeRoutes and not force then return end
   local car = e.car
@@ -1004,6 +1005,15 @@ function M.route(e, cw, force)
   local key = table.concat(wps, '|')
   e.routeT = t
   if key == e.routeKey and not force then return end
+  -- (#116 follow-up, owner 2026-12-06: "the pathing seems to work for a second then it loses it, drives straight,
+  -- then course corrects"): near the end of the game's road graph (~450 m round the player) the points past it are
+  -- refused, so every 3 s the plan came out shorter, 5 -> 3 -> 1 nodes, all toward the same end, and each one was sent:
+  -- every new path makes the AI drop its line and plan again. A plan that reaches no farther than the one it is
+  -- driving is not sent (a forced one still is: bind, lane change, stall)
+  if not force and e.routeKey and e.wpEnd and lastS and lastS <= e.wpEnd + M.ROUTE_EXTEND_M then
+    M.stats.routeKept = (M.stats.routeKept or 0) + 1
+    return
+  end
   e.routeKey, e.wpS, e.wpEnd, e.routeErr = key, firstS, lastS, nil
   e.wpPos = wpPos
   local names = {}

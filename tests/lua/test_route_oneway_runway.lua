@@ -30,4 +30,43 @@ function S.real_dead_end_is_still_caught()
   T.ok(not navgap.hasConnectedRunway(nodes, e, 0, 100, false, 120), 'and a one-way edge is not driven backwards')
 end
 
+-- #116 follow-up (owner: "the pathing seems to work for a second then it loses it, drives straight, then course
+-- corrects"; Station68: a new route every 3.07 s, 5 -> 3 -> 2 -> 1 nodes toward the same end). Near the end of the
+-- game's road graph each re-plan was shorter and was sent anyway; every new path makes the AI drop its line.
+function S.no_new_route_that_reaches_no_farther()
+  local E = require('engine_stub')
+  local corridor = require('hwTraffic/corridor')
+  local real = require('hwTraffic/real')
+  local cw = corridor.buildCarriageway({ id = 'NB', points = { { 0, 0, 0 }, { 0, 10000, 0 } }, lanes = 3, speed_kmh = 100, ramps = {} })
+  local veh = E.newVehicle(vec3(0, 4000, 0.5), vec3(0, 1, 0), 27)
+  local sent = 0
+  local q = veh.queueLuaCommand
+  veh.queueLuaCommand = function(self, cmd)
+    if cmd:find('driveUsingPath') then sent = sent + 1 end
+    if q then return q(self, cmd) end
+  end
+  -- the game's graph ends 600 m ahead of where the car starts
+  local fcr = map.findClosestRoad
+  map.findClosestRoad = function(p) if p.y > 4600 then return nil end return fcr(p) end
+  local car = { s = 4000, len = 4.6, lane = 1, v = 27, v0f = 1 }
+  local e = { vid = veh.id, car = car, routeT = -1e9 }
+  local ok, err = pcall(function()
+    real.route(e, cw, true)
+    T.eq(sent, 1, 'the bind sends a route')
+    local n0 = sent
+    for k = 1, 8 do                                  -- 3 s apart, 80 m on each time
+      car.s = 4000 + 80 * k
+      e.routeT = -1e9
+      real.route(e, cw, false)
+    end
+    T.eq(sent - n0, 0, 'shorter plans toward the same end are not sent: ' .. (sent - n0))
+    map.findClosestRoad = fcr                        -- the graph streams in farther: the longer plan goes out
+    car.s, e.routeT = 4700, -1e9
+    real.route(e, cw, false)
+    T.eq(sent - n0, 1, 'a plan that reaches farther is sent')
+  end)
+  map.findClosestRoad = fcr
+  if not ok then error(err, 0) end
+end
+
 return S
