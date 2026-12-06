@@ -105,6 +105,7 @@ FILE_AREAS = [
     (EXT + 'feedback.lua', ['ui']),
     (EXT + 'stats.lua', ['ui', 'welcome']),
     (EXT + 'welcome.lua', ['ui', 'welcome']),
+    (EXT + 'uiplay.lua', ['ui']),               # back to the driving screen after our loading-screen cover
     (EXT + 'scrub.lua', ['ui']),
     (EXT + 'helper.lua', ['ui']),
     (EXT + 'helperinstall.lua', ['ui']),
