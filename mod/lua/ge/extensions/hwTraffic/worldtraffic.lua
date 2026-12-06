@@ -31,6 +31,7 @@ local geo = require('hwTraffic/geo')
 local lanefix = require('hwTraffic/lanefix')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
+local tdscompat = require('hwTraffic/tdscompat')
 
 local M = {}
 
@@ -43,6 +44,7 @@ M.total = 0
 M.guests = {}           -- vid -> { car = pinned model car, cwId, ms }
 M.watch = {}            -- vid -> { since = first seen on a highway, tried = last respawn try }
 M.parked = {}           -- vid -> true: switched off and out of the game's list by us (park / unpark)
+M.handed = {}           -- vid -> { x, y, t, tries }: handed back, not yet seen to move away from where it was parked
 M.stats = { started = 0, respawned = 0, pinned = 0, unlisted = 0, setAmount = 0, apiMissing = 0 }
 M.lastErr = nil
 
@@ -177,6 +179,7 @@ function M.stop(W)
   for vid in pairs(M.guests) do unpin(vid) end
   if W then scrub(W) end
   M.watch = {}
+  M.handed = {}
   for id in pairs(M.parked) do
     local veh = world.getObj(id)
     if veh then
@@ -217,16 +220,50 @@ local function park(id, veh, why)
   diag.event('worldPark', { vid = id, why = why })
 end
 
-local function unpark(id)
-  M.parked[id] = nil
+-- Only a car parked out of sight goes back (tdscompat.unparkHidden): if the game's move is held back (Traffic driver
+-- styles holds any car the player may see) or fails, it comes back on where it stood, and that must not be in view.
+local function unpark(id, cam)
   local veh = world.getObj(id)
-  if not veh then return false end
+  if not veh then M.parked[id] = nil; return false end
+  local c = world.vehCentre(veh)
+  if not tdscompat.unparkHidden(cam, c.x, c.y, c.z) then return false end
+  M.parked[id] = nil
   call('insertTraffic', id)
   pcall(function() veh:setActive(1) end)
   call('forceTeleport', id)       -- the game puts it on a road of its choosing (away from the player: we are off-highway)
+  M.handed[id] = { x = c.x, y = c.y, t = now(), tries = 1 }
   M.stats.unparked = (M.stats.unparked or 0) + 1
   diag.event('worldUnpark', { vid = id })
   return true
+end
+
+M.HANDED_MOVED_M = 20     -- farther than this from where it was parked: the game moved it
+M.HANDED_RETRY_S = 2      -- not moved after this long: asked again (while its spot is still out of sight)
+M.HANDED_TRIES = 3
+
+-- Cars handed back that are still where we parked them: ask the game again, at most HANDED_TRIES times.
+local function followHanded(cam)
+  local t = now()
+  for id, h in pairs(M.handed) do
+    local veh = world.getObj(id)
+    if not veh or M.parked[id] then M.handed[id] = nil
+    else
+      local c = world.vehCentre(veh)
+      local dx, dy = c.x - h.x, c.y - h.y
+      if dx * dx + dy * dy > M.HANDED_MOVED_M * M.HANDED_MOVED_M then M.handed[id] = nil
+      elseif t - h.t >= M.HANDED_RETRY_S then
+        if h.tries >= M.HANDED_TRIES then
+          M.handed[id] = nil
+          M.stats.handStuck = (M.stats.handStuck or 0) + 1
+          diag.event('worldUnparkStuck', { vid = id })
+        elseif tdscompat.unparkHidden(cam, c.x, c.y, c.z) then
+          call('forceTeleport', id)
+          h.t, h.tries = t, h.tries + 1
+          M.stats.handRetry = (M.stats.handRetry or 0) + 1
+        end
+      end
+    end
+  end
 end
 
 -- ------------------------------------------------------------------ per update (5 Hz from main)
@@ -311,8 +348,13 @@ function M.update(ctx)
     end
   end
   if #actives > want then
-    -- the farthest hidden ones first, as many as it takes this update (a car in view is never switched off)
-    table.sort(actives, function(x, y) return x.d > y.d end)
+    -- the farthest hidden ones first, as many as it takes this update (a car in view is never switched off);
+    -- Traffic driver styles' mod cars last (tdscompat)
+    for _, x in ipairs(actives) do x.theirs = tdscompat.isTheirModCar(x.id) end
+    table.sort(actives, function(x, y)
+      if x.theirs ~= y.theirs then return not x.theirs end
+      return x.d > y.d
+    end)
     local over = #actives - want
     local keep = {}
     for _, x in ipairs(actives) do
@@ -322,9 +364,10 @@ function M.update(ctx)
   elseif #actives < want and not ctx.onHighway and t - (M.unparkT or -math.huge) >= v.worldUnparkCool_s then
     -- away from our highways only (on one, a car handed back would be respawned near the player, onto it too)
     for id in pairs(M.parked) do
-      if unpark(id) then M.unparkT = t; break end
+      if unpark(id, cam) then M.unparkT = t; break end
     end
   end
+  followHanded(cam)
   -- retest 20261203_133701: 2 parked cars still reported active late in the run (setActive(0) did not stick, or
   -- the game switched them back on). Switch them off again, and count them in the budget while they are on.
   local n, stuck = 0, 0

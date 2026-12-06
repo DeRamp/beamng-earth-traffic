@@ -91,6 +91,7 @@ FILE_AREAS = [
     ('mod/hwTraffic/*', ['data']),
     # the game's own traffic off our highways
     (EXT + 'worldtraffic.lua', ['world']),
+    (EXT + 'tdscompat.lua', ['world', 'swap']),     # beside Traffic driver styles: unpark out of sight, its mod cars
     # BeamNG.Earth's distant traffic lights off on our highways (0.11.0)
     (EXT + 'earthlights.lua', ['earthlights']),
     # menus, windows, reports, stats: smoke loads them; the report button is checked by hand (CLAUDE.md)
