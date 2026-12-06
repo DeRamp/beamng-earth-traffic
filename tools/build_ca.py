@@ -165,7 +165,9 @@ def owners(chains, shapes):
             lat.append(c['points'][k][0])
             lon.append(c['points'][k][1])
             idx.append(ci)
-    lon, lat, idx = np.array(lon), np.array(lat), np.array(idx)
+    if not chains:
+        return []
+    lon, lat, idx = np.array(lon, dtype=float), np.array(lat, dtype=float), np.array(idx, dtype=np.int64)
     counts = {}
     for key, shape in shapes.items():
         h = inside(shape, lon, lat)
