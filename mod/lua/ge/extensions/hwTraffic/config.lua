@@ -337,6 +337,10 @@ M.t = {
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
                                   -- the first time mid-drive); false: behind the loading screen or at a calm moment
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
+  smoothMotion = true,           -- model cars move on smooth curves between model steps, round the line's corners
+                                 -- (micro.pose); off = 0.11.0's straight lines and sharp corners
+  modelTilt = true,              -- model cars pitch and roll with the ground under their wheels (ground.carTilt);
+                                 -- off = drawn level as in 0.11.0
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
   fadeMode = 'auto',             -- 'auto' = cross-fade every LOD change (fade.lua), 'off' = instant changes
   fadeStatic = 'off',            -- how LOD 0 / LOD 1 objects fade: 'off' (overlap, never doubled), 'distance' (ignored

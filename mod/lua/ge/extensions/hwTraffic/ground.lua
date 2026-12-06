@@ -8,6 +8,7 @@
 -- The pack's own elevations and the global offset are only a fallback.
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
+local config = require('hwTraffic/config')
 
 local M = {}
 
@@ -253,6 +254,22 @@ function M.at(cw, s)
   return a or b
 end
 
+-- The profile as a smooth curve (Catmull-Rom through the samples) for drawn cars: at() is straight between samples,
+-- so a model car's climb rate changed in a jump every STEP m (a bob over noisy samples) and its pitch with it.
+-- Same samples, same coverage as at(); nil where at() is nil.
+function M.atSmooth(cw, s)
+  local p = M.prof[cw.id]
+  if not p or p.line ~= cw.line then return nil end
+  local u = s / M.STEP
+  local i = floor(u)
+  local a, b = p.z[i], p.z[i + 1]
+  if not (a and b) then return a or b end
+  local z0, z3 = p.z[i - 1] or (2 * a - b), p.z[i + 2] or (2 * b - a)
+  local t = u - i
+  local t2, t3 = t * t, t * t * t
+  return 0.5 * ((2 * a) + (b - z0) * t + (2 * z0 - 5 * a + 4 * b - z3) * t2 + (3 * a - z0 - 3 * b + z3) * t3)
+end
+
 -- Height for a model car at (x, y): profile height plus a small per-car correction (cross slope, lane offset)
 -- from an occasional ray inside a +-1 m band around the profile. Off the profile's ends: the nearest profile
 -- sample within EDGE_M (held flat), and only past that the line height (zLine).
@@ -315,7 +332,7 @@ M.ZR_RATE = 0.5       -- m/s the drawn correction moves toward the measured one
 
 function M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now)
   sc = sc or car.s - (car.len or 4.6) / 2
-  local zp = cw and M.at(cw, sc)
+  local zp = cw and (M.smoothOn() and M.atSmooth(cw, sc) or M.at(cw, sc))
   if not zp then
     local zn = cw and (M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))
     if zn then return zn + (car.zr or 0) end
@@ -346,6 +363,68 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now)
   return zp + car.zr
 end
 
+
+-- ------------------------------------------------------------------ tilt (0.11.x)
+-- Owner 2026-12-06: "fix them not being perfectly level by using the terrain underneath them to adjust their angle".
+-- Model cars were drawn level: on a 6 % grade the nose of a 5 m car sat 15 cm in the road and its tail 15 cm in the
+-- air, and on a banked curve one side floated. Now each car gets two slopes, both eased so the body never snaps:
+--   pitch: the road profile under its front axle minus under its rear axle (atSmooth, the same heights it is drawn
+--          on; past the profile the same fallbacks as rawCarZ), over the wheelbase. Free: no ray.
+--   roll:  two rays under its left and right wheels, taken with the centre ray it already gets (refresh, about every
+--          20 frames, round robin): 2 more rays per refresh. A ray that misses, or lands outside +-ROLL_BAND_M of
+--          the car's own height (a kerb, the terrain beside a bridge deck), keeps the last value.
+-- Returns gp, gr: rise per metre forward, rise per metre to the right of travel. config.t.modelTilt off: 0, 0.
+M.PITCH_MAX, M.ROLL_MAX = 0.15, 0.10     -- 8.5 and 5.7 degrees: past this a sample is wrong, not the road
+M.PITCH_TAU, M.ROLL_TAU = 0.10, 0.25     -- s: easing time constants (the frame rate does not change them)
+M.ROLL_HALF_M = 0.85                     -- half the wheel track the side rays are cast at
+M.ROLL_BAND_M = 0.4
+function M.smoothOn() return config.t.smoothMotion ~= false end
+local function heightAt(cw, s)
+  return M.atSmooth(cw, s) or M.near(cw, s) or M.farAt(cw, s) or M.farGuess(cw, s)
+end
+M.heightAt = heightAt
+function M.carTilt(cw, car, x, y, z, dx, dy, sc, refresh, now)
+  if not config.t.modelTilt or not cw then car.gp, car.gr, car.tiltT = nil, nil, nil; return 0, 0 end
+  now = now or world.now()
+  sc = sc or car.s - (car.len or 4.6) / 2
+  -- pitch target: the wheelbase is about 0.6 of the length
+  local half = min(1.7, (car.len or 4.6) * 0.3)
+  local hf, hr = heightAt(cw, sc + half), heightAt(cw, sc - half)
+  local gpT = 0
+  if hf and hr then gpT = max(-M.PITCH_MAX, min(M.PITCH_MAX, (hf - hr) / (2 * half))) end
+  -- roll target: the side rays, now and then
+  if refresh and z then
+    local rx, ry, w = dy, -dx, M.ROLL_HALF_M
+    local zr = probe(x + rx * w, y + ry * w, z, M.ROLL_BAND_M, M.ROLL_BAND_M)
+    local zl = zr and probe(x - rx * w, y - ry * w, z, M.ROLL_BAND_M, M.ROLL_BAND_M)
+    if zr and zl then car.grT = max(-M.ROLL_MAX, min(M.ROLL_MAX, (zr - zl) / (2 * w))) end
+  end
+  local grT = car.grT or 0
+  -- ease: exact exponential by the real time since the last call (any frame rate); first call takes the target
+  local dt = car.tiltT and max(0, min(0.25, now - car.tiltT))
+  car.tiltT = now
+  if not dt or not car.gp then car.gp, car.gr = gpT, grT
+  else
+    car.gp = car.gp + (gpT - car.gp) * (1 - math.exp(-dt / M.PITCH_TAU))
+    car.gr = car.gr + (grT - car.gr) * (1 - math.exp(-dt / M.ROLL_TAU))
+  end
+  return car.gp, car.gr
+end
+
+-- The drawn frame of a car tilted by slopes gp (forward) and gr (right) on heading (dx, dy): unit forward F, right R
+-- and up U (R x F = U, right-handed, Z up). Level (0, 0): F = (dx, dy, 0), R = (dy, -dx, 0), U = (0, 0, 1).
+function M.frame(dx, dy, gp, gr)
+  gp, gr = gp or 0, gr or 0
+  local fl = math.sqrt(dx * dx + dy * dy + gp * gp)
+  local fx, fy, fz = dx / fl, dy / fl, gp / fl
+  local rx, ry, rz = dy, -dx, gr
+  -- up = right x forward, then right again = forward x up (exactly square to both)
+  local ux, uy, uz = ry * fz - rz * fy, rz * fx - rx * fz, rx * fy - ry * fx
+  local ul = math.sqrt(ux * ux + uy * uy + uz * uz)
+  ux, uy, uz = ux / ul, uy / ul, uz / ul
+  rx, ry, rz = fy * uz - fz * uy, fz * ux - fx * uz, fx * uy - fy * ux
+  return fx, fy, fz, rx, ry, rz, ux, uy, uz
+end
 
 -- ------------------------------------------------------------------ far heights (0.8.2)
 -- The all-US data has no heights: every line runs flat at the player's altitude when it loaded. The profile above
