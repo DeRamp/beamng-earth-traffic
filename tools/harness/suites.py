@@ -372,7 +372,14 @@ WAIT_WARM = {'do': 'lua', 'timeout': 10, 'code':
              "local nb = package.loaded['hwTraffic/nearbuild']; local f = package.loaded['hwTraffic/fleet']; "
              "return { build = nb and nb.busy() or false, pool = f and f.state, stats = nb and nb.stats }"}
 # was 40 + 20 s fixed: now polled until the pool is full and the LOD 0 builder idle (at least 15 s, at most 120 s)
-_WARM_DONE = WAIT_WARM['code'].replace('return {', 'return { done = (f and f.state == "ready" or false) and not (nb and nb.busy()), ', 1)
+# (2026-12-06 night: 0.9's LOD 1 builds also count as busy(), so with every LOD 0 model cached the poll still ran out
+# at 120 s while LOD 1 models were made.) Done once no pool car of the simplified model is still without a LOD 0 model.
+_LOD0_LEFT = ("local left = 0; local cfgm = package.loaded['hwTraffic/config']; "
+              "for _, e in ipairs((package.loaded['hwTraffic/real'] or {}).pool or {}) do "
+              "if nb and cfgm and e.model == cfgm.SIMPLE_MODEL and e.config and e.vid and nb.done[e.config] == nil "
+              "then left = left + 1 end end; ")
+_WARM_DONE = WAIT_WARM['code'].replace(
+    'return {', _LOD0_LEFT + 'return { lod0Left = left, done = (f and f.state == "ready" or false) and nb ~= nil and left == 0, ', 1)
 _WARM = [{'sleep': 15}, {'poll': _WARM_DONE, 'every': 1, 'max_s': 120, 'save': 'warm'}]
 
 # 0.9 LOD 1 made from LOD 0, and fades between LODs (tools/harness/lod1_check.lua, criteria in its header). Contrarian
@@ -1322,9 +1329,13 @@ SUITES['lanes-ut-i80'] = {
 _PAINT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'paint_probe.lua'), encoding='utf-8').read()
 SUITES['diag-paint'] = {
     'steps': stock_start() + [{'sleep': 60}]
-    + [step for i, x in enumerate((0.05, 0.35, 0.65)) for step in (
+    + [step for i, x in enumerate((1, 2, 3)) for step in (   # the three most saturated paints
         {'do': 'lua', 'code': _PAINT % ('place', x), 'timeout': 30, 'save': 'paint_%d' % i},
-        {'sleep': 4}, {'do': 'screenshot', 'name': 'paint_%d' % i})]
+        {'sleep': 4},
+        {'do': 'lua', 'timeout': 30, 'save': 'paintpos_%d' % i, 'code':
+         "local G = rawget(_G, '__hwtPaint'); local v = G and G.vid and be:getObjectByID(G.vid); "
+         "local p = v and v:getPosition(); return { real = p and { p.x, p.y, p.z } or 'gone' }"},
+        {'do': 'screenshot', 'name': 'paint_%d' % i})]
     + [{'do': 'lua', 'code': _PAINT % ('clear', 0), 'timeout': 30}],
 }
 # #57 diagnostic (2026-12-06): lanes-ut-i80 with a longer drive and every miss kept, each with lanefix's target, free
