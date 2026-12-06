@@ -112,6 +112,7 @@ function Veh:queueLuaCommand(s)
   local sp = s:match('ai%.setSpeed%(([%d%.]+)%)')
   if sp then self.aiSpeed = tonumber(sp) end
   if s:find('driveUsingPath') then self.ai = 'path'; E.calls.route = (E.calls.route or 0) + 1 end
+  if s:find('ai.setMode%("traffic"%)') then self.ai = 'traffic'; E.calls.trafficDrive = (E.calls.trafficDrive or 0) + 1 end
   if s:find('ai.setMode%("stop"%)') then self.ai = nil end
 end
 function Veh:setClusterPosRelRot(node, x, y, z, qx, qy, qz, qw)
