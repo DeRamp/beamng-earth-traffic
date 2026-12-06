@@ -13,6 +13,7 @@ local lanefix = require('hwTraffic/lanefix')
 local M = {}
 
 local min, max, abs, floor, huge, sqrt = math.min, math.max, math.abs, math.floor, math.huge, math.sqrt
+local GOLD = 0.6180339887          -- impostors.lua's per-cell offset (the same cars in LOD 2 and in the window)
 
 function M.new(cw, seed)
   return { cw = cw, cars = {}, by = {}, t = 0, r = cars.rng(seed or 7), blocks = {}, slow = {},
@@ -430,6 +431,9 @@ local function tryInsert(ms, lane, s, vIns, bunched, by, car)
   d.lat = M.laneLat(ms.cw, lane, s)
   d.latPrev = d.lat
   d.born = ms.t
+  -- (a car just put on the road holds its lane a moment: one that changed lane in its first step was drawn with no
+  -- lateral rate to start from, a kink, test_smooth; urgent merges are not held, see mobil)
+  d.lcCool = max(d.lcCool or 0, 1.0)
   d.cwId = ms.cw.id
   ms.cars[#ms.cars + 1] = d
   if arr then
@@ -504,7 +508,7 @@ local function macroSetWindow(ms, st)
   local cnt = countCells(ms)
   local c = ms.cw.cells
   st.windowA, st.windowB = ms.wa, ms.wb
-  for i = ms.wa, ms.wb do st.k[i] = (cnt[i] or 0) / c.len end
+  for i = ms.wa, ms.wb do st.k[i] = max(0, cnt[i] or 0) / c.len end   -- (a ghost can be < 0: spawnCell's offset)
 end
 M.macroSetWindow = macroSetWindow
 
@@ -513,7 +517,13 @@ local function spawnCell(ms, st, i, by, env, fresh)
   local cw = ms.cw
   local c = cw.cells
   local n = st.k[i] * c.len
-  local whole = floor(n + 0.5)
+  -- (owner 2026-12-06, 200 mph: "I see far distance cars, but they go away before I get near them"): LOD 2 draws a
+  -- quiet cell's cars with a fixed per-cell offset (impostors.lua: floor(n + (i x GOLD) mod 1) whole cars), but a
+  -- cell entering the window rounded to the nearest whole car: under half a car per cell (a quiet road) every cell
+  -- came in empty, and at 90 m/s the player only ever met cells that entered ahead of him. The same offset now, so
+  -- the window gets the cars LOD 2 showed, and, at its moving edge, on the same spots (impostors' phase).
+  local u = (i * GOLD) % 1
+  local whole = floor(n + u)
   local lanes = c.lanes[i]
   local s0 = (i - 1) * c.len
   local vCell = st.v[i] or 25
@@ -526,6 +536,16 @@ local function spawnCell(ms, st, i, by, env, fresh)
   if whole > spawnN then ms.stats.capped = ms.stats.capped + whole - spawnN end
   local perLane = spawnN / lanes
   local placed = 0
+  local imp = package.loaded['hwTraffic/impostors']
+  local ph = not fresh and imp and imp.phase and imp.phase[st] and imp.phase[st][i]
+  if ph and spawnN > 0 then
+    -- where LOD 2 drew them (impostors.lua: car k in lane (k - 1) mod lanes at ((k x GOLD) + phase) mod 1 of the cell)
+    for k = 1, spawnN do
+      local s = s0 + (((k * GOLD) + ph) % 1) * c.len
+      if tryInsert(ms, (k - 1) % lanes, s, vCell, true, by) then placed = placed + 1 end
+    end
+    spawnN, perLane = 0, 0
+  end
   for l = 0, lanes - 1 do
     local nl = floor(perLane + (l < spawnN - floor(perLane) * lanes and 1 or 0))
     for k = 1, nl do
