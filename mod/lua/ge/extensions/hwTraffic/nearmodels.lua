@@ -509,6 +509,18 @@ function M.place(sh, x, y, z, dx, dy, sy, flip)
   return ox, oy, z - (sh.minZ or 0), fx, fy
 end
 
+-- place() on a tilted body (ground.frame: forward F, up U): the model's +Y is -F (+F with nearFlip), its +X is
+-- +Y x U, its +Z is U; the box centre sits on the car centre and the box bottom on the ground point (x, y, z).
+-- Returns the origin and the model's axes in the world: ox, oy, oz, Y (3 numbers), X (3), U (3). Level it is place().
+function M.place3(sh, x, y, z, fx, fy, fz, ux, uy, uz, sy, flip)
+  local yx, yy, yz = -fx, -fy, -fz
+  if flip then yx, yy, yz = fx, fy, fz end
+  local xx, xy, xz = yy * uz - yz * uy, yz * ux - yx * uz, yx * uy - yy * ux
+  local cx, cy, mz = sh.cx or 0, (sh.cy or 0) * (sy or 1), sh.minZ or 0
+  return x - cx * xx - cy * yx - mz * ux, y - cx * xy - cy * yy - mz * uy, z - cx * xz - cy * yz - mz * uz,
+    yx, yy, yz, xx, xy, xz, ux, uy, uz
+end
+
 local function colourText(c, a)
   c = c or { 1, 1, 1 }
   return string.format('%.3f %.3f %.3f %.2f', c[1], c[2], c[3], a or 1)
@@ -527,12 +539,15 @@ end
 local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
   local x, y, z, dx, dy, sC = poseOf(car)
   local frozen = not x
+  local gp, gr = it.gp or 0, it.gr or 0
   if not x then
     if not it.x then return false end
     x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
   else
     local refresh = frameT and (car.id + frameT) % 20 == 0
-    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh, nil, sC)
+    local cw = cwOf and cwOf(car)
+    z = ground.carZ(cw, car, x, y, z, refresh, nil, sC)
+    gp, gr = ground.carTilt(cw, car, x, y, z, dx, dy, sC, refresh)
   end
   local o = scenetree.findObjectById(it.id)
   if not o then return false end
@@ -567,15 +582,21 @@ local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
   if it.x and cam and not fading then
     local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2 + (z - cam.z) ^ 2)
     local m = math.sqrt((x - it.x) ^ 2 + (y - it.y) ^ 2 + (z - it.z) ^ 2) + 2 * math.abs(dx - it.dx) + 2 * math.abs(dy - it.dy)
+      + 2 * math.abs(gp - (it.gp or 0)) + 2 * math.abs(gr - (it.gr or 0))
     moved = m * v.screenPxPerRad / math.max(d, 1) >= v.puppetPixelSkip
   end
   if moved then
-    local ox, oy, oz, fx, fy = M.place(box, x, y, z, dx, dy, sy, flip)
-    local q = quatFromDir(vec3(fx, fy, 0), vec3(0, 0, 1))
+    -- tilted with the ground under its wheels (ground.carTilt; level when off)
+    local f1, f2, f3, _, _, _, u1, u2, u3 = ground.frame(dx, dy, gp, gr)
+    local ox, oy, oz, yx, yy, yz, xx, xy, xz, ux, uy, uz = M.place3(box, x, y, z, f1, f2, f3, u1, u2, u3, sy, flip)
+    local q = quatFromDir(vec3(yx, yy, yz), vec3(ux, uy, uz))
     o:setPosRot(ox, oy, oz, q.x, q.y, q.z, q.w)
-    it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
+    it.x, it.y, it.z, it.dx, it.dy, it.gp, it.gr = x, y, z, dx, dy, gp, gr
     -- the transform the engine has for the mesh now: the lamps are put on the mesh through it (M.lampAt)
-    it.ox, it.oy, it.oz, it.fx, it.fy, it.lsy = ox, oy, oz, fx, fy, sy
+    it.ox, it.oy, it.oz, it.fx, it.fy, it.lsy = ox, oy, oz, yx, yy, sy
+    it.ax = it.ax or {}
+    local A = it.ax
+    A[1], A[2], A[3], A[4], A[5], A[6], A[7], A[8], A[9] = xx, xy, xz, yx, yy, yz, ux, uy, uz
     if fading then fade.apply(o, it, a, ox, oy, oz, cam) end
     local ia = fade.instanceAlpha(a)
     if it.color ~= car.color or it.ia ~= ia then
@@ -675,6 +696,11 @@ function M.lampAt(it, p, sideK)
   if not it.ox then return nil end
   local xm = p[1] * (sideK or 1)
   local ym = p[2] * (it.lsy or 1)
+  local A = it.ax
+  if A then     -- the model's axes in the world (drawOne, tilted with the ground)
+    return it.ox + xm * A[1] + ym * A[4] + p[3] * A[7], it.oy + xm * A[2] + ym * A[5] + p[3] * A[8],
+      it.oz + xm * A[3] + ym * A[6] + p[3] * A[9]
+  end
   return it.ox + xm * it.fy + ym * it.fx, it.oy - xm * it.fx + ym * it.fy, it.oz + p[3]
 end
 

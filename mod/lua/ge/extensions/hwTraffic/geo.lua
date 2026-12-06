@@ -59,7 +59,7 @@ end
 M.seg = seg
 
 -- Position and unit direction at s, shifted `off` metres to the right. Returns x, y, z, dx, dy.
--- Corners are mitred over CORNER_M so offset lanes do not jump at a vertex.
+-- Straight segments, corners sharp (the drawn cars use sampleSmooth below).
 function M.sample(p, s, off)
   local i = seg(p, s)
   local x0, y0, x1, y1 = p.xs[i], p.ys[i], p.xs[i + 1], p.ys[i + 1]
@@ -73,6 +73,60 @@ function M.sample(p, s, off)
     -- right of travel in a Z-up frame: (dy, -dx)
     x, y = x + dy * off, y - dx * off
   end
+  return x, y, z, dx, dy
+end
+
+-- Drawn cars (micro.pose) follow sampleSmooth: the same line, but each corner is rounded over a short fillet, so the
+-- heading turns smoothly through it and a car beside the line (any lane offset) moves on without a jump.
+-- The pack's lines are OSM ways simplified to 1 m: on a 1 km curve a corner every ~90 m of some 5 degrees. sample()
+-- snapped the drawn heading by the full angle at the corner, and a car 3.7 m off the line jumped 0.3 m along the road
+-- (back, on the inside of the bend): the "choppy" model cars (owner 2026-12-06). The fillet is a quadratic Bezier
+-- from FILLET_M before the corner to FILLET_M after it, shorter where a segment is short (FILLET_SHARE of it) or the
+-- corner sharp: it cuts inside the corner by B x angle / 4, kept under FILLET_CUT_M so a car stays on its lane.
+M.FILLET_M = 10
+M.FILLET_SHARE = 0.4
+M.FILLET_CUT_M = 0.15
+
+-- the fillet half length at vertex i (2 .. n - 1) and the unit directions in and out of it; nil for none
+local function fillet(p, i)
+  if i <= 1 or i >= p.n then return nil end
+  local Lin, Lout = p.ss[i] - p.ss[i - 1], p.ss[i + 1] - p.ss[i]
+  if Lin <= 0 or Lout <= 0 then return nil end
+  local ix, iy = (p.xs[i] - p.xs[i - 1]) / Lin, (p.ys[i] - p.ys[i - 1]) / Lin
+  local ox, oy = (p.xs[i + 1] - p.xs[i]) / Lout, (p.ys[i + 1] - p.ys[i]) / Lout
+  local c = ix * ox + iy * oy
+  if c > 0.999999 then return nil end                       -- straight on
+  local ang = math.acos(max(-1, min(1, c)))
+  local B = min(M.FILLET_M, M.FILLET_SHARE * Lin, M.FILLET_SHARE * Lout, 4 * M.FILLET_CUT_M / max(ang, 1e-6))
+  if B < 0.05 then return nil end
+  return B, ix, iy, ox, oy
+end
+M.fillet = fillet
+
+-- Like sample (same s, same off: metres right of travel), with the corners rounded. Returns x, y, z, dx, dy.
+function M.sampleSmooth(p, s, off)
+  local i = seg(p, s)
+  -- the corner whose fillet s is on: the segment's start vertex or its end vertex
+  local v, B, ix, iy, ox, oy
+  B, ix, iy, ox, oy = fillet(p, i)
+  if B and s - p.ss[i] < B then v = i
+  else
+    B, ix, iy, ox, oy = fillet(p, i + 1)
+    if B and p.ss[i + 1] - s < B then v = i + 1 end
+  end
+  if not v then return M.sample(p, s, off) end
+  local u = (s - (p.ss[v] - B)) / (2 * B)
+  if u < 0 then u = 0 elseif u > 1 then u = 1 end
+  local vx, vy = p.xs[v], p.ys[v]
+  local ax, ay = vx - ix * B, vy - iy * B
+  local cx, cy = vx + ox * B, vy + oy * B
+  local a, b, c = (1 - u) * (1 - u), 2 * u * (1 - u), u * u
+  local x, y = a * ax + b * vx + c * cx, a * ay + b * vy + c * cy
+  local dx, dy = (1 - u) * ix + u * ox, (1 - u) * iy + u * oy
+  local l = sqrt(dx * dx + dy * dy)
+  dx, dy = dx / l, dy / l
+  local _, _, z = M.sample(p, s, 0)
+  if off and off ~= 0 then x, y = x + dy * off, y - dx * off end
   return x, y, z, dx, dy
 end
 

@@ -174,7 +174,7 @@ AREA_SUITES = {
     'welcome': ['welcome'],
 }
 # never picked by a change, and left out of --release: setup-only suites to look round by hand
-MANUAL = {'setup', 'i405-setup'}
+MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trace, no pass/fail
 
 
 def git(*args):

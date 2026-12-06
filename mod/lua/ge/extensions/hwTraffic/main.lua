@@ -401,7 +401,7 @@ M.cwOf = cwOf
 local function poseOf(car)
   local ms = msOf(car)
   if not ms then return nil end
-  return micro.pose(ms, car, S.W.alpha)
+  return micro.pose(ms, car, S.drawAlpha or S.W.alpha)
 end
 M.poseOf = poseOf
 
@@ -843,6 +843,13 @@ local function stepPuppets(cam, dt)
     end
     S.puppetSet, S.nearSet, S.lod1Set, S.farSet = set, near, lod1, far
   end
+  -- the model cars are placed after the game's physics this frame (onPreRender), when the engine calls it
+  if config.t.drawPreRender and S.preRenderSeen then S.drawPending = dt
+  else M.drawModels(cam, dt) end
+end
+
+-- Place every LOD 0 / LOD 1 model car (and their lamps) for this frame.
+function M.drawModels(cam, dt)
   local iso = config.t.isolate
   if capture.running() then guard.clear() else guard.update(dt) end
   lampglow.begin(cam)
@@ -851,6 +858,42 @@ local function stepPuppets(cam, dt)
   nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)
   pcall(lampglow.finish)
   fade.update(dt)
+end
+
+-- ------------------------------------------------------------------ the drawn clock (0.11.x)
+-- Owner 2026-12-06: "the cars still dont move smooth ... like they are running at a lower FPS" and, after two
+-- guesses, "cars still shake ... research this problem deeply". Measured in game (harness suite frames-i405,
+-- tools/harness/frames_probe.lua, 2026-12-06): each frame runs onUpdate(dtSim) -> physics -> onPreRender(dtSim), and
+-- the physics moves the player's car (so the camera) by onPreRender's dtSim, which is the NEXT onUpdate's dtSim
+-- (player's move matched it to 0.03 ms rms over ~800 frames; onUpdate's own dtSim was 1-1.5 ms off). onUpdate's dtSim
+-- is the time of the frame BEFORE. The model, stepped in onUpdate, so moved by last frame's time while he moved by this
+-- frame's: on uneven frames (14, 19, 23 ms ...) the cars beside him were drawn a few cm to 0.3 m back and forth.
+-- The cars are now drawn in onPreRender at the model's time plus this frame's dtSim: frame to frame the drawn time moves
+-- by exactly the time physics moved him. (Without onPreRender the frame's time is not known yet: drawn as 0.11.0.)
+-- config.t.drawPreRender / config.t.playerClock off: as 0.11.0.
+M.CLOCK_LEAD_MAX = 0.1      -- s: a longer frame (a hitch) is not carried past the step
+
+function M.drawClock(dtSim)
+  local W = S.W
+  if not W then return nil end
+  local lead = math.min(M.CLOCK_LEAD_MAX, math.max(0, dtSim or 0)) * (config.v.timeScale or 1)
+  -- past the last model step the pose carries on at the step's end speed (micro.pose), never held still
+  local mdt = 1 / config.v.microHz
+  return (W.accMicro + lead) / mdt
+end
+
+function M.onPreRender(dtReal, dtSim, dtRaw)
+  if not S.alive or not config.modEnabled then return end
+  S.preRenderSeen = true
+  local dt = S.drawPending
+  if not dt then return end
+  S.drawPending = nil
+  S.drawAlpha = config.t.playerClock and M.drawClock(dtSim) or nil
+  diag.begin('puppets')
+  local ok, err = pcall(M.drawModels, world.camera(), dt)
+  diag.stop('puppets')
+  S.drawAlpha = nil
+  if not ok then diag.log('E', 'puppets', 'drawing in onPreRender: %s', tostring(err)) end
 end
 
 -- the debug modules (window, map, overlays) are loaded the first time debug mode is on, never for normal play
@@ -1004,6 +1047,10 @@ local function coverEnd(why)
   diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
   diag.event('poolCover', { why = S.cover.why, spawned = fleet.stats.spawned, s = wall() - S.cover.t0, ended = why })
   S.cover = nil
+  diag.driveStarts()     -- spikes and perf summaries from here on are the drive's own
+  local t = config.t
+  diag.log('I', 'puppets', 'model motion: smoothMotion %s, modelTilt %s, drawPreRender %s, playerClock %s',
+    tostring(t.smoothMotion), tostring(t.modelTilt), tostring(t.drawPreRender), tostring(t.playerClock))
 end
 M.coverStart, M.coverEnd = coverStart, coverEnd
 
@@ -1120,6 +1167,13 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
     if not ok then diag.log('W', 'report', 'reports / stats: %s', tostring(err)) end
   end
   if not S.alive or not config.modEnabled then return end
+  if S.drawPending then
+    -- onPreRender did not come after the last onUpdate: draw here as before, and stop waiting for it
+    S.preRenderSeen = false
+    local dt = S.drawPending
+    S.drawPending = nil
+    pcall(M.drawModels, world.camera(), dt)
+  end
   lazy()
   local t = world.now()
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
