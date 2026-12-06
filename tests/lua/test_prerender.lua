@@ -16,8 +16,10 @@ local function frameTimes(n)
   return out
 end
 
--- a model car and the player both at 30 m/s along +y; returns the worst frame-to-frame change of the drawn gap
-local function relativeJitter(playerClock, behind)
+-- a model car and the player both at 30 m/s along +y; returns the worst frame-to-frame change of the drawn gap (after
+-- the clock has had 5 s to find the engine's order) and the lag it chose.
+-- stale: his car's position as read back lags every other frame (87c drive: the read wobbles, the drawn car does not)
+local function relativeJitter(playerClock, behind, stale)
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
   local main = require('hwTraffic/main')
@@ -32,11 +34,13 @@ local function relativeJitter(playerClock, behind)
   local v = 30
   local car = { s = 120, sPrev = 120 - v * mdt, v = v, vPrev = v, lat = 0, latPrev = 0, latV = 0, latVPrev = 0, len = 4 }
   local W = { t = 0, accMicro = 0 }
-  local saved = { W = main.S.W, tDraw = main.S.tDraw, clock = main.S.clock, player = E.player }
-  main.S.W, main.S.tDraw, main.S.clock = W, nil, nil
+  local saved = { W = main.S.W, clock = main.S.clock, player = E.player }
+  main.S.W, main.S.clock = W, nil
   -- the player starts level with the car's drawn spot at alpha 0
   E.player = E.newVehicle(vec3(0, 0, 0), vec3(0, 1, 0), v)
-  local dts = frameTimes(600)
+  local readPos = vec3(0, 0, 0)
+  E.player.getPosition = function() return vec3(readPos) end
+  local dts = frameTimes(900)
   local prevDt = dts[1]
   local worst, last = 0, nil
   for k = 1, #dts do
@@ -53,31 +57,40 @@ local function relativeJitter(playerClock, behind)
     -- physics: the player's car moves by this frame's time, or by the last frame's (a frame behind)
     local pdt = behind and prevDt or dt
     E.player.pos = E.player.pos + E.player.vel * pdt
+    if not (stale and k % 2 == 0) then readPos = vec3(E.player.pos) end
     prevDt = dt
     -- onPreRender: where the car is drawn against where he is
     local a = playerClock and main.drawClock(dt) or W.alpha
     local _, y = micro.pose(ms, car, a)
     local gap = y - E.player.pos.y
-    if last and k > 30 then worst = math.max(worst, math.abs(gap - last)) end
+    if last and k > 300 then worst = math.max(worst, math.abs(gap - last)) end
     last = gap
   end
-  main.S.W, main.S.tDraw, main.S.clock, E.player = saved.W, saved.tDraw, saved.clock, saved.player
+  local lag = main.S.clock and main.S.clock.lag
+  main.S.W, main.S.clock, E.player = saved.W, saved.clock, saved.player
   config.t.playerClock, config.v.microHz = wasPC, wasHz
-  return worst
+  return worst, lag
 end
 
 function S.cars_keep_their_gap_to_the_player_on_uneven_frames()
   local offBehind = relativeJitter(false, true)
-  local onBehind = relativeJitter(true, true)
+  local onBehind, lagBehind = relativeJitter(true, true)
   local offStep = relativeJitter(false, false)
-  local onStep = relativeJitter(true, false)
-  print(string.format('      worst gap change a frame: physics a frame behind old %.3f m, new %.3f m; in step old %.3f, new %.3f',
-    offBehind, onBehind, offStep, onStep))
+  local onStep, lagStep = relativeJitter(true, false)
+  local onStale, lagStale = relativeJitter(true, false, true)
+  print(string.format('      worst gap change a frame: physics a frame behind old %.3f m, new %.3f m (lag %s); in step old %.3f, ' ..
+    'new %.3f (lag %s); in step with a wobbly read %.3f (lag %s)', offBehind, onBehind, tostring(lagBehind), offStep, onStep,
+    tostring(lagStep), onStale, tostring(lagStale)))
   -- control: the model's own clock against a frame-behind player jumps by 30 m/s x (100 - 16 ms) = 2.5 m
   T.ok(offBehind > 1.0, string.format('control: old clock jumps %.3f m against him', offBehind))
-  T.ok(onBehind < 0.05, string.format('player clock, physics a frame behind: %.3f m', onBehind))
-  T.ok(onStep < 0.05, string.format('player clock, physics in step: %.3f m', onStep))
-  T.ok(offStep < 0.05, string.format('in step the old clock was fine too: %.3f m', offStep))
+  T.eq(lagBehind, 1, 'finds the frame-behind order')
+  T.ok(onBehind < 0.01, string.format('player clock, physics a frame behind: %.3f m', onBehind))
+  T.eq(lagStep, 0, 'in step: no lag')
+  T.ok(onStep < 0.01, string.format('player clock, physics in step: %.3f m', onStep))
+  T.ok(offStep < 0.01, string.format('in step the old clock was fine too: %.3f m', offStep))
+  -- 87c: a read that lags every other frame must not move the cars
+  T.eq(lagStale, 0, 'a wobbly read keeps lag 0')
+  T.ok(onStale < 0.01, string.format('wobbly read: %.3f m', onStale))
 end
 
 -- the pose carries on past either end of a step at that end's own speed: no hold, no jump
