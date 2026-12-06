@@ -527,10 +527,11 @@ end
 -- micro window centres per carriageway: the player's s on its own; the projection on the others when near
 M.CAM_FAR_M = 450           -- the camera this far from the player takes the micro window with it (#67)
 M.CAM_BACK_M = 300          -- and gives it back under this
-local env = { centre = {}, playerS = {}, onRemove = onRemove }
+local env = { centre = {}, playerS = {}, fixS = {}, onRemove = onRemove }
 local function windowCentres(cam)
   for k in pairs(env.centre) do env.centre[k] = nil end
   for k in pairs(env.playerS) do env.playerS[k] = nil end
+  for k in pairs(env.fixS) do env.fixS[k] = nil end
   env.playerCw = S.playerCw
   local px, py
   if S.playerVeh then local p = S.playerVeh:getPosition(); px, py = p.x, p.y else px, py = cam.x, cam.y end
@@ -543,6 +544,15 @@ local function windowCentres(cam)
   if S.camAnchor then S.camAnchor = cd > M.CAM_BACK_M else S.camAnchor = cd > M.CAM_FAR_M end
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
+    -- #67 (owner 2026-12-06: an empty ring round a far camera, "past where the live traffic sim happens"): the game's
+    -- road graph is only built round the player's car (~450 m), so lanefix / navgap measured round a far camera found
+    -- no road, called the stretch unbuilt, and every car within unbuiltNear_m of the camera was hidden. They measure
+    -- round the player always (env.fixS), whatever the window follows.
+    if id == S.playerCw then env.fixS[id] = S.player.s
+    else
+      local s, lat = geo.project(cw.line, px, py)
+      if s and math.abs(lat) < 650 then env.fixS[id] = s end
+    end
     if S.camAnchor then
       if id == S.playerCw then env.playerS[id] = S.player.s end
       local s, lat = geo.project(cw.line, cam.x, cam.y)
@@ -613,7 +623,7 @@ local function stepGround(now)
   end
   -- gaps in the game's road graph along each carriageway (navgap.lua): a few checks a frame round the player
   for _, id in ipairs(S.cor.order) do
-    local s = env.centre[id]
+    local s = env.fixS[id]
     if s then navgap.update(S.cor.cways[id], s, 3); lanefix.update(S.cor.cways[id], s, 2, ground.at) end
   end
   -- far heights for LOD 2 (ground.updateFar): a few rays a frame out to the LOD 2 range
