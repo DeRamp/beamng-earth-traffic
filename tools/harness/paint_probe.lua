@@ -71,11 +71,18 @@ out.paint = { name = p.name, baseColor = p.baseColor, metallic = p.metallic, rou
 -- (2026-12-06 night run 2: the row fell across a bridge parapet, an overpass and the road below, and the real car
 -- dropped out of view.) The row now stands on the player's own road: the ground is sought from just above the player's
 -- height, so a deck above or a road below is not taken, and each spot's height is logged.
+-- (night run 3: the camera looked along the bridge parapet, so a row placed by the view fell off the bridge.) The row
+-- is placed by the player's car: 14 m ahead of it along its heading, in its lane; the camera is behind it.
 local cp, cf = core_camera.getPosition(), core_camera.getForward()
+local pvA = be:getPlayerVehicle(0)
+if pvA then
+  local d = pvA:getDirectionVector(); local pp = pvA:getPosition()
+  cf = d; cp = vec3(pp.x - d.x * 8, pp.y - d.y * 8, pp.z)
+end
 local fx, fy = cf.x, cf.y
 local n = math.sqrt(fx * fx + fy * fy); fx, fy = fx / n, fy / n
 local rx, ry = fy, -fx                                  -- right of the view
-local cx, cy = cp.x + fx * 22, cp.y + fy * 22
+local cx, cy = cp.x + fx * 22, cp.y + fy * 22         -- 14 m ahead of the player's car
 local pv0 = be:getPlayerVehicle(0)
 local pz = pv0 and pv0:getPosition().z or (cp.z - 1.5)
 out.playerZ = pz
