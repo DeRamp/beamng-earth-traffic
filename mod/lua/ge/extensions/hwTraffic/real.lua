@@ -1041,7 +1041,7 @@ function M.route(e, cw, force)
   local names = {}
   for i, n in ipairs(wps) do names[i] = string.format('%q', n) end
   local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
-  local mode = config.t.realDrive or 'path'
+  local mode = config.t.realDrive or 'traffic'
   e.driveMode = mode
   if mode == 'traffic' then
     -- the game's own traffic driving: lane keeping and lane changes; no route of ours

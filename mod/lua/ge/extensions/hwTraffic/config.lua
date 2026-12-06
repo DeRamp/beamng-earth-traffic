@@ -359,10 +359,12 @@ M.t = {
   recolourSoftBody = true,       -- the stand-in soft body takes the puppet's paint at the swap (real.repaint)
   matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
   -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):
-  --   'path'        ai.driveUsingPath on our route (v1 default)
+  --   'path'        ai.driveUsingPath on our route (the default up to 0.12.0)
   --   'pathNoAvoid' the same with avoidCars off (the AI does not swerve round other cars)
-  --   'traffic'     the game's traffic mode (its own lane keeping and lane changes; may take an exit)
-  realDrive = 'path',
+  --   'traffic'     the game's traffic mode (its own lane keeping and lane changes; may take an exit). Default since
+  --                 0.12.1 (Aidan's drive 2026-12-06). Not a menu setting, so a config.json from an older version
+  --                 never carries 'path' over (main.loadConfig keeps only PLAYER_SETTINGS across versions).
+  realDrive = 'traffic',
   takeoverMode = 'remove',       -- 'remove' (out of gameplay_traffic) | 'protect' (claim flags, stays listed)
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
   puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)
