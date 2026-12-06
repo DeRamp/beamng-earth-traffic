@@ -18,6 +18,7 @@ local world = require('hwTraffic/world')
 local M = {}
 
 M.DIR = '/settings/hwTraffic/near/'
+M.BUILD_V = 2
 M.done = {}          -- config -> shape path, or false (failed)
 M.why = {}           -- config -> reason it failed
 M.lamps = {}         -- config -> { brake = { {x, y, z}, ... }, head = { ... } } in the model's frame (lampsOf)
@@ -251,7 +252,8 @@ function M.key(cfg, parts)
     t[i] = p.mesh .. ':' .. table.concat(m, ',')
   end
   table.sort(t)
-  return (tostring(cfg):gsub('[^%w_%-]', '_')) .. '_' .. daetrim.hash(table.concat(t, ';'))
+  -- (BUILD_V: a file built by an older builder is built again: v2 = lamp materials, #83)
+  return (tostring(cfg):gsub('[^%w_%-]', '_')) .. '_' .. daetrim.hash(table.concat(t, ';') .. '|v' .. M.BUILD_V)
 end
 
 -- Which body file holds a mesh: the traffic_<body>.dae whose name is the longest prefix of the mesh name, else
@@ -263,6 +265,50 @@ function M.guessFile(mesh, files)
     if base and mesh:sub(1, #base) == base and #base > bl then best, bl = f, #base end
   end
   return best
+end
+
+-- Issue #83 (Aidan 2026-12-05: "Taillights on the LOD cars are solid white"). The lamp and lens meshes of
+-- simple_traffic do not name a material: they name a glowMap key (traffic_pessima_taillight, ..._taillightglass), which
+-- the body's jbeam maps to an off and an on material (traffic_pessima_lights / ..._lights_on_intense) and vehicle Lua
+-- swaps between. A TSStatic has no glowMap, so the key matched no material and drew untextured white (Station68 file
+-- probe 2026-12-06: all 388 glowMap keys of simple_traffic are undefined materials; the off materials have no
+-- emissive). The built model names each key's OFF material instead (the lamps themselves are our glows).
+-- vdata.glowMap when the vehicle data carries it; else by name: traffic_<body>_...glass -> traffic_<body>_lightglass,
+-- any other traffic_<body>_ lamp name -> traffic_<body>_lights. Pure.
+local LAMP_WORDS = { 'light', 'lamp', 'signal', 'blinker', 'indicator', 'reverse', 'brake', 'chmsl' }
+function M.glowRenames(vdata, names)
+  local map = {}
+  local gm = type(vdata) == 'table' and vdata.glowMap
+  if type(gm) == 'table' then
+    for k, v in pairs(gm) do
+      local off = type(v) == 'table' and (v.off or v[1]) or nil
+      if type(k) == 'string' and type(off) == 'string' and off ~= '' and off ~= k then map[k] = off end
+    end
+  end
+  for _, nm in ipairs(names or {}) do
+    if not map[nm] then
+      local body = nm:match('^traffic_([%w]+)_')
+      local low = nm:lower()
+      local lampish = false
+      for _, w in ipairs(LAMP_WORDS) do if low:find(w, 1, true) then lampish = true; break end end
+      if body and lampish then
+        local off = low:find('glass', 1, true) and ('traffic_' .. body .. '_lightglass') or ('traffic_' .. body .. '_lights')
+        -- (the real lamp materials themselves, and their on states, are left alone)
+        if nm ~= off and not nm:find('^traffic_' .. body .. '_light') then map[nm] = off end
+      end
+    end
+  end
+  return map
+end
+
+-- the material names a built model uses (pure)
+function M.materialNames(text)
+  local out, seen = {}, {}
+  for attrs in text:gmatch('<material(%s[^>]*)>') do
+    local nm = attrs:match('%sname%s*=%s*"([^"]*)"') or (attrs:match('%sid%s*=%s*"([^"]*)"') or ''):gsub('%-material$', '')
+    if nm ~= '' and not seen[nm] then seen[nm] = true; out[#out + 1] = nm end
+  end
+  return out
 end
 
 -- ------------------------------------------------------------------ engine side
@@ -360,6 +406,9 @@ local function buildJob(cfg, vid)
   end
   if #found == 0 then return fail(cfg, 'none of its meshes is in ' .. dir) end
   local text, st = daetrim.build(found)
+  local nRen
+  text, nRen = daetrim.renameMaterials(text, M.glowRenames(vdata, M.materialNames(text)))
+  st.glowRenamed = nRen
   pcall(function() FS:directoryCreate(M.DIR, true) end)
   local wf = rawget(_G, 'writeFile')
   local ok, werr = pcall(wf, path, text)

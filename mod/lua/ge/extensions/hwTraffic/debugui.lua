@@ -308,7 +308,10 @@ local function dataTab(S, main)
   check('follow the player', config.t, 'usFollow')
   im.SameLine()
   check('quality overlay', config.o, 'quality')
+  im.SameLine()
+  check('estimated traffic where no data', config.t, 'mapFallback')
   if S.usWhy then ctxt(GREY, 'Last try: ' .. tostring(S.usWhy)) end
+  if S.mapWhyLogged then ctxt(GREY, 'No estimated traffic here: ' .. tostring(S.mapWhyLogged)) end
   if not S.W then txt('No corridor.'); return end
   local us, ss = S.cor and S.cor.us, require('hwTraffic/stream').stats
   if us then

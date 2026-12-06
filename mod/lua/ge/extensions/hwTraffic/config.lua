@@ -380,6 +380,9 @@ M.t = {
   -- and move the corridor along with the player in 1 km chunks (stream.lua: the traffic is carried over)
   autoLoadUS = true,
   usFollow = true,
+  -- on BeamNG.Earth, a fast divided road with no data (2026-12-06: Canada outside Quebec got no traffic at all) gets
+  -- a corridor traced from Earth's road graph with the world model's volume (main.mapFallback)
+  mapFallback = true,
 }
 
 -- What players and the menus call each tier, nearest to farthest (Aidan, 2026-12-01). Internal names (car.tier,
