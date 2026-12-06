@@ -109,6 +109,25 @@ function S.window_edges_carry_micro_flux()
   T.ok(st.pendingIn <= cw.cells.lanes[10] * 2 + 1e-9, 'offer is capped')
 end
 
+-- In game 2026-12-07 ("my side 1 car, the oncoming 7+"): a step in which no whole car crossed a window edge read
+-- 0.5 m/s in cells wa-1 and wb (flux / k), and the window put its new cars on the road at that speed (a crawling
+-- platoon at its upstream edge). Free-flowing edge cells keep their free speed whatever the step's whole cars.
+function S.window_edge_speed_is_not_the_step_count()
+  config.v.cell_m = 200
+  local cw = T.straightCorridor(6000, 3, {})
+  local st = macro.newState(cw, 3)
+  for _ = 1, 300 do macro.step(st, 2, { entry = 0.6 }) end
+  st.windowA, st.windowB = 10, 15
+  for _ = 1, 5 do
+    st.inflowToWindow, st.outflowFromWindow = 0, 0      -- no car crossed either edge this step
+    macro.step(st, 2, { entry = 0.6 })
+  end
+  local c = cw.cells
+  T.ok(st.k[9] > 1e-4, 'cell wa-1 has cars: ' .. st.k[9])
+  T.ok(not st.cong[9] and st.v[9] > 0.9 * c.vf[9], ('cell wa-1 drives at %.1f m/s, free %.1f'):format(st.v[9], c.vf[9]))
+  T.ok(st.v[15] > 0.9 * c.vf[15], ('cell wb drives at %.1f m/s'):format(st.v[15]))
+end
+
 -- Capture feedback: after a jump in time the old jam carried over (SB backed up at 03:00). A fresh warm start
 -- begins from an empty road, so the night demand gives a near-empty corridor, not the old queue.
 function S.fresh_warm_start_drops_the_old_jam()
