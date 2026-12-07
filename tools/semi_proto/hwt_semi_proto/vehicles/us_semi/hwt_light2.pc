@@ -1,0 +1,10 @@
+{
+  "format": 2,
+  "model": "us_semi",
+  "mainPartName": "hwt_light_body",
+  "parts": {},
+  "vars": {
+    "$hwt_bspring": 150,
+    "$hwt_rdamp": 25000
+  }
+}

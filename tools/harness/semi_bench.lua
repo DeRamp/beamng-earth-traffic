@@ -50,7 +50,16 @@ SB.MODELS = {
   artB = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_bare.pc' },
   -- look test only (semi-proto-shots): the articulated unit with the common box-truck body instead of the container
   artv = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_vbox.pc' },
+  -- 2026-12-07 day: the articulated unit with the stock dryvan meshes copied at runtime into vehicles/us_semi/
+  -- (tools/semi_proto/semiassets.lua; the suite runs the copy first)
+  artdv = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_dv.pc' },
+  -- light pair with the stop-shake / jump-pitch changes (gen.py LPAIR2), against lpair in the same launch
+  lpair2 = { model = 'us_semi', config = 'vehicles/us_semi/hwt_light2.pc',
+             trailer = { model = 'dryvan', config = 'vehicles/dryvan/hwt_light53_2.pc' } },
 }
+for k, m in pairs(SB.MODELS) do
+  if m.config:find('/hwt_', 1, true) then m.proto = true end
+end
 
 -- ------------------------------------------------------------------ output
 local function runPath(name)
@@ -124,14 +133,25 @@ local function sum(names)
   end
   return found and s or -1
 end
+local function pmv(k)
+  local v = pm[k]
+  return (type(v) == 'number' and v == v and v >= 0) and v or -1
+end
 local function readMetrics()
   for k in pairs(pm) do pm[k] = nil end
   if Engine and Engine.Debug and Engine.Debug.getLastPerformanceMetrics then
     pcall(Engine.Debug.getLastPerformanceMetrics, pm)
   end
+  local rend = sum(PHASES.render)
+  local fp = pmv('FramePresent')
   return {
+    -- render split (2026-12-07 day, render-CPU question): the engine's own render sub-phases, and render CPU
+    -- without FramePresent (= GPU wait; contrarian bench-ab 6: 'rend' double-counts the GPU stall)
+    rMain = pmv('Render'), rShadow = pmv('RenderShadows'), rRefl = pmv('RenderReflections'), rMisc = pmv('RenderMisc'),
+    rPre = pmv('PreRender'), rOther = pmv('OtherRender'), rPost = pmv('PostRender'),
+    rendCpu = (rend >= 0 and fp >= 0) and (rend - fp) or rend,
     phys = sum(PHASES.phys), pvl = type(pm.PhysicsAndVLUA) == 'number' and pm.PhysicsAndVLUA or -1,
-    lua = sum(PHASES.lua), gc = type(pm.LuaGC) == 'number' and pm.LuaGC or -1, rend = sum(PHASES.render),
+    lua = sum(PHASES.lua), gc = type(pm.LuaGC) == 'number' and pm.LuaGC or -1, rend = rend,
     ui = sum(PHASES.ui), gpuW = type(pm.FramePresent) == 'number' and pm.FramePresent or -1,
     gpu = vr('$fps::gpuTime'), cpu = vr('$fps::cpuTime'),
     poly = SB.renderStat('$GFXDeviceStatistics::polyCount', 'getTriangleCount'),
@@ -168,7 +188,9 @@ function SB.stats(xs)
   end
   if n == 0 then return { n = 0 } end
   table.sort(ys)
-  return { n = n, mean = s / n, p50 = pct(ys, 0.5), p95 = pct(ys, 0.95), p99 = pct(ys, 0.99), max = ys[n] }
+  local m, v = s / n, 0
+  for i = 1, n do v = v + (ys[i] - m) ^ 2 end
+  return { n = n, mean = m, sd = math.sqrt(v / n), p50 = pct(ys, 0.5), p95 = pct(ys, 0.95), p99 = pct(ys, 0.99), max = ys[n] }
 end
 
 -- ------------------------------------------------------------------ the road: a fixed route on the level's fastest road
@@ -414,6 +436,15 @@ function SB.camAt(which, a)
     camPos = p + right * 70 + up * 30
     tgt = p
     fov = 80
+  elseif which == 'static_near' then
+    -- render probe (2026-12-07 day): 25 m behind the static row's first slot, 5 m up, looking along the row, so the
+    -- nearest rigs are at chase-camera distance (the 'static' camera is 70-110 m from them)
+    local s0 = SB.staticS or (SB.s0 + 600)
+    local p, dir = SB.pose(s0 - 25, 0)
+    local right = vec3(dir.y, -dir.x, 0)
+    camPos = p + right * 5 + up * 5
+    tgt = SB.pose(s0 + 40, 0) + up * 1.5
+    fov = 65
   elseif which == 'far' then
     -- far from the bench slots and looking away (the traffic respawn tests need the focus away from the trucks)
     local p, dir = SB.pose(math.min(SB.route.len - 50, (a.s or 2800)), 0)
@@ -501,15 +532,56 @@ local function bodyInfo(id)
   local o = getObjectByID(id)
   local pc
   if o then pcall(function() pc = o:getField('partConfig', '0') end) end
-  return { nodes = n, mass = m, partConfig = type(pc) == 'string' and pc:sub(1, 120) or nil }
+  -- flexbody / prop counts (contrarian bench-ab 4: the mesh variants share physics, so nodes alone cannot tell them apart)
+  local nf, np, nl = 0, 0, 0
+  local hwtNot = {}
+  if type(vd.flexbodies) == 'table' then
+    for _, fb in pairs(vd.flexbodies) do
+      nf = nf + 1
+      -- meshLoaded / fid: set by the game when the mesh was found (common/jbeam/sections/meshs.lua:247-308)
+      if type(fb) == 'table' and fb.meshLoaded then nl = nl + 1
+      elseif type(fb) == 'table' and type(fb.mesh) == 'string' and fb.mesh:find('hwt_', 1, true) == 1 and #hwtNot < 20 then
+        hwtNot[#hwtNot + 1] = fb.mesh
+      end
+    end
+  end
+  if type(vd.props) == 'table' then for _ in pairs(vd.props) do np = np + 1 end end
+  -- the config variables the vehicle was built with (lpair2 must differ from lpair only by these)
+  local vars
+  pcall(function()
+    local cv = core_vehicle_manager.getVehicleData(id).config.vars
+    if type(cv) == 'table' then
+      vars = {}
+      for k, v in pairs(cv) do if tostring(k):find('hwt_', 1, true) then vars[k] = v end end
+    end
+  end)
+  return { nodes = n, mass = m, flexbodies = nf, flexLoaded = nl, hwtMeshNotLoaded = hwtNot, props = np, vars = vars,
+    partConfig = type(pc) == 'string' and pc:sub(1, 120) or nil }
+end
+
+-- the rig is the config asked for: the part config field names the .pc (a missing .pc spawns a default config)
+local function pcMatches(info, cfg)
+  if not (info and info.partConfig and cfg) then return nil end
+  local base = cfg:match('([^/]+)$')
+  return info.partConfig:find(base, 1, true) ~= nil
 end
 
 function SB.verifyRig(e)
   local v = { tractor = bodyInfo(e.id), trailer = bodyInfo(e.trailer) }
-  if e.kind == 'lpair' or e.kind == 'lbob' or e.kind == 'art' or e.kind == 'artv' or e.kind == 'lpairF' or e.kind == 'artF' or e.kind == 'lpairB' or e.kind == 'artB' then
+  local M = SB.MODELS[e.kind]
+  if M then
+    local okT = pcMatches(v.tractor, M.config)
+    local okR = M.trailer and pcMatches(v.trailer, M.trailer.config) or nil
+    v.pcOk = { okT, okR }
+    if okT == false or okR == false then
+      v.mismatch = true
+      e.err = e.err or ('part config is not ' .. M.config .. ' (' .. tostring(v.tractor and v.tractor.partConfig) .. ')')
+    end
+  end
+  if M and M.proto then
     local nt = v.tractor and v.tractor.nodes or 0
     local nr = v.trailer and v.trailer.nodes or 0
-    if nt == 0 or nt >= 500 or ((e.kind == 'lpair' or e.kind == 'lpairF' or e.kind == 'lpairB') and (nr == 0 or nr >= 500)) then
+    if nt == 0 or nt >= 500 or (M.trailer and (nr == 0 or nr >= 500)) then
       v.mismatch = true
       e.err = e.err or ('not the prototype (nodes ' .. nt .. '/' .. nr .. ')')
     end
@@ -636,6 +708,8 @@ local function del(id)
 end
 
 function SB.clearAll()
+  if SB.toggles and SB.toggles.shadows and SB.toggle then SB.toggle({ shadows = true }) end
+  SB.toggles = nil
   SB.readyLogged = false
   SB.chase = nil
   SB.track, SB.mon, SB.watch = {}, {}, {}
@@ -657,7 +731,7 @@ function SB.benchSpawn(a)
     local _, _, _, rad = SB.pose(s, 0)
     local e = SB.spawnOne(a.kind, s, SB.laneLat(rad))
     out.ids[#out.ids + 1] = { id = e.id, trailer = e.trailer, err = e.err, ms = e.spawnMs, trMs = e.trailerSpawnMs,
-      fw = e.fwName, kp = e.kpName, verify = k == 1 and e.verify or nil }
+      fw = e.fwName, kp = e.kpName, verify = e.verify }
     if e.err then out.err = e.err end
   end
   SB.spawnedT = clock()
@@ -767,6 +841,17 @@ obj:queueGameEngineLua(string.format('if __semiBench then __semiBench.onTrailer(
 ]]
 
 function SB.onTrailer(id, gs, roll, pbrake, brake)
+  local d = SB.dyn
+  if d and d.phase == 'event' and d.ev and d.e and d.e.trailer == id then
+    -- brake test: does the trailer brake too (contrarian brake 5)? record only: the stock dryvan's air brakes and the
+    -- light trailer's may not show in electrics.brake the same way
+    local ev = d.ev
+    ev.trlBrakeMax = math.max(ev.trlBrakeMax or -1, brake)
+    if gs > 3 then
+      ev.trlN = ev.trlN + 1
+      if roll >= 0 and roll < 0.8 * gs then ev.trlLocked = ev.trlLocked + 1 end
+    end
+  end
   if not ph then return end
   ph.trl = ph.trl or { n = 0, locked = 0, pbrake = 0, brake = 0 }
   local t = ph.trl
@@ -795,7 +880,11 @@ local function phaseFrame(dt, dtSim)
   row[#row + 1] = m
   frameN = frameN + 1
   frameBuf[frameN] = jsonEncode(clean({ ph = ph.name, t = clock() - ph.t0, ms = m.ms, sim = m.sim, phys = m.phys, pvl = m.pvl,
-    lua = m.lua, gc = m.gc, rend = m.rend, gpuW = m.gpuW, gpu = m.gpu, cpu = m.cpu, poly = m.poly, dc = m.dc }))
+    lua = m.lua, gc = m.gc, rend = m.rend, gpuW = m.gpuW, gpu = m.gpu, cpu = m.cpu, poly = m.poly, dc = m.dc,
+    rendCpu = m.rendCpu, rMain = m.rMain, rShadow = m.rShadow, rRefl = m.rRefl, rMisc = m.rMisc, rPre = m.rPre,
+    rOther = m.rOther }))
+  -- physics per simulated second (contrarian bench-ab 7: physics ms per frame grows with the frame length)
+  if m.phys >= 0 and dtSim and dtSim > 0 then ph.physSum = (ph.physSum or 0) + m.phys; ph.simSum = (ph.simSum or 0) + dtSim end
   if frameN >= 300 then flushFrames() end
   -- once a second: speeds of the bench vehicles, how many are in view of the fixed camera
   if clock() - ph.lastV >= 1 then
@@ -825,7 +914,8 @@ function SB.phaseEnd()
   ph = nil
   flushFrames()
   local cols = {}
-  for _, k in ipairs({ 'ms', 'sim', 'phys', 'pvl', 'lua', 'gc', 'rend', 'gpuW', 'gpu', 'cpu', 'poly', 'dc', 'spoly', 'ui' }) do
+  for _, k in ipairs({ 'ms', 'sim', 'phys', 'pvl', 'lua', 'gc', 'rend', 'gpuW', 'gpu', 'cpu', 'poly', 'dc', 'spoly', 'ui',
+      'rendCpu', 'rMain', 'rShadow', 'rRefl', 'rMisc', 'rPre', 'rOther', 'rPost' }) do
     local xs = {}
     for i, r in ipairs(p.rows) do xs[i] = r[k] end
     cols[k] = SB.stats(xs)
@@ -844,9 +934,132 @@ function SB.phaseEnd()
     physRunning = p.physRunning, nVeh = #SB.veh, nPairs = nPairs, coupledAtEnd = coupledNow, registeredAtEnd = regNow,
     hitchMax = hitchMax,
     speed = SB.stats(p.speeds), inView = SB.stats(p.view), nActive = p.nActive, cols = cols, trailerWheels = p.trl,
-    cam = SB.cam and SB.cam.which })
+    cam = SB.cam and SB.cam.which,
+    physPerSimS = (p.simSum or 0) > 0 and p.physSum / p.simSum or nil, quick = SB.quick, toggles = SB.toggles })
   return { ok = true, name = rec.name, frames = rec.frames, ms = cols.ms, phys = cols.phys, coupledAtEnd = coupledNow,
     nPairs = nPairs }
+end
+
+-- ------------------------------------------------------------------ runtime dry van meshes (semi-proto-assets)
+-- tools/semi_proto/semiassets.lua, sent by the suite as the global __semiAssets. op = 'install' | 'force' | 'cleanup'
+-- | 'state' (which of its files exist). The written files are in the TEST user folder only.
+function SB.assets(a)
+  a = a or {}
+  local A = rawget(_G, '__semiAssets')
+  if not A then return { ok = false, err = 'semiassets not loaded' } end
+  local r
+  if a.op == 'cleanup' then r = A.cleanup()
+  elseif a.op == 'install' or a.op == 'force' then r = A.install(nil, { force = a.op == 'force' })
+  else r = { ok = true } end
+  if a.want == 'copied' and r.ok and not r.copied then r.ok, r.err = false, 'expected a copy: ' .. tostring(r.reason) end
+  if a.want == 'uptodate' and r.ok and r.copied then r.ok, r.err = false, 'copied again: ' .. tostring(r.reason) end
+  local st = {}
+  for _, p in ipairs({ A.DST_DAE, A.DST_MATS, A.STAMP }) do
+    local ok, ex = pcall(function() return FS:fileExists(p) end)
+    st[p] = ok and ex or false
+  end
+  r.files = st
+  pcall(function() r.dstSize = FS:fileSize(A.DST_DAE) end)
+  -- whatever the engine made next to it (compiled .cdae) in the user folder and in temp
+  local extra = {}
+  for _, dir in ipairs({ A.DST_DIR, '/temp' .. A.DST_DIR }) do
+    pcall(function()
+      for _, f in ipairs(FS:findFiles(dir, 'hwt_dryvan*', 0, false, false) or {}) do extra[#extra + 1] = f end
+    end)
+  end
+  r.found = extra
+  local okM, mat = pcall(function() return scenetree.findObject(A.target(A.SRC_MAT)) end)
+  r.material = okM and mat ~= nil and (mat.getClassName and mat:getClassName() or true) or false
+  r.sigOk = r.sig == nil or not tostring(r.sig):find('?', 1, true)
+  SB.out({ k = 'assets', op = a.op, res = r })
+  return r
+end
+
+-- the game log after a mark: lines holding `pat` (plain find), to see whether a spawn logged missing meshes
+function SB.logMark()
+  SB.markN = (SB.markN or 0) + 1
+  local m = 'HWT_SEMI_MARK_' .. SB.markN .. '_END'
+  pcall(function() log('I', 'semibench', m) end)
+  SB.mark = m
+  return { ok = true, mark = m }
+end
+
+function SB.logScan(a)
+  a = a or {}
+  local txt
+  for _, p in ipairs({ '/beamng.log', 'beamng.log' }) do
+    local ok, t = pcall(readFile, p)
+    if ok and type(t) == 'string' and #t > 0 then txt = t; break end
+  end
+  if not txt then return { ok = false, err = 'cannot read beamng.log' } end
+  local from = 1
+  if SB.mark then
+    local i = 1
+    while true do
+      local j = txt:find(SB.mark, i, true)
+      if not j then break end
+      from, i = j, j + 1
+    end
+  end
+  local hits, n = {}, 0
+  local pats = {}
+  for x in (a.pat or 'hwt_dryvan_'):gmatch('[^,]+') do pats[#pats + 1] = x end
+  for line in txt:sub(from):gmatch('[^\n]+') do
+    for _, pt in ipairs(pats) do
+      if line:find(pt, 1, true) then
+        n = n + 1
+        if #hits < 12 then hits[#hits + 1] = line:sub(1, 240) end
+        break
+      end
+    end
+  end
+  local rec = SB.out({ k = 'logscan', mark = SB.mark, pat = a.pat, tag = a.tag, n = n, hits = hits, markFound = from > 1 })
+  return { ok = true, n = n, hits = hits, markFound = rec.markFound, tag = a.tag }
+end
+
+-- ------------------------------------------------------------------ render CPU split (semi-proto-render)
+-- 2026-12-07 day: what is the 0.15-0.19 ms render CPU per rig that no mesh cut removed? Toggles for the parked rigs of
+-- a static phase, each recorded in the phase (SB.toggles):
+--   hidden  o:setHidden(true): the vehicle is not drawn at all (physics and Lua as before): its whole render cost
+--   alpha   o:setMeshAlpha(a, ''): every mesh at alpha a (0: are invisible meshes still submitted?)
+--   shadows VariableRegistry '$pref::Shadows::disable' = 2 (as the Disabled shadow quality sets it), restored after
+-- The phase columns split render by the engine's own sub-phases (rMain / rShadow / rRefl / rMisc / rPre / rOther).
+function SB.toggle(a)
+  a = a or {}
+  local t = SB.toggles or {}
+  if a.hidden ~= nil then
+    for _, e in ipairs(SB.veh) do
+      for _, id in ipairs({ e.id, e.trailer }) do
+        local o = id and getObjectByID(id)
+        if o then pcall(function() o:setHidden(a.hidden and true or false) end) end
+      end
+    end
+    t.hidden = a.hidden and true or nil
+  end
+  if a.alpha ~= nil then
+    for _, e in ipairs(SB.veh) do
+      for _, id in ipairs({ e.id, e.trailer }) do
+        local o = id and getObjectByID(id)
+        if o then pcall(function() o:setMeshAlpha(a.alpha, '', false) end) end
+      end
+    end
+    t.alpha = (a.alpha ~= 1) and a.alpha or nil
+  end
+  local shadowVar = '$pref::Shadows::disable'
+  if a.shadows ~= nil then
+    if SB.shadowWas == nil then
+      local ok, v = pcall(function() return VariableRegistry.get(shadowVar) end)
+      SB.shadowWas = ok and v or 0
+    end
+    pcall(function() VariableRegistry.set(shadowVar, a.shadows and SB.shadowWas or 2) end)
+    t.shadows = (not a.shadows) and 'off' or nil
+  end
+  SB.toggles = next(t) and t or nil
+  local now
+  pcall(function() now = VariableRegistry.get(shadowVar) end)
+  local ok = true
+  if a.shadows ~= nil and tostring(now) ~= tostring(a.shadows and SB.shadowWas or 2) then ok = false end
+  return { ok = ok, toggles = SB.toggles, shadowVar = now, shadowWas = SB.shadowWas, n = #SB.veh }
 end
 
 -- ------------------------------------------------------------------ (f) static row in view
@@ -857,8 +1070,9 @@ function SB.staticSpawn(a)
   local lat = math.min(1.8, (rad or 4) * 0.45)
   local out = { kind = a.kind, n = a.n or 5, ids = {} }
   for k = 1, (a.kind == 'none') and 0 or (a.n or 5) do
-    local e = SB.spawnOne(a.kind, SB.staticS + (k - 1) * 26, (k % 2 == 0) and lat or -lat)
-    out.ids[#out.ids + 1] = { id = e.id, trailer = e.trailer, err = e.err }
+    local l = a.lane and SB.laneLat(rad, a.lane) or ((k % 2 == 0) and lat or -lat)
+    local e = SB.spawnOne(a.kind, SB.staticS + (k - 1) * 26, l)
+    out.ids[#out.ids + 1] = { id = e.id, trailer = e.trailer, err = e.err, verify = e.verify }
     if e.err then out.err = e.err end
   end
   SB.spawnedT = clock()
@@ -868,32 +1082,91 @@ function SB.staticSpawn(a)
 end
 
 -- ------------------------------------------------------------------ look screenshots (semi-proto-shots)
--- One parked rig of `kind` (staticSpawn, n = 1) and a free camera about 15 m away at a car driver's eye height
--- (1.3 m): view 'rear' (behind, off to the left lane side), 'front' (ahead, 3/4), 'side' (abeam, whole rig). The
--- game UI is hidden by setup. Saves <user folder>/screenshots/hwt_semi/<name>.png (createScreenshotTracked).
-function SB.shotCam(a)
-  local p, dir = SB.pose(SB.staticS or (SB.s0 + 600), 0)
-  local e = SB.veh[1]
+-- One parked rig of `kind` (staticSpawn, n = 1, rightmost lane) and a free camera at a car driver's eye height (1.3 m
+-- above the ground under the camera), framed on the rig's own front and rear ends (world-box extents along its
+-- heading), so rigs of different lengths get the same view:
+--   rear0     dead behind in the same lane, 15 m from the rear end (the usual traffic view: lamps, underride bar)
+--   rearclose 6 m behind the rear end, same lane (lamps hanging below the box)
+--   rear34l   rear three-quarter from the lane to the left (the overtaking lane), 15 m back
+--   rear34r   rear three-quarter from the right (the old 'side' / 'rear' views)
+--   side      abeam from the left at 14 / 11 / 8 m (the first with a clear line of sight), whole rig
+--   front     front three-quarter from the left, 12 m ahead
+-- Each camera checks its line of sight to the rig (castRayStatic) and walks closer if it is blocked. The shot's
+-- file name carries the run key, and a suffix when the rig is not what was asked (_BAD) or not coupled (_UNCOUPLED).
+-- Contrarian shots 1-7, 9, 13, 14 (2026-12-07 day). Saved under <user folder>/screenshots/hwt_semi/.
+local function rigExtents(e)
   local o = e and getObjectByID(e.id)
-  if o then p = vec3(o:getPosition()) end
-  local right = vec3(dir.y, -dir.x, 0)
-  local len = (a.len or 21)
-  local front, back = p + dir * 2.5, p - dir * (len - 2.5)
-  local camPos, tgt, fov
-  if a.view == 'front' then
-    camPos = front + dir * 12 + right * 8 + up * 1.3
-    tgt = p - dir * 5 + up * 1.6
-    fov = 60
-  elseif a.view == 'side' then
-    -- 3/4 from the right-hand lanes (16 m abeam put the camera in the barrier, run 2026-12-07 04:19)
-    local mid = (front + back) * 0.5
-    camPos = mid + right * 9 - dir * 14 + up * 1.3
-    tgt = mid + dir * 2 + up * 1.8
-    fov = 70
-  else
-    camPos = back - dir * 13 + right * 7 + up * 1.3
-    tgt = back + dir * 6 + up * 1.8
-    fov = 60
+  if not o then return nil end
+  local p = vec3(o:getPosition())
+  local f = vec3(o:getDirectionVector()); f.z = 0; f = f:normalized()
+  local function ext(id)
+    local x = getObjectByID(id)
+    local ok, box = pcall(function() return x:getWorldBox() end)
+    if not (ok and box) then return nil end
+    local mn, mx = box.minExtents, box.maxExtents
+    local fw, bk
+    for _, xx in ipairs({ mn.x, mx.x }) do
+      for _, yy in ipairs({ mn.y, mx.y }) do
+        local a = (vec3(xx, yy, p.z) - p):dot(f)
+        fw = math.max(fw or a, a); bk = math.min(bk or a, a)
+      end
+    end
+    return fw, bk
+  end
+  local fw, bk = ext(e.id)
+  if e.trailer then
+    -- the trailer's heading for the rear end (contrarian shots 14)
+    local _, bk2 = ext(e.trailer)
+    if bk2 then bk = math.min(bk or bk2, bk2) end
+  end
+  if not (fw and bk) then return nil end
+  return { p = p, dir = f, front = p + f * fw, back = p + f * bk, len = fw - bk }
+end
+
+local function eyeAt(pt, zRef)
+  local g = groundZ(pt.x, pt.y, zRef + 2)
+  return vec3(pt.x, pt.y, (g or (zRef - 0.74)) + 1.3), g ~= nil
+end
+
+local function losClear(from, to)
+  local d = to - from
+  local L = d:length()
+  local ok, hit = pcall(castRayStatic, from, d:normalized(), L)
+  return not (ok and type(hit) == 'number' and hit < L - 1.0), ok and hit or nil
+end
+
+function SB.shotCam(a)
+  local e = SB.veh[1]
+  local x = rigExtents(e)
+  if not x then return { ok = false, err = 'no rig' } end
+  local dir, p = x.dir, x.p
+  local left = vec3(-dir.y, dir.x, 0)
+  local mid = (x.front + x.back) * 0.5
+  local cands, tgt, fov
+  local v = a.view
+  if v == 'rear0' or v == 'rear' then
+    cands = { x.back - dir * 15 }; tgt = x.back + up * 1.0; fov = 50
+  elseif v == 'rearclose' or v == 'rearlit' then
+    cands = { x.back - dir * 6 }; tgt = x.back + up * 0.9; fov = 60
+  elseif v == 'rear34l' then
+    cands = { x.back - dir * 14 + left * 7, x.back - dir * 14 + left * 5, x.back - dir * 14 + left * 3.5 }
+    tgt = x.back + dir * 6 + up * 1.4; fov = 55
+  elseif v == 'rear34r' then
+    cands = { x.back - dir * 13 - left * 7, x.back - dir * 13 - left * 5, x.back - dir * 13 - left * 3 }
+    tgt = x.back + dir * 6 + up * 1.4; fov = 55
+  elseif v == 'side' then
+    cands = { mid + left * 14, mid + left * 11, mid + left * 8 }
+    tgt = mid + up * 1.6; fov = 80
+  else -- front
+    cands = { x.front + dir * 12 + left * 6, x.front + dir * 12 + left * 4, x.front + dir * 10 + left * 3 }
+    tgt = x.front - dir * 5 + up * 1.6; fov = 55
+  end
+  local camPos, clear, groundOk, tried
+  for i, c in ipairs(cands) do
+    camPos, groundOk = eyeAt(c, p.z)
+    clear = losClear(camPos, tgt)
+    tried = i
+    if clear then break end
   end
   local q = quatFromDir((tgt - camPos):normalized(), up)
   pcall(function() commands.setFreeCamera() end)
@@ -901,19 +1174,59 @@ function SB.shotCam(a)
   pcall(function() core_camera.setFOV(0, fov) end)
   pcall(function() core_camera.setSpeed(0) end)
   pcall(function() if not ui_visibility then extensions.load('ui_visibility') end; ui_visibility.set(false) end)
-  return { ok = true, view = a.view, dist = (camPos - (a.view == 'front' and front or back)):length() }
+  -- what the picture is of: the wrong rig or an uncoupled pair is named so (contrarian shots 1, 2)
+  local suffix = ''
+  if e.err or (e.verify and e.verify.mismatch) then suffix = '_BAD'
+  elseif e.trailer and not SB.coupled(e) then suffix = '_UNCOUPLED' end
+  SB.shotSuffix = suffix
+  local nearest = math.min(camPos:distance(x.back), camPos:distance(x.front), camPos:distance(mid))
+  return { ok = true, view = v, dist = nearest, rigLen = x.len, los = clear, candidate = tried, groundOk = groundOk,
+    eyeH = groundOk and 1.3 or nil, suffix = suffix, err = e.err, verify = e.verify, staticS = SB.staticS }
+end
+
+-- lamps on (low beams) and the service brake held, on every body of the parked rig (for 'rearlit')
+function SB.shotLights(a)
+  local on = a and a.on
+  for _, e in ipairs(SB.veh) do
+    for _, id in ipairs({ e.id, e.trailer }) do
+      local o = id and getObjectByID(id)
+      if o then
+        pcall(function() o:queueLuaCommand(on and "electrics.setLightsState(1); input.event('brake', 1, 2)"
+          or "electrics.setLightsState(0); input.event('brake', 0, 2)") end)
+      end
+    end
+  end
+  return { ok = true, on = on and true or false }
+end
+
+local function shotRel(name)
+  local key = H and H.st and H.st.key or 'nokey'
+  return 'screenshots/hwt_semi/' .. key .. '_' .. (name or 'shot') .. (SB.shotSuffix or '')
 end
 
 function SB.shot(a)
-  local rel = 'screenshots/hwt_semi/' .. (a.name or 'shot')
+  local rel = shotRel(a.name)
   pcall(function() if not FS:directoryExists('screenshots/hwt_semi') then FS:directoryCreate('screenshots/hwt_semi', true) end end)
+  pcall(function() if FS:fileExists(rel .. '.png') then FS:removeFile(rel .. '.png') end end)
   local okM, sm = pcall(require, 'screenshot')
   if okM and type(sm) == 'table' and sm.createScreenshotTracked then
-    local ok, id = pcall(sm.createScreenshotTracked, { filename = rel, writeJPG = false, superSampling = 1 })
+    local ok, id = pcall(sm.createScreenshotTracked, { filename = rel, writeJPG = false, superSampling = 2 })
     return { ok = ok and id ~= nil and id ~= 0, file = rel .. '.png', id = tostring(id) }
   end
   local ok, err = pcall(function() createScreenshot(rel, 'png') end)
   return { ok = ok, file = rel .. '.png', err = not ok and tostring(err) or 'legacy' }
+end
+
+-- the shot's file exists (it is written asynchronously; contrarian shots 7)
+function SB.shotCheck(a)
+  local rel = shotRel(a.name) .. '.png'
+  local ok, ex = pcall(function() return FS:fileExists(rel) end)
+  return { done = ok and ex or false, file = rel }
+end
+
+function SB.uiShow()
+  pcall(function() if ui_visibility then ui_visibility.set(true) end end)
+  return { ok = true }
 end
 
 -- ------------------------------------------------------------------ (e) crash: a car at 100 km/h into a parked pair
@@ -1162,7 +1475,7 @@ SB.roadMargin = roadMargin
 -- per vehicle: each wheel's margin past the edge of a route (r given: the route's own carriageway, |lateral| minus its
 -- half width; else the nearest graph edge, findClosestRoad), worst of its two hub nodes; and the mean lateral offset
 -- of all its hubs (off-tracking = trailer's minus tractor's)
-local function wheelMargins(id, wn, r)
+local function wheelMargins(id, wn, r, sNear)
   local worst, ms, latSum, latN = -99, {}, 0, 0
   for _, w in ipairs(wn) do
     local m = -99
@@ -1170,7 +1483,7 @@ local function wheelMargins(id, wn, r)
       local p = nodePos(id, cid)
       if p then
         if r then
-          local _, lat, rad = SB.project(p, r)
+          local _, lat, rad = SB.project(p, r, sNear)
           m = math.max(m, math.abs(lat) - rad)
           latSum, latN = latSum + lat, latN + 1
         else
@@ -1653,6 +1966,11 @@ SB.JUMP_VZ = 6.0
 SB.DYN_RUNUP = 1250        -- m from the start to the event spot (every rig was at 97 km/h by ~1000 m, run 02:16)
 SB.DYN_GENTLE_DEG = 8      -- max heading change per 100 m on the run-up and event stretch
 SB.DYN_STRAIGHT_DEG = 5   -- heading change over the next 120 / 260 / 450 m (the WCUSA route has no 2 deg straight)
+SB.YAW_WIN = 0.1           -- s of sim time the yaw rate is differenced over (per-frame differences were node jitter)
+SB.POST_S = 3              -- s the brake test keeps sampling after the stop (rocking / pitch-back)
+SB.SLOW_KMH = 15           -- the brake test's yaw-rate split: above / below this speed
+SB.PITCH_WIN = 0.03        -- s of sim time the pitch rate is differenced over (a stop shake is pitch / fore-aft rocking
+                           -- up to ~10 Hz; contrarian brake v2 2)
 
 local function clampAsin(x) return math.deg(math.asin(math.max(-1, math.min(1, x)))) end
 
@@ -1744,10 +2062,27 @@ function SB.straights()
     if x[2] - a0 >= SB.DYN_RUNUP + 500 and (not best or x[2] - x[1] > best[2] - best[1]) then best = x end
   end
   SB.dynS = best and math.max(SB.s0, best[1]) or SB.s0
-  SB.dynEv = SB.dynS + SB.DYN_RUNUP
+  -- the event spot: the straightest 150 m (two 75 m heading changes added, so an S-bend does not read straight) from
+  -- DYN_RUNUP - 100 on, at least 400 m before the stretch ends (contrarian brake 3: at the fixed +1250 m spot the route
+  -- turned 14 deg over 300 m, so a steering-0 stop drifted off the path)
+  local function turnOver(a, L)
+    local _, d0 = SB.pose(a, 0)
+    local _, d1 = SB.pose(a + L, 0)
+    return math.deg(math.acos(math.max(-1, math.min(1, d0:dot(d1)))))
+  end
+  local evS, evT
+  local hi = best and math.min(best[2] - 400, SB.dynS + 2200) or (SB.dynS + SB.DYN_RUNUP)
+  -- (from +DYN_RUNUP, not earlier: the stock pair reaches 97 km/h ~220 m before it and must hold 5 s; contrarian
+  -- brake v2 1)
+  for x = SB.dynS + SB.DYN_RUNUP, math.max(hi, SB.dynS + SB.DYN_RUNUP), 25 do
+    local t = turnOver(x, 75) + turnOver(x + 75, 75)
+    if not evT or t < evT then evS, evT = x, t end
+  end
+  SB.dynEv = evS or (SB.dynS + SB.DYN_RUNUP)
+  SB.dynEvTurn = evT
   local rec = SB.out({ k = 'straights', len = r.len, runs = runs, prof = prof, dynS = SB.dynS, dynEv = SB.dynEv,
-    best = best, gentle = gentle })
-  return { ok = true, len = r.len, runs = runs, dynS = SB.dynS, dynEv = SB.dynEv, best = best }
+    dynEvTurn150 = evT, best = best, gentle = gentle })
+  return { ok = true, len = r.len, runs = runs, dynS = SB.dynS, dynEv = SB.dynEv, dynEvTurn150 = evT, best = best }
 end
 
 function SB.dynSetup(a)
@@ -1773,7 +2108,7 @@ function SB.dynSetup(a)
   SB.out({ k = 'dyn_spawn', kind = a.kind, test = a.test, id = e.id, trailer = e.trailer, err = e.err,
     spawnMs = e.spawnMs, trailerSpawnMs = e.trailerSpawnMs, fw = e.fwName, kp = e.kpName, lat = lat,
     box = SB.dyn.boxCids ~= nil, verify = e.verify })
-  if (a.kind == 'art' or a.kind == 'artv') and not SB.dyn.boxCids then SB.dyn.invalid = 'box nodes not found' end
+  if not SB.MODELS[a.kind].trailer and not SB.dyn.boxCids then SB.dyn.invalid = 'box nodes not found' end
   return { ok = e.err == nil, verify = e.verify, invalid = SB.dyn.invalid, err = e.err, id = e.id, trailer = e.trailer, box = SB.dyn.boxCids ~= nil }
 end
 
@@ -1784,8 +2119,12 @@ function SB.dynSettle()
   local e = d.e
   local o = getObjectByID(e.id)
   if not o then return { ok = false, err = 'no vehicle' } end
-  local _, roll, pitch, upz = orientObj(o)
-  local _, broll, bpitch, bupz = orientBox(d)
+  local f0, roll, pitch, upz = orientObj(o)
+  local fb0, broll, bpitch, bupz = orientBox(d)
+  local art0
+  if f0 and fb0 then
+    art0 = math.deg(wrapPi(headingOf(vec3(f0.x, f0.y, 0):normalized()) - headingOf(vec3(fb0.x, fb0.y, 0):normalized())))
+  end
   local p = vec3(o:getPosition())
   local g = groundZ(p.x, p.y, p.z)
   local wn = wheelNodes(e.id)
@@ -1794,7 +2133,7 @@ function SB.dynSettle()
   if e.trailer then gR = groundGaps(e.trailer, wheelNodes(e.trailer)) end
   local m = {}
   for id, x in pairs(SB.mon) do m[#m + 1] = { id = id, nan = x.nan, stretch = x.stretch, maxRel = x.maxRel, broken = x.broken } end
-  d.settle = { roll = roll, pitch = pitch, upz = upz, boxRoll = broll, boxPitch = bpitch, refH = g and (p.z - g) or nil,
+  d.settle = { art = art0, roll = roll, pitch = pitch, upz = upz, boxRoll = broll, boxPitch = bpitch, refH = g and (p.z - g) or nil,
     hubGapTractor = gT, hubGapTrailer = gR, wheels = #wn, coupled = e.trailer and SB.coupled(e) or nil,
     hitch = e.trailer and SB.hitchDist(e) or nil, registered = e.trailer and SB.registered(e) or nil, mon = m,
     hitchVec = e.trailer and SB.hitchVec(e) or nil }
@@ -1822,7 +2161,7 @@ function SB.dynStart(a)
   return { ok = true }
 end
 
-local function dynEvent(d, o, v, s, lat)
+local function dynEvent(d, o, v, s, lat, art)
   local e = d.e
   local _, rd0 = SB.pose(s, 0)
   local _, rd1 = SB.pose(s + 300, 0)
@@ -1830,7 +2169,21 @@ local function dynEvent(d, o, v, s, lat)
     routeTurn300 = math.deg(math.acos(math.max(-1, math.min(1, rd0:dot(rd1))))),
     max = { roll = 0, boxRoll = 0, pitch = 0, boxPitch = 0, yawRate = 0, boxYawRate = 0, art = 0, hitch = 0, hinge = 0,
       latDev = 0, h = 0, hBox = 0 },
-    artPeaks = {}, dist = 0 }
+    artPeaks = {}, dist = 0, art0 = art, held = (d.phase == 'hold') and (clock() - d.tPh) or 0,
+    routeTurn150 = SB.dynEvTurn,
+    -- yaw rate per speed band (cab / box): n, sum, sum of squares, max |x|; 'post' = the POST_S after the stop
+    bins = { hi = { cab = { n = 0, s = 0, s2 = 0, max = 0 }, box = { n = 0, s = 0, s2 = 0, max = 0 } },
+             lo = { cab = { n = 0, s = 0, s2 = 0, max = 0 }, box = { n = 0, s = 0, s2 = 0, max = 0 } },
+             post = { cab = { n = 0, s = 0, s2 = 0, max = 0 }, box = { n = 0, s = 0, s2 = 0, max = 0 } } },
+    wheelOut = -99, trlBrakeMax = -1, trlN = 0, trlLocked = 0, trace = {} }
+  d.ev.pbins = { hi = { cab = { n = 0, s = 0, s2 = 0, max = 0 }, box = { n = 0, s = 0, s2 = 0, max = 0 } },
+                 lo = { cab = { n = 0, s = 0, s2 = 0, max = 0 }, box = { n = 0, s = 0, s2 = 0, max = 0 } },
+                 post = { cab = { n = 0, s = 0, s2 = 0, max = 0 }, box = { n = 0, s = 0, s2 = 0, max = 0 } } }
+  do
+    local _, r0, p0 = orientObj(o)
+    local _, _, bp0 = orientBox(d)
+    d.ev.pitch0, d.ev.bpitch0 = p0, bp0
+  end
   local f = vec3(o:getDirectionVector()); f.z = 0
   d.ev.h0 = headingOf(f:normalized())
   local p = vec3(o:getPosition())
@@ -1878,16 +2231,35 @@ local function dynUpdate(dtReal, dtSim)
   local fb, broll, bpitch, bupz = orientBox(d)
   local fh = vec3(f.x, f.y, 0):normalized()
   local h = headingOf(fh)
-  local yawRate = (d.hPrev and dt > 0) and math.deg(wrapPi(h - d.hPrev)) / dt or 0
-  d.hPrev = h
-  local art, bYawRate
+  local art, hb
   if fb then
-    local bh = vec3(fb.x, fb.y, 0):normalized()
-    local hb = headingOf(bh)
+    hb = headingOf(vec3(fb.x, fb.y, 0):normalized())
     art = math.deg(wrapPi(h - hb))
-    bYawRate = (d.hbPrev and dt > 0) and math.deg(wrapPi(hb - d.hbPrev)) / dt or 0
-    d.hbPrev = hb
   end
+  -- yaw rate over YAW_WIN s of sim time (contrarian brake 2: per-frame differences at 3-8 ms frames read ref-node
+  -- jitter as 2-3 deg/s, and the noise floor differs between rigs)
+  d.tSim = (d.tSim or 0) + dt
+  local hs = d.hist
+  if not hs then hs = { head = 1, n = 0 }; d.hist = hs end
+  hs.n = hs.n + 1
+  hs[hs.n] = { d.tSim, h, hb }
+  while hs.head < hs.n and hs[hs.head + 1][1] <= d.tSim - SB.YAW_WIN do hs[hs.head] = nil; hs.head = hs.head + 1 end
+  local o0 = hs[hs.head]
+  local span = d.tSim - o0[1]
+  local yawOk = span >= 0.5 * SB.YAW_WIN
+  local yawRate = yawOk and math.deg(wrapPi(h - o0[2])) / span or 0
+  local bYawRate = (yawOk and hb and o0[3]) and math.deg(wrapPi(hb - o0[3])) / span or nil
+  -- pitch rate (deg/s) over PITCH_WIN, cab and box, the same way
+  local ps = d.phist
+  if not ps then ps = { head = 1, n = 0 }; d.phist = ps end
+  ps.n = ps.n + 1
+  ps[ps.n] = { d.tSim, pitch, bpitch }
+  while ps.head < ps.n and ps[ps.head + 1][1] <= d.tSim - SB.PITCH_WIN do ps[ps.head] = nil; ps.head = ps.head + 1 end
+  local q0 = ps[ps.head]
+  local pspan = d.tSim - q0[1]
+  local pOk = pspan >= 0.5 * SB.PITCH_WIN
+  local pitchRate = pOk and (pitch - q0[2]) / pspan or nil
+  local bPitchRate = (pOk and bpitch and q0[3]) and (bpitch - q0[3]) / pspan or nil
   local hinge = (not e.trailer) and SB.hingeStretch(e) or nil
   if hinge then d.hingeMax = math.max(d.hingeMax or 0, math.abs(hinge)) end
   local hitch = e.trailer and SB.hitchDist(e) or nil
@@ -1902,7 +2274,7 @@ local function dynUpdate(dtReal, dtSim)
     mx.roll = math.max(mx.roll, math.abs(roll))
     mx.pitch = math.max(mx.pitch, math.abs(pitch))
     if broll then mx.boxRoll = math.max(mx.boxRoll, math.abs(broll)); mx.boxPitch = math.max(mx.boxPitch, math.abs(bpitch)) end
-    if dt > 0 and d.yawOk then
+    if yawOk then
       mx.yawRate = math.max(mx.yawRate, math.abs(yawRate))
       if bYawRate then mx.boxYawRate = math.max(mx.boxYawRate or 0, math.abs(bYawRate)) end
     end
@@ -1910,12 +2282,11 @@ local function dynUpdate(dtReal, dtSim)
     if art then mx.art = math.max(mx.art, math.abs(art)) end
     if hitch then mx.hitch = math.max(mx.hitch, hitch) end
   end
-  d.yawOk = true
   local tNow = clock() - d.t0
   if d.phase == 'accel' then
     if not d.t80 and v >= 22.2 then d.t80 = tNow end
     if v >= SB.DYN_TRIG then d.t97 = tNow; d.phase, d.tPh = 'hold', clock(); d.hold = { vs = {}, lat = {}, arts = {} } end
-    if tNow > d.maxAccelS or (SB.dynEv and s >= SB.dynEv) then d.slow = true; dynEvent(d, o, v, s, lat) end
+    if tNow > d.maxAccelS or (SB.dynEv and s >= SB.dynEv) then d.slow = true; dynEvent(d, o, v, s, lat, art) end
   elseif d.phase == 'hold' then
     local hd = d.hold
     upd(d.max)
@@ -1925,16 +2296,58 @@ local function dynUpdate(dtReal, dtSim)
     if art then hd.arts[#hd.arts + 1] = math.abs(art) end
     local held = clock() - d.tPh
     if SB.dynEv then
-      if s >= SB.dynEv then dynEvent(d, o, v, s, lat) end
+      if s >= SB.dynEv then dynEvent(d, o, v, s, lat, art) end
     elseif held >= d.holdS and ((v >= SB.DYN_TRIG - 0.8 and straightAhead(s)) or held > d.holdS + 45) then
-      dynEvent(d, o, v, s, lat)
+      dynEvent(d, o, v, s, lat, art)
     end
   elseif d.phase == 'event' then
     local ev = d.ev
     local te = clock() - d.tPh
     upd(ev.max)
-    ev.dist = ev.dist + v * dt
+    if not ev.stopT then ev.dist = ev.dist + v * dt end
     ev.max.latDev = math.max(ev.max.latDev, math.abs(lat - ev.lat))
+    ev.max.hDev = math.max(ev.max.hDev or 0, math.abs(math.deg(wrapPi(h - ev.h0))))
+    if yawOk then
+      local band = ev.stopT and 'post' or (v * 3.6 < SB.SLOW_KMH and 'lo' or 'hi')
+      local function add(b, x)
+        b.n = b.n + 1; b.s = b.s + x; b.s2 = b.s2 + x * x
+        if math.abs(x) > b.max then b.max = math.abs(x) end
+      end
+      add(ev.bins[band].cab, yawRate)
+      if bYawRate then add(ev.bins[band].box, bYawRate) end
+      local pb = ev.pbins[band]
+      if pitchRate then add(pb.cab, pitchRate) end
+      if bPitchRate then add(pb.box, bPitchRate) end
+    end
+    -- the end of a stop at 50 Hz (v < 6 m/s to the end of the post window): speed, pitch, yaw rate, pitch rate
+    if d.test == 'brake' and v < 6 and clock() - (ev.lastTr or 0) >= 0.02 and #ev.trace < 400 then
+      ev.lastTr = clock()
+      ev.trace[#ev.trace + 1] = { te, v, pitch, yawRate, pitchRate or 0, bpitch or 0 }
+    end
+    -- jump: the pitch change in the 2 s after the landing (h back under 0.2 m after an apex over 0.8 m), not the
+    -- whole window's max |pitch| (that includes road grade; contrarian brake v2 4)
+    if d.test == 'jump' then
+      local gz2 = groundZ(p.x, p.y, p.z)
+      local hNow = (gz2 and ev.h0z) and (p.z - gz2 - ev.h0z) or nil
+      if not ev.landT and (ev.max.h or 0) > 0.8 and hNow and hNow < 0.2 then ev.landT = te end
+      if ev.landT and te - ev.landT <= 2 then
+        ev.landPitch = math.max(ev.landPitch or 0, math.abs(pitch - (ev.pitch0 or 0)))
+        if bpitch then ev.landBoxPitch = math.max(ev.landBoxPitch or 0, math.abs(bpitch - (ev.bpitch0 or 0))) end
+      end
+    end
+    -- 4 Hz: worst wheel past the route carriageway's edge (m, + = off; contrarian brake 3), and the trailer's brake
+    if clock() - (ev.lastSlow or 0) >= 0.25 then
+      ev.lastSlow = clock()
+      d.wnT = d.wnT or wheelNodes(e.id)
+      local w = wheelMargins(e.id, d.wnT, SB.route, d.sLast)
+      if e.trailer then
+        d.wnR = d.wnR or wheelNodes(e.trailer)
+        w = math.max(w, (wheelMargins(e.trailer, d.wnR, SB.route, d.sLast)))
+        local ot = getObjectByID(e.trailer)
+        if ot then pcall(function() ot:queueLuaCommand(TRAILER_STATE) end) end
+      end
+      ev.wheelOut = math.max(ev.wheelOut, w)
+    end
     if d.test == 'jump' then
       local gz = groundZ(p.x, p.y, p.z)
       if gz and ev.h0z then ev.max.h = math.max(ev.max.h, p.z - gz - ev.h0z) end
@@ -1963,7 +2376,8 @@ local function dynUpdate(dtReal, dtSim)
       d.tPh = clock()
       te = 0
     end
-    local stopDone = d.test == 'brake' and (v < 0.5 or te > 30)
+    if d.test == 'brake' and not ev.stopT and v < 0.5 then ev.stopT = te; ev.vStop = v end
+    local stopDone = d.test == 'brake' and ((ev.stopT and te > ev.stopT + SB.POST_S) or te > 30)
     local winDone = d.test ~= 'brake' and te > (d.test == 'lane' and 10 or 12)
     if stopDone or winDone then
       ev.dur = te
@@ -1971,6 +2385,16 @@ local function dynUpdate(dtReal, dtSim)
       ev.straightDist = ev.pos:distance(p)
       local fe = vec3(f.x, f.y, 0):normalized()
       ev.headingChange = math.deg(wrapPi(headingOf(fe) - ev.h0))
+      for _, bins in ipairs({ ev.bins, ev.pbins }) do for _, band in pairs(bins) do
+        for _, b in pairs(band) do
+          if b.n > 0 then
+            local m = b.s / b.n
+            b.mean = m
+            b.sd = math.sqrt(math.max(0, b.s2 / b.n - m * m))
+          end
+          b.s, b.s2 = nil, nil
+        end
+      end end
       ev.artEnd = art
       ev.upEnd = upz
       if d.test == 'brake' and ev.v and ev.v > 1 then
@@ -2020,6 +2444,21 @@ function SB.dynEnd()
   if not invalid and d.err then invalid = d.err end
   if not invalid and (not d.ev or not d.ev.v) then invalid = 'no event' end
   if not invalid and d.ev.v < 25 then invalid = string.format('event at %.0f km/h (< 90)', d.ev.v * 3.6) end
+  -- contrarian brake 4 / 6 / 3 / 10: same conditions at the event for every rig, a real stop, wheels on the road
+  if not invalid and d.slow then invalid = 'event before the hold (still accelerating)' end
+  if not invalid and (d.ev.held or 0) < 5 then invalid = string.format('held %.1f s before the event (< 5)', d.ev.held or 0) end
+  if not invalid and math.abs(d.ev.v - 28.3) > 1.0 then
+    invalid = string.format('event at %.1f km/h (want 98.3-105.5)', d.ev.v * 3.6)
+  end
+  if not invalid and d.ev.art0 and math.abs(d.ev.art0) > 3 then
+    invalid = string.format('articulation %.1f deg at the event', d.ev.art0)
+  end
+  if not invalid and d.test == 'brake' and not d.ev.stopT then
+    invalid = string.format('no stop (%.1f m/s after %.0f s)', d.ev.vEnd or -1, d.ev.dur or -1)
+  end
+  if not invalid and d.test == 'brake' and (d.ev.wheelOut or -99) > 0.3 then
+    invalid = string.format('a wheel %.2f m off the carriageway', d.ev.wheelOut)
+  end
   if not invalid and not SB.dynEv and not d.ev.straight then
     invalid = 'event not on a 450 m straight (' .. SB.DYN_STRAIGHT_DEG .. ' deg)'
   end
@@ -2033,7 +2472,10 @@ function SB.dynEnd()
   local out = { ok = true, kind = d.kind, test = d.test, invalid = invalid, box = d.boxCids ~= nil, hingeMax = d.hingeMax,
     vmaxKmh = rec.vmaxKmh, t97 = d.t97, exploded = exploded,
     linkLost = d.linkLost, ev = d.ev and { v = d.ev.v, dist = d.ev.dist, max = d.ev.max, headingChange = d.ev.headingChange,
-      straight = d.ev.straight, vEnd = d.ev.vEnd, d100 = d.ev.d100, decel = d.ev.decel } or nil }
+      straight = d.ev.straight, vEnd = d.ev.vEnd, d100 = d.ev.d100, decel = d.ev.decel, bins = d.ev.bins,
+      stopT = d.ev.stopT, held = d.ev.held, wheelOut = d.ev.wheelOut, trlBrakeMax = d.ev.trlBrakeMax, pbins = d.ev.pbins,
+      landPitch = d.ev.landPitch, landBoxPitch = d.ev.landBoxPitch,
+      routeTurn150 = d.ev.routeTurn150 } or nil }
   SB.dyn = nil
   return out
 end

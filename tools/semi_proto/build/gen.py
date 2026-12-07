@@ -168,6 +168,10 @@ WHEEL_COMMON = [
     # $hwt_abs (config variable, 1 = on, default) so ABS on / off can be compared in one launch (2026-12-07 step 4)
     {'enableABS': '$=$hwt_abs > 0'}, {'absSlipRatioTarget': '$hwt_slip'},
     {'treadCoef': 1.0}, {'softnessCoef': 0.6},
+    # brake hold stiffness (wheels.lua: setBrakeSpring(max(brakeTorque, parkingTorque) * brakeSpring), default 10);
+    # stock us_semi brakes use 150-200. $hwt_bspring, default 10 = as driven so far (2026-12-07 day: the light pair
+    # shakes in the last 15 km/h of a full stop; hwt_light2 tries 150)
+    {'brakeSpring': '$hwt_bspring'},
 ]
 
 
@@ -398,7 +402,7 @@ def tractor(P, prm, articulated=False):
     P.brace(axR, 2.6)
     # rear suspension: springs+dampers, bump stops, 2 lower links + V upper link
     P.bmod(beamDeform=FLT, beamStrength=FLT)
-    P.bmod(beamSpring=K_REAR, beamDamp=15000)
+    P.bmod(beamSpring=K_REAR, beamDamp='$hwt_rdamp')   # 15000 (config variable since 2026-12-07 day)
     for s in 'rl':
         P.beam('ra3' + s, 'hrs' + s, {'precompressionRange': round(prm['dR'], 4)})
     P.bmod(beamType='|BOUNDED', beamLongBound=1, beamShortBound=1)
@@ -653,12 +657,16 @@ BF_VAR = ['$hwt_bf', 'range', 'Nm', 'Brakes', 10000, 2000, 20000, 'Front brake',
 BR_VAR = ['$hwt_br', 'range', 'Nm', 'Brakes', 6500, 2000, 20000, 'Drive axle brake', 'per wheel', {'stepDis': 500}]
 FD_VAR = ['$hwt_fdamp', 'range', 'Ns/m', 'Suspension', 9000, 3000, 40000, 'Front damper', 'per side', {'stepDis': 500}]
 BT_VAR = ['$hwt_bt', 'range', 'Nm', 'Brakes', 8000, 2000, 20000, 'Trailer brake', 'per wheel', {'stepDis': 500}]
+BS_VAR = ['$hwt_bspring', 'range', '', 'Brakes', 10, 5, 300, 'Brake hold stiffness', 'brakeSpring factor', {'stepDis': 5}]
+# rear damper (2026-12-07 day): the light pair lands a jump with 8 deg cab pitch against stock 4.9; front dampers did
+# nothing (step 4), so the rear: $hwt_rdamp, default 15000 = as driven so far; hwt_light2 tries 25000
+RD_VAR = ['$hwt_rdamp', 'range', 'Ns/m', 'Suspension', 15000, 5000, 60000, 'Rear damper', 'per side', {'stepDis': 500}]
 
 
 def tractor_sections(P, articulated):
     """Powertrain, controllers, steering hydro and other non-structure sections."""
     P.extra.setdefault('variables', [['name', 'type', 'unit', 'category', 'default', 'min', 'max', 'title',
-                                      'description']]).extend([ABS_VAR, SLIP_VAR, BF_VAR, BR_VAR, FD_VAR] +
+                                      'description']]).extend([ABS_VAR, SLIP_VAR, BF_VAR, BR_VAR, FD_VAR, BS_VAR, RD_VAR] +
                                                               ([BT_VAR] if articulated else []))
     torque = [[0, 0], [250, 420], [500, 591], [750, 680], [1000, 732], [1250, 759], [1500, 771], [1750, 760],
               [2000, 726], [2250, 679], [2500, 615], [2750, 516], [3000, 394], [3250, 240], [3500, 86]]
@@ -983,21 +991,25 @@ def mo(base, func):
     return [[base, base + '_' + func]]
 
 
-def trailer_lights(P, dy=0.0, dz=0.0, X=1.29, front=True, sides=True, ztl=3.909, zsm=3.805):
+def trailer_lights(P, dy=0.0, dz=0.0, X=1.29, front=True, sides=True, ztl=3.909, zsm=3.805, rear_dz=0.0, rear_dy=0.0):
+    # rear_dz / rear_dy: the rear frame lamps (brake / signal / side-facing) moved by this much: on the articulated
+    # unit's container / box-truck body there is no dryvan rear frame under the box, so the lamps go up by the
+    # difference between that box's bottom and the dryvan floor's (2026-12-07 day: they hung below the box)
     L, G = 'halogen_utility_lights', 'halogen_utility_lightglass'
     def light(mesh, grp, pos, rot, ovr):
         P.fb(mesh, [grp], pos, rot, (1, 1, 1), {'materialOverride': ovr})
     # rear: side-facing rectangles + 2 round brake/signal lamps per side, 3 top ID lamps, 2 top clearance
     for s, sg in (('R', -1), ('L', 1)):
         fn = 'lowhighBrakeSignal_' + s
-        light('halogen_utility_rectangle_red', 'hwt_dv_rear', (sg * X, 15.345 + dy, 0.964 + dz), (0, 0, sg * 90),
+        zr, yr = 0.964 + dz + rear_dz, dy + rear_dy
+        light('halogen_utility_rectangle_red', 'hwt_dv_rear', (sg * X, 15.345 + yr, zr), (0, 0, sg * 90),
               [[L, L + '_lowhighbeam']])
-        light('halogen_utility_rectangle_red_glass', 'hwt_dv_rear', (sg * X, 15.345 + dy, 0.964 + dz), (0, 0, sg * 90),
+        light('halogen_utility_rectangle_red_glass', 'hwt_dv_rear', (sg * X, 15.345 + yr, zr), (0, 0, sg * 90),
               [[G, G + '_lowhighbeam']])
         for x in (1.155, 0.963):
-            light('halogen_utility_circle_red', 'hwt_dv_rear', (sg * x, 15.405 + dy, 0.964 + dz), (0, 0, 180),
+            light('halogen_utility_circle_red', 'hwt_dv_rear', (sg * x, 15.405 + yr, zr), (0, 0, 180),
                   [[L, L + '_' + fn]])
-            light('halogen_utility_circle_red_glass', 'hwt_dv_rear', (sg * x, 15.405 + dy, 0.964 + dz), (0, 0, 180),
+            light('halogen_utility_circle_red_glass', 'hwt_dv_rear', (sg * x, 15.405 + yr, zr), (0, 0, 180),
                   [[G, G + '_' + fn]])
     both = [[L, L + '_lowhighbeam'], [G, G + '_lowhighbeam']]
     for x in (0.0, -0.3, 0.3, 1.155, -1.155):
@@ -1145,7 +1157,7 @@ def build_trailer():
                        ['kingp3', 'hwt_kingpin', True, True, 0.0, 20001000, FLT, FLT]]
     e['variables'] = [['name', 'type', 'unit', 'category', 'default', 'min', 'max', 'title', 'description'],
                       ['$hwt_cargo', 'range', 'kg', 'Cargo', 0, 0, 20000, 'Cargo mass',
-                       'Extra mass spread over the 27 floor top nodes', {'stepDis': 100}], ABS_VAR, SLIP_VAR, BT_VAR]
+                       'Extra mass spread over the 27 floor top nodes', {'stepDis': 100}], ABS_VAR, SLIP_VAR, BT_VAR, BS_VAR]
     e['refNodes'] = [['ref:', 'back:', 'left:', 'up:', 'leftCorner:', 'rightCorner:'],
                      ['flb4r', 'flb5r', 'flb4l', 'flo4r', 'flo0l', 'flo0r']]
     e['cameraExternal'] = {'distance': 16, 'distanceMin': 4, 'offset': {'x': 0, 'y': 7.0, 'z': 1.2}, 'fov': 50}
@@ -1163,11 +1175,116 @@ ART_DY, ART_DZ = 3.198 - 0.248, 1.007 - 0.878   # trailer kingpin on the fifth w
 ART_W, ART_ZTOP, ART_ZROOF = 1.22, 3.62, 3.70    # box sized to the scaled container mesh (dryvan coords)
 
 
+# Rear underride bar (2026-12-07 day): 3 nodes across the rear at the stock dryvan rear guard's place (its mesh spans
+# x +-1.18, y 14.93..15.41, z 0.37..1.03 in dryvan coordinates), beamed to the box's last two floor stations, so a
+# car hitting the rear meets a bar, not the bogie. Drawn by our own mesh (underride_dae) on the container and
+# box-truck bodies, by the copied dryvan rear guard on the dry van body.
+BAR_Y, BAR_Z, BAR_X = 15.36, 0.47, 1.10
+UNDERRIDE_MESH = 'hwt_underride_bar'
+UNDERRIDE_MAT = 'trailer_base'              # vehicles/common/trailers/main.materials.json: every vehicle sees it
+BOX_BOTTOM = 1.24                           # container / box-truck body bottom (articulated coordinates)
+DRYVAN_FLOOR_BOTTOM = 0.90                  # the dryvan floor mesh's bottom (dryvan coordinates)
+
+
+def underride_nodes(P, pre='t', dy=0.0, dz=0.0):
+    P.nmod(nodeWeight=15, collision=True, selfCollision=False, frictionCoef=0.5, nodeMaterial='|NM_METAL')
+    names = []
+    for nm, x in (('ubl', BAR_X), ('ubc', 0.0), ('ubr', -BAR_X)):
+        names.append(P.node(pre + nm, x, BAR_Y + dy, BAR_Z + dz, {'group': ['hwt_dv_rear', 'hwt_underride']}))
+    P.nmod(group='')
+    P.bmod(**NORMAL)
+    bstd(P, 6000000, 300, 120000, 250000)      # breakable: a heavy hit can tear the bar off, as a real one bends
+    P.beam_once(pre + 'ubl', pre + 'ubc')
+    P.beam_once(pre + 'ubc', pre + 'ubr')
+    last = len(TR_ST) - 1
+    for b in names:
+        for f in ('flb%dl', 'flb%dr', 'flo%dc'):
+            P.beam_once(b, pre + f % last)
+        for f in ('flb%dl', 'flb%dr'):
+            P.beam_once(b, pre + f % (last - 1))
+    return names
+
+
+def _box(x0, x1, y0, y1, z0, z1):
+    # 12 triangles, outward normals, as (positions, normal) per triangle
+    v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+    faces = [((0, 3, 2, 1), (0, 0, -1)), ((4, 5, 6, 7), (0, 0, 1)), ((0, 1, 5, 4), (0, -1, 0)),
+             ((2, 3, 7, 6), (0, 1, 0)), ((1, 2, 6, 5), (1, 0, 0)), ((3, 0, 4, 7), (-1, 0, 0))]
+    out = []
+    for (a, b, c, d), n in faces:
+        out.append(((v[a], v[b], v[c]), n))
+        out.append(((v[a], v[c], v[d]), n))
+    return out
+
+
+def underride_dae(dy, dz, box_bottom):
+    """Our own hand-built mesh (no game file used): the rear bar, two posts up to the box and a rear sill under
+    the box for the lamps, in the articulated unit's coordinates. Collada text."""
+    y0, y1 = BAR_Y - 0.05 + dy, BAR_Y + 0.07 + dy
+    tris = []
+    tris += _box(-1.18, 1.18, y0, y1, 0.37 + dz, 0.52 + dz)                    # bar
+    for x in (-0.85, 0.85):
+        tris += _box(x - 0.05, x + 0.05, y0, y1, 0.52 + dz, box_bottom)        # posts
+    tris += _box(-1.22, 1.22, y0 + 0.02, 15.47 + dy, box_bottom - 0.14, box_bottom)   # rear sill
+    pos, nor, idx = [], [], []
+    for i, (pts, n) in enumerate(tris):
+        for p in pts:
+            pos += ['%.4f' % c for c in p]
+        nor += ['%g' % c for c in n]
+        for k in range(3):
+            idx += [str(3 * i + k), str(i), '0']
+    nv, nt = 3 * len(tris), len(tris)
+    m = UNDERRIDE_MESH
+    return '\n'.join([
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">',
+        '<asset><contributor><authoring_tool>hwt semi prototype gen.py (hand-built, no game file)</authoring_tool>'
+        '</contributor><unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>',
+        '<library_effects><effect id="bar-effect"><profile_COMMON><technique sid="common"><lambert><diffuse>'
+        '<color sid="diffuse">0.1 0.1 0.1 1</color></diffuse></lambert></technique></profile_COMMON></effect></library_effects>',
+        '<library_materials><material id="bar-material" name="%s"><instance_effect url="#bar-effect"/></material>'
+        '</library_materials>' % UNDERRIDE_MAT,
+        '<library_geometries><geometry id="bar-mesh" name="%s"><mesh>' % m,
+        '<source id="bar-pos"><float_array id="bar-pos-array" count="%d">%s</float_array><technique_common>'
+        '<accessor source="#bar-pos-array" count="%d" stride="3"><param name="X" type="float"/><param name="Y" '
+        'type="float"/><param name="Z" type="float"/></accessor></technique_common></source>' % (3 * nv, ' '.join(pos), nv),
+        '<source id="bar-nor"><float_array id="bar-nor-array" count="%d">%s</float_array><technique_common>'
+        '<accessor source="#bar-nor-array" count="%d" stride="3"><param name="X" type="float"/><param name="Y" '
+        'type="float"/><param name="Z" type="float"/></accessor></technique_common></source>' % (3 * nt, ' '.join(nor), nt),
+        '<source id="bar-uv"><float_array id="bar-uv-array" count="2">0.5 0.5</float_array><technique_common>'
+        '<accessor source="#bar-uv-array" count="1" stride="2"><param name="S" type="float"/><param name="T" '
+        'type="float"/></accessor></technique_common></source>',
+        '<vertices id="bar-vtx"><input semantic="POSITION" source="#bar-pos"/></vertices>',
+        '<triangles material="bar-material" count="%d"><input semantic="VERTEX" source="#bar-vtx" offset="0"/>'
+        '<input semantic="NORMAL" source="#bar-nor" offset="1"/><input semantic="TEXCOORD" source="#bar-uv" offset="2" '
+        'set="0"/><p>%s</p></triangles>' % (nt, ' '.join(idx)),
+        '</mesh></geometry></library_geometries>',
+        '<library_visual_scenes><visual_scene id="Scene" name="Scene"><node id="%s" name="%s" type="NODE">'
+        '<matrix sid="transform">1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</matrix><instance_geometry url="#bar-mesh" name="%s">'
+        '<bind_material><technique_common><instance_material symbol="bar-material" target="#bar-material"/>'
+        '</technique_common></bind_material></instance_geometry></node></visual_scene></library_visual_scenes>' % (m, m, m),
+        '<scene><instance_visual_scene url="#Scene"/></scene>',
+        '</COLLADA>', ''])
+
+
+# the dry van look (box = 'dryvan'): the stock dryvan meshes copied on the player's PC by semiassets.lua into
+# /vehicles/us_semi/hwt_dryvan.dae as hwt_dryvan_<name> (nothing of them is in this repo); the box nodes then use the
+# stock dryvan's own width and heights
+DV_MESHES = (('hwt_dryvan_floor_53', ['hwt_dv_floor'], (0, 0, 0)), ('hwt_dryvan_wall_L_53', ['hwt_dv_wall_L'], (0, 0, 0)),
+             ('hwt_dryvan_wall_R_53', ['hwt_dv_wall_R'], (0, 0, 0)), ('hwt_dryvan_roof_53', ['hwt_dv_roof'], (0, 0, 0)),
+             ('hwt_dryvan_front', ['hwt_dv_front'], (0, -1.52, 0)), ('hwt_dryvan_bogierail', ['hwt_dv_floor'], (0, 0.015, 0)),
+             ('hwt_dryvan_rearframe', ['hwt_dv_rear'], (0, 0, 0)), ('hwt_dryvan_locks', ['hwt_dv_rear'], (0, 0, 0)),
+             ('hwt_dryvan_reardoor_L', ['hwt_dv_rear'], (0, 0, 0)), ('hwt_dryvan_reardoor_R', ['hwt_dv_rear'], (0, 0, 0)),
+             ('hwt_dryvan_rearguard', ['hwt_underride', 'hwt_dv_rear'], (0, 0, 0)))
+
+
 def build_articulated(trl_prm, box='container', part_name='hwt_art_body', slot='hwt_art_main'):
     tprm = {'floor_w': trl_prm['floor_w'], 'wall_w': trl_prm['wall_w'], 'dT': trl_prm['dT'], 'cargo': False}
+    dims = dict(W=1.29, ztop=3.75, zroof=3.95) if box == 'dryvan' else dict(W=ART_W, ztop=ART_ZTOP, zroof=ART_ZROOF)
 
     def add_trailer(P):
-        trailer(P, tprm, pre='t', dy=ART_DY, dz=ART_DZ, W=ART_W, ztop=ART_ZTOP, zroof=ART_ZROOF, kingpin=False)
+        trailer(P, tprm, pre='t', dy=ART_DY, dz=ART_DZ, kingpin=False, **dims)
+        underride_nodes(P, 't', ART_DY, ART_DZ)
         # hinge: fwk1/fwk2 (tractor pin axis) carry the box like the stock kingpin nodes
         P.bmod(**NORMAL)
         bstd(P, 18000000, 600, 232000)
@@ -1201,11 +1318,23 @@ def build_articulated(trl_prm, box='container', part_name='hwt_art_body', slot='
         # rear doors not stretched along y (they are 9 cm thick): moved to the box's rear end instead
         for m_ in ('van_cargobox_reardoor_L', 'van_cargobox_reardoor_R'):
             P.fb(m_, ['hwt_dv_rear'], (0, y0 + 16.19 - 4.50, pz), None, (round(sx, 4), 1.0, round(sz, 4)))
+    elif box == 'dryvan':
+        for m_, g, (px, py_, pz_) in DV_MESHES:
+            P.fb(m_, g, (px, py_ + ART_DY, pz_ + ART_DZ))
     else:
         P.fb('shipping_container_simple_40ft', ['hwt_dv_floor', 'hwt_dv_wall_L', 'hwt_dv_wall_R', 'hwt_dv_roof'],
              (0, yc, 1.24), None, (1.0, 1.325, 1.0))
+    if box != 'dryvan':
+        P.fb(UNDERRIDE_MESH, ['hwt_underride', 'hwt_dv_rear'])
     bogie_flex(P, ('T1', 'T2'), ART_DY, ART_DZ)
-    trailer_lights(P, ART_DY, ART_DZ, X=ART_W, front=False, sides=True, ztl=3.66, zsm=3.56)
+    if box == 'dryvan':
+        # the dryvan's own lamp places (on the copied rear frame), as on hwt_light53
+        trailer_lights(P, ART_DY, ART_DZ, X=1.29, front=False, sides=True)
+    else:
+        # no rear frame under these boxes: the rear lamps go up onto the box's rear face, just above its bottom edge,
+        # and 6 cm back so they are not inside the doors
+        trailer_lights(P, ART_DY, ART_DZ, X=ART_W, front=False, sides=True, ztl=3.66, zsm=3.56,
+                       rear_dz=round(BOX_BOTTOM - (DRYVAN_FLOOR_BOTTOM + ART_DZ), 3), rear_dy=0.06)
     tractor_sections(P, True)
     P.extra['pressureWheels'] = tractor_wheels(trailer_wheel_rows('t', ('T1', 'T2')))
     P.extra['refNodes'] = [['ref:', 'back:', 'left:', 'up:', 'leftCorner:', 'rightCorner:'],
@@ -1315,6 +1444,18 @@ def main():
     write('vehicles/us_semi/hwt_articulated_vbox.jbeam', dumps_jbeam({'hwt_artv_body': dB}, HEADER_A.replace(
         'shipping container mesh scaled to 53 ft', 'box-truck body (van_cargobox) meshes stretched to 53 ft')))
     write('vehicles/us_semi/hwt_articulated_vbox.pc', pc('us_semi', 'hwt_artv_body'))
+    # our own hand-built underride bar + rear sill mesh (container and box-truck bodies)
+    write('vehicles/us_semi/hwt_underride.dae', underride_dae(ART_DY, ART_DZ, BOX_BOTTOM))
+    # dry van look (2026-12-07 day): needs the meshes semiassets.lua copies on the player's PC first; without them
+    # the box is invisible (missing flexbody meshes only log). Population 0: test only.
+    PD, _, _, dD = build_articulated(prmV, 'dryvan', 'hwt_artdv_body', 'hwt_artdv_main')
+    write('vehicles/us_semi/hwt_articulated_dv.jbeam', dumps_jbeam({'hwt_artdv_body': dD}, HEADER_A.replace(
+        'vehicles/common shipping container mesh scaled to 53 ft (dryvan meshes are not visible here)',
+        'the stock dryvan meshes, copied on the player PC into vehicles/us_semi/hwt_dryvan.dae by semiassets.lua')))
+    write('vehicles/us_semi/hwt_articulated_dv.pc', pc('us_semi', 'hwt_artdv_body'))
+    # light pair, stop-shake / jump-pitch try (2026-12-07 day): same parts, config variables only
+    write('vehicles/us_semi/hwt_light2.pc', pc('us_semi', 'hwt_light_body', {'$hwt_bspring': 150, '$hwt_rdamp': 25000}))
+    write('vehicles/dryvan/hwt_light53_2.pc', pc('dryvan', 'hwt_light53_body', {'$hwt_cargo': 0, '$hwt_bspring': 150}))
     paint = {'defaultPaintName1': 'Solar Yellow', 'defaultPaintName2': 'Black', 'defaultPaintName3': 'Black'}
     tmass = sum(PT.weight.values()) + 2 * HUB_F + 2 * HUB_R
     vmass = sum(PV.weight.values()) + 4 * HUB_T
@@ -1330,6 +1471,9 @@ def main():
     write('vehicles/us_semi/info_hwt_articulated.json',
           info('hwt articulated (prototype)', 'Tractor and 53 ft box as one vehicle, for traffic tests.', 'Truck',
                round(amass), 90000, 500, dict(paint, Drivetrain='RWD', Transmission='Automatic')))
+    write('vehicles/us_semi/info_hwt_articulated_dv.json',
+          info('hwt articulated, dry van (prototype)', 'Look test: stock dry van meshes copied at runtime.', 'Truck',
+               round(amass), 90000, 0, dict(paint, Drivetrain='RWD', Transmission='Automatic')))
     write('vehicles/us_semi/info_hwt_articulated_vbox.json',
           info('hwt articulated, box body (prototype)', 'Look test: box-truck body stretched to 53 ft.', 'Truck',
                round(amass), 90000, 0, dict(paint, Drivetrain='RWD', Transmission='Automatic')))

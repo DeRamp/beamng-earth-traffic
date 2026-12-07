@@ -1749,8 +1749,9 @@ def semi_bench_phase(kind, n, phase_s=SEMI_PHASE_S, name=None):
     name = name or f'{kind}_{n}'
     steps = [_sb('benchSpawn', timeout=120, save=f'spawn_{name}', kind=kind, n=n),
              _sb_poll('ready', max_s=40, save=f'ready_{name}')]
-    if n > 0:
-        steps.append(_sb('drive', speed=22.2))
+    # N = 0 too (contrarian bench-ab 2, 2026-12-07 day): the virtual convoy moves the chase camera along the same road,
+    # instead of a fixed camera for the empty phases and a moving one for the rest
+    steps.append(_sb('drive', speed=22.2))
     return steps + [{'sleep': SEMI_SETTLE_S},
                     _sb('phaseStart', name=name, kind=kind, n=n),
                     {'sleep': phase_s},
@@ -1860,14 +1861,14 @@ def _sbp(fn, save=None, timeout=60, **kw):
     return step
 
 
-def _dyn(kind, test):
-    return [_sbp('dynSetup', timeout=120, save=f'dyn_spawn_{kind}_{test}', kind=kind, test=test),
+def _dyn(kind, test, tag=''):
+    return [_sbp('dynSetup', timeout=120, save=f'dyn_spawn_{kind}_{test}{tag}', kind=kind, test=test),
             _sb_poll('ready', max_s=40),
             {'sleep': 6},
-            _sbp('dynSettle', save=f'dyn_settle_{kind}_{test}'),
+            _sbp('dynSettle', save=f'dyn_settle_{kind}_{test}{tag}'),
             _sbp('dynStart'),
-            _sb_poll('dynStatus', every=2, max_s=300, save=f'dyn_status_{kind}_{test}'),
-            _sbp('dynEnd', save=f'dyn_{kind}_{test}')]
+            _sb_poll('dynStatus', every=2, max_s=300, save=f'dyn_status_{kind}_{test}{tag}'),
+            _sbp('dynEnd', save=f'dyn_{kind}_{test}{tag}')]
 
 
 # SEMI_START's setup fails right after a fresh launch ('no one-way road long enough': the navgraph is not complete
@@ -1883,11 +1884,15 @@ SEMI_PROTO_START = SEMI_START[:-1] + [
 ]
 
 
-def _proto_dyn_steps(kinds=SEMI_PROTO_DYN_KINDS, tests=('lane', 'brake', 'jump')):
-    steps = list(SEMI_PROTO_START)
-    for kind in kinds:
-        for test in tests:
-            steps += _dyn(kind, test)
+def _proto_dyn_steps(kinds=SEMI_PROTO_DYN_KINDS, tests=('lane', 'brake', 'jump'), reps=1, pre=()):
+    # reps > 1: the kinds again in reverse order each time (ABBA: lpair art pair pair art lpair), saves tagged _r<k>
+    # (contrarian brake 7: one run per rig was inside run-to-run noise)
+    steps = list(SEMI_PROTO_START) + list(pre)
+    for r in range(reps):
+        order = list(kinds) if r % 2 == 0 else list(reversed(kinds))
+        for kind in order:
+            for test in tests:
+                steps += _dyn(kind, test, f'_r{r + 1}' if reps > 1 else '')
     return steps + [_sb('clearAll')]
 
 
@@ -1900,11 +1905,18 @@ def _proto_crash(kind, mode):
             _sbp('crashEnd', save=f'crash_{kind}_{mode}')]
 
 
-def _proto_bench_steps(kinds=SEMI_PROTO_KINDS):
-    steps = SEMI_PROTO_START + semi_bench_phase('car', 0, name='empty_a')
+def _proto_bench_steps(kinds=SEMI_PROTO_KINDS, abba=False, pre=()):
+    # abba (contrarian bench-ab 1, 2026-12-07 day): a second pass, N and kinds both reversed (phase names _b), with an
+    # empty phase between, so a linear drift over the launch adds the same to every kind's slope
+    steps = SEMI_PROTO_START + list(pre) + semi_bench_phase('car', 0, name='empty_a')
     for n in SEMI_NS:
         for kind in kinds:
             steps += semi_bench_phase(kind, n)
+    if abba:
+        steps += semi_bench_phase('car', 0, name='empty_m')
+        for n in reversed(SEMI_NS):
+            for kind in reversed(kinds):
+                steps += semi_bench_phase(kind, n, name=f'{kind}_{n}_b')
     return steps + semi_bench_phase('car', 0, name='empty_b') + [_sb('clearAll')]
 
 
@@ -1912,7 +1924,7 @@ def _proto_bench_steps(kinds=SEMI_PROTO_KINDS):
 SUITES['semi-proto-dyn'] = {'no_mod': True, 'steps': _proto_dyn_steps()}
 # the full-brake test only (brake fixes, 2026-12-07 step 4)
 # (the ABS on / off kinds and the torque sweep that ran with it on 2026-12-07 are recorded in gen.py, BRAKE_SWEEP)
-SUITES['semi-proto-brake'] = {'no_mod': True, 'steps': _proto_dyn_steps(tests=('brake',))}
+SUITES['semi-proto-brake'] = {'no_mod': True, 'steps': _proto_dyn_steps(tests=('brake',), reps=2)}
 # (a front damper sweep, kinds j1 / j2, ran once on 2026-12-07 and was removed: see gen.py)
 # a pessima at 100 km/h into the parked prototype, rear (box) and front (cab)
 SUITES['semi-proto-crash'] = {'no_mod': True, 'steps': SEMI_PROTO_START + _proto_crash('pair', 'rear')
@@ -1924,21 +1936,146 @@ SUITES['semi-proto-bench'] = {'no_mod': True, 'steps': _proto_bench_steps()}
 # render A/B: the prototype with the hidden meshes dropped (lpair, art) against the same with every mesh (F) and with
 # the body shell only (B, a floor: how much render cost no mesh cut can remove), and the box-body look test (artv)
 SUITES['semi-proto-bench-ab'] = {'no_mod': True, 'steps': _proto_bench_steps(('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB',
-                                                                                      'artv'))}
+                                                                                      'artv'), abba=True)}
 
 
-# look: one parked light pair and one articulated unit, 3 views each from ~15 m at a car driver's eye height, UI hidden
-# (screenshots in <TEST user folder>/screenshots/hwt_semi/); the stock pair as the reference
-def _proto_shots(kinds=('lpair', 'art', 'artv', 'pair'), views=('rear', 'front', 'side'), start=True):
-    steps = list(SEMI_PROTO_START) if start else []
-    for kind, ln in ((k, 21) for k in kinds):
-        steps += [_sbp('staticSpawn', timeout=120, save=f'shot_spawn_{kind}', kind=kind, n=1),
-                  _sb_poll('ready', max_s=40), _sbp('parkAll'), {'sleep': 5}]
-        for view in views:
-            steps += [_sbp('shotCam', save=f'shotcam_{kind}_{view}', view=view, len=ln), {'sleep': 3},
-                      _sbp('shot', save=f'shot_{kind}_{view}', name=f'{kind}_{view}'), {'sleep': 2}]
-    return steps + [_sb('clearAll')]
+# look: one parked rig per kind in the rightmost lane, views from tools/harness/semi_bench.lua SB.shotCam (framed on the
+# rig's own ends, eye height 1.3 m over the ground, line of sight checked), UI hidden; the stock pair as the reference.
+# Shots are named <run key>_<kind>_<view>[_BAD|_UNCOUPLED] in <TEST user folder>/screenshots/hwt_semi/; each is waited
+# for. Contrarian shots findings 1-9 (2026-12-07 day).
+SHOT_VIEWS = ('rear0', 'rearclose', 'rear34l', 'rear34r', 'side', 'front')
+
+
+def _assets_chunk():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'semi_proto', 'semiassets.lua'),
+               encoding='utf-8').read()
+    return {'do': 'lua', 'code': "rawset(_G, '__semiAssets', (function()\n" + src + "\nend)())\n"
+                                  "return { loaded = __semiAssets ~= nil, version = __semiAssets and __semiAssets.VERSION }",
+            'timeout': 30, 'save': 'assets_loaded'}
+
+
+# the dry van meshes copied (idempotent: a no-op when already there); for the suites that spawn artdv
+# (want 'uptodate': recorded as ok = false when it had to copy, i.e. the files from an earlier launch were not there)
+ASSETS_PRE = [_assets_chunk(), _sbp('assets', save='assets_install', op='install', want='uptodate', timeout=60)]
+
+
+def _proto_shots(kinds=('lpair', 'art', 'artv', 'artdv', 'pair'), views=SHOT_VIEWS, start=True, lit=True):
+    steps = (list(SEMI_PROTO_START) + ASSETS_PRE) if start else []
+    for kind in kinds:
+        steps += [_sbp('staticSpawn', timeout=120, save=f'shot_spawn_{kind}', kind=kind, n=1, lane=1),
+                  _sb_poll('ready', max_s=40, save=f'shot_ready_{kind}'), _sbp('parkAll'), {'sleep': 5}]
+        for view in views + (('rearlit',) if lit else ()):
+            if view == 'rearlit':
+                steps += [_sbp('shotLights', on=True), {'sleep': 1}]
+            steps += [_sbp('shotCam', save=f'shotcam_{kind}_{view}', view=view), {'sleep': 3},
+                      _sbp('shot', save=f'shot_{kind}_{view}', name=f'{kind}_{view}'),
+                      _sb_poll('shotCheck', max_s=15, save=f'shotfile_{kind}_{view}', name=f'{kind}_{view}')]
+            if view == 'rearlit':
+                steps += [_sbp('shotLights', on=False)]
+    return steps + [_sb('clearAll'), _sbp('uiShow')]
 
 
 SUITES['semi-proto-shots'] = {'no_mod': True, 'steps': _proto_shots()}
 
+# ------------------------------------------------------------------ 2026-12-07 day (offline round; see semi-companion
+# overnight-2026-12-07.md Step 5)
+# (1) does a file written at runtime into the user folder's vehicles/us_semi/ reach a us_semi vehicle? A stock pair
+# first (us_semi's folders loaded and cached, as in a real session), then the dry van articulated unit spawned
+# BEFORE the copy (negative control: its hwt_dryvan_* meshes must be reported missing in the log), the copy, the same
+# spawn again (must report none), a second install (must not copy again), shots, cleanup (files gone).
+def _assets_spawn(tag, shot=True):
+    # meshes found = verify.tractor.flexLoaded / hwtMeshNotLoaded (vdata flexbodies[].meshLoaded, set by the game);
+    # the log after the mark for flexmesh / Collada / material errors naming our files (contrarian assets 2, 5)
+    steps = [_sbp('logMark'),
+             _sbp('staticSpawn', timeout=120, save=f'assets_spawn_{tag}', kind='artdv', n=1, lane=1),
+             _sb_poll('ready', max_s=40), _sbp('parkAll'), {'sleep': 6},
+             _sbp('logScan', save=f'assets_log_{tag}', pat='hwt_dryvan,unable to create flexmesh,Collada', tag=tag)]
+    if shot:
+        steps += [_sbp('shotCam', view='rear34l'), {'sleep': 3},
+                  _sbp('shot', save=f'assets_shot_{tag}', name=f'artdv_{tag}_rear34l'),
+                  _sb_poll('shotCheck', max_s=15, name=f'artdv_{tag}_rear34l')]
+    return steps
+
+
+# us_semi's folders loaded first by a us_semi-only rig (contrarian assets 1: the stock pair would load the stock
+# dryvan material and could hide a broken material rename)
+ASSETS_PREWARM = [_sbp('staticSpawn', timeout=120, save='assets_prewarm', kind='art', n=1, lane=1),
+                  _sb_poll('ready', max_s=40), {'sleep': 3}, _sb('clearAll')]
+# end of the last launch that uses the copy: cleanup (files gone, .cdae too), then artdv once more (what a session
+# keeps after cleanup: the shape / material stay loaded until a restart)
+ASSETS_END = [_sbp('assets', save='assets_cleanup', op='cleanup')] + _assets_spawn('after_cleanup', shot=False)     + [_sb('clearAll'), _sbp('uiShow')]
+
+# Launch 1: clean start, prewarm, artdv before the copy (meshes not loaded: the negative control), install (must copy;
+# step fails otherwise), install again (must not copy), artdv after (meshes loaded). The files stay for launch 2
+# (semi-proto-dv: its first install must say 'up to date' and artdv must load the meshes from the start: the copy
+# seen across a restart), which ends with ASSETS_END.
+SUITES['semi-proto-assets'] = {'no_mod': True, 'steps': SEMI_PROTO_START + [
+    _assets_chunk(),
+    _sbp('assets', save='assets_clean0', op='cleanup')]
+    + ASSETS_PREWARM + _assets_spawn('before') + [_sb('clearAll'),
+    _sb('assets', save='assets_install1', op='install', want='copied', timeout=60, check=True),
+    _sbp('assets', save='assets_install2', op='install', want='uptodate', timeout=60)]
+    + _assets_spawn('after') + [_sb('clearAll'), _sbp('uiShow')]}
+
+SUITES['semi-proto-assets-end'] = {'no_mod': True, 'steps': SEMI_PROTO_START + [_assets_chunk()] + ASSETS_END}
+
+# (2) the dry van and box-truck articulated units (with the rear lamps moved and the underride bar) driven, crashed
+# and benched against the container unit and the stock pair, one launch
+SUITES['semi-proto-dv'] = {'no_mod': True, 'steps': _proto_dyn_steps(kinds=('artdv', 'artv', 'art', 'pair'),
+                                                                     pre=ASSETS_PRE)[:-1]
+                           + _proto_crash('artdv', 'rear') + _proto_crash('artdv', 'front')
+                           + _proto_crash('artv', 'rear') + [_sb('clearAll')]}
+SUITES['semi-proto-bench-dv'] = {'no_mod': True, 'steps': _proto_bench_steps(('pair', 'art', 'artv', 'artdv'), abba=True,
+                                                                             pre=ASSETS_PRE)}
+# (4) light pair stop shake / jump pitch: lpair2 (brakeSpring 150, rear damper 25000) against lpair and the stock
+# pair, two interleaved repeats of the brake and the jump
+SUITES['semi-proto-shake'] = {'no_mod': True, 'steps': _proto_dyn_steps(kinds=('lpair2', 'lpair', 'pair'),
+                                                                        tests=('brake', 'jump'), reps=2)}
+
+
+# (render CPU) where the 0.15-0.19 ms render CPU per rig goes: 5 parked rigs in view of a fixed camera, the same
+# toggles for each kind (art, artB = shell only, stock pair): visible paused, hidden (setHidden), shadows off, physics
+# running (flexbodies skinned every frame), and from a near camera (25-30 m, as the driving chase camera) paused and
+# running; art also all-meshes alpha 0 (last, then respawned). A warm-up phase first, art visible again at the end of
+# its block (drift), empty with and without shadows at the start and the end. Contrarian render 1-8, 12-13 (2026-12-07
+# day); not done: N = 1 / 3 slope (10), occlusion test (11).
+def _render_phase(kind, tag, toggles=None, paused=True, spawn=True, cam=None):
+    steps = []
+    if spawn:
+        steps += [_sbp('staticSpawn', timeout=120, save=f'r_spawn_{tag}', kind=kind, n=5),
+                  _sb_poll('ready', max_s=40, save=f'r_ready_{tag}'), _sbp('parkAll'), {'sleep': 6}]
+    steps += [_sbp('camAt', which=cam or 'static'), _sbp('pause', on=paused), {'sleep': 2}]
+    if toggles:
+        steps += [_sbp('toggle', save=f'r_toggle_{tag}', **toggles), {'sleep': 2}]
+    steps += [_sbp('phaseStart', name=f'r_{tag}', kind=kind, n=0 if kind == 'none' else 5),
+              {'sleep': max(20, SEMI_PHASE_S * 2 // 3)},
+              _sbp('phaseEnd', save=f'r_{tag}')]
+    if toggles:
+        undo = {k: (True if k == 'shadows' else (False if k == 'hidden' else 1)) for k in toggles}
+        steps += [_sbp('toggle', save=f'r_untoggle_{tag}', **undo)]
+    return steps
+
+
+def _render_kind(kind, alpha=False):
+    st = (_render_phase(kind, kind)
+          + _render_phase(kind, f'{kind}_hidden', {'hidden': True}, spawn=False)
+          + _render_phase(kind, f'{kind}_noshadow', {'shadows': False}, spawn=False)
+          + _render_phase(kind, f'{kind}_run', paused=False, spawn=False)
+          + _render_phase(kind, f'{kind}_near', spawn=False, cam='static_near')
+          + _render_phase(kind, f'{kind}_near_run', paused=False, spawn=False, cam='static_near')
+          + _render_phase(kind, f'{kind}_b', spawn=False))
+    if alpha:
+        st += _render_phase(kind, f'{kind}_alpha0', {'alpha': 0}, spawn=False)
+    return st
+
+
+SUITES['semi-proto-render'] = {'no_mod': True, 'steps': SEMI_PROTO_START
+    + _render_phase('art', 'warmup')
+    + _render_phase('none', 'empty_a')
+    + _render_phase('none', 'empty_noshadow_a', {'shadows': False}, spawn=False)
+    + _render_phase('none', 'empty_near_a', spawn=False, cam='static_near')
+    + _render_kind('art', alpha=True) + _render_kind('artB') + _render_kind('pair')
+    + _render_phase('none', 'empty_b')
+    + _render_phase('none', 'empty_noshadow_b', {'shadows': False}, spawn=False)
+    + _render_phase('none', 'empty_near_b', spawn=False, cam='static_near')
+    + [_sbp('pause', on=False), _sb('clearAll'), _sbp('uiShow')]}

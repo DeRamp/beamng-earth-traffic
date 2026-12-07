@@ -11,7 +11,9 @@
         ["$hwt_slip", "range", "", "Brakes", 0.15, 0.03, 0.3, "ABS slip target", "absSlipRatioTarget", {"stepDis": 0.01}],
         ["$hwt_bf", "range", "Nm", "Brakes", 10000, 2000, 20000, "Front brake", "per wheel", {"stepDis": 500}],
         ["$hwt_br", "range", "Nm", "Brakes", 6500, 2000, 20000, "Drive axle brake", "per wheel", {"stepDis": 500}],
-        ["$hwt_fdamp", "range", "Ns/m", "Suspension", 9000, 3000, 40000, "Front damper", "per side", {"stepDis": 500}]
+        ["$hwt_fdamp", "range", "Ns/m", "Suspension", 9000, 3000, 40000, "Front damper", "per side", {"stepDis": 500}],
+        ["$hwt_bspring", "range", "", "Brakes", 10, 5, 300, "Brake hold stiffness", "brakeSpring factor", {"stepDis": 5}],
+        ["$hwt_rdamp", "range", "Ns/m", "Suspension", 15000, 5000, 60000, "Rear damper", "per side", {"stepDis": 500}]
     ],
     "powertrain": [
         ["type", "name", "inputName", "inputIndex"],
@@ -98,6 +100,7 @@
         {"absSlipRatioTarget": "$hwt_slip"},
         {"treadCoef": 1.0},
         {"softnessCoef": 0.6},
+        {"brakeSpring": "$hwt_bspring"},
         {"radius": 0.52},
         {"hubRadius": 0.52},
         {"hubWidth": 0.255},
@@ -1098,7 +1101,7 @@
         ["rwh1r", "rwh2r"],
         ["rwh2l", "rwh2r"],
         {"beamDeform": "FLT_MAX", "beamStrength": "FLT_MAX"},
-        {"beamSpring": 700000, "beamDamp": 15000},
+        {"beamSpring": 700000, "beamDamp": "$hwt_rdamp"},
         ["ra3r", "hrsr", {"precompressionRange": 0.0347}],
         ["ra3l", "hrsl", {"precompressionRange": 0.0347}],
         {"beamType": "|BOUNDED", "beamLongBound": 1, "beamShortBound": 1},
