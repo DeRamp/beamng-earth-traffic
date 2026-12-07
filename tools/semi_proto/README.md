@@ -1,0 +1,124 @@
+# hwt semi prototype (light traffic semi; in-game tested 2026-12-07)
+
+Light-weight semi tractor, 53 ft trailer and a one-body tractor+trailer, built to measure how much physics cost the stock semi pair can lose before it stops behaving. First in-game runs 2026-12-07 (harness suites `semi-proto-dyn`, `semi-proto-crash`, `semi-proto-bench`); results in `semi-companion/overnight-2026-12-07.md`, Step 3.
+
+## Files
+
+Mod folder (unzipped layout): `hwt_semi_proto/`
+
+| File | What |
+|---|---|
+| `vehicles/us_semi/hwt_semi_light.jbeam` | part `hwt_light_body`: the whole tractor in one part |
+| `vehicles/us_semi/hwt_light.pc`, `info_hwt_light.json` | config `hwt_light` (Type Truck, Population 500) |
+| `vehicles/dryvan/hwt_trailer_light.jbeam` | part `hwt_light53_body`: the whole 53 ft van in one part |
+| `vehicles/dryvan/hwt_light53.pc`, `info_hwt_light53.json` | config `hwt_light53` (Type Trailer, Population 500) |
+| `vehicles/us_semi/hwt_articulated.jbeam` | part `hwt_art_body`: tractor and box as one vehicle |
+| `vehicles/us_semi/hwt_articulated.pc`, `info_hwt_articulated.json` | config `hwt_articulated` (Type Truck, Population 500) |
+
+Build tools (not part of the mod): `build/gen.py` writes every file above; `build/validate.py` checks them. Edit `gen.py` and re-run it; do not hand-edit the generated files.
+
+```
+cd tools/semi_proto/build
+python gen.py
+python -X utf8 validate.py
+```
+
+No stock file is replaced. All part names start with `hwt_`. The root parts use their own slot types (`hwt_main`, `hwt_trailer_main`, `hwt_art_main`), not `main`, so they can never become the default part of the stock us_semi or dryvan; the .pc files name them with `mainPartName`.
+
+## Counts (jbeam rows, as `tools/jbcount.py` counts them)
+
+| Config | Nodes | Beams | Triangles | Flexbodies | Mass |
+|---|---|---|---|---|---|
+| stock `us_semi/t82_base` | 841 | 5231 | 940 | 202 | 7236 kg |
+| `hwt_light` | 144 | 802 | 73 | 132 | 7200 kg |
+| stock `dryvan/53ft` | 434 | 2519 | 512 | | 6565 kg |
+| `hwt_light53` | 124 | 712 | 110 | 90 | 6500 kg (+ `$hwt_cargo`) |
+| `hwt_articulated` | 258 | 1511 | 183 | 199 | 13337 kg |
+
+Wheels add generated hub nodes on top: tractor 88 (front 2 x 20, rear 2 x 24), trailer 96 (4 x 24). There are no tyre nodes at all (hub-only wheels).
+
+Tractor + trailer pair: 268 rows / 1514 beams against 1275 / 7750 stock, about 5x fewer.
+
+## Design
+
+Tractor (`hwt_light`, t82_base look, conventional day cab, 4x2):
+- One frame + cab + hood cage. Frame: 9 stations of 4 nodes (y -1.90 to 4.18), 0.6 to 1.1 m apart. Cab: 21 nodes. Hood and fenders: 21 nodes. Structure beams are `beamStrength FLT_MAX` with normal `beamDeform`, so it bends but never breaks. Only the front bumper (6 nodes) is bolted on with breakable beams (`breakGroup hwt_bumper`).
+- `selfCollision` off everywhere. Engine and gearbox mass sits on the first 3 frame stations (+100 kg per node), tanks on station 4. Frame node weight is solved so the total is 7200 kg.
+- Front: solid beam axle with kingpins, knuckles that turn about the kingpin pair, a rigid tie rod and one steering hydro from an anchor on the axle to the left arm (factor 0.08, about 30 degrees). Located by 2 lower links, 2 upper links and a panhard rod. Spring 300 kN/m per side with preload from the computed static load, damper 9 kNs/m, bump stops.
+- Rear: solid drive axle, triangulated 4-link (2 lower links, V upper link), spring 700 kN/m per side preloaded for a coupled empty van (2700 kg on the kingpin), damper 15 kNs/m.
+- Wheels: hub-as-tyre pressure wheels, no tyre nodes. Front 10 rays, radius 0.52, width 0.255. Rear duals merged into one 0.585 m wide wheel per side, 12 rays.
+- Powertrain: us_semi I6 torque curve times a turbo_260 boost ramp (x1.1 at 750 rpm to x1.45 from 1250 rpm; first build x1.22 flat topped out at 91 km/h), no turbo simulation, thermals off, torque converter, 5-speed automatic (stock ratios), open rear diff 4.17. Brakes: fixed torque, front 7500 Nm (10000 locked the light nose and shook the cab), rear 7500 Nm per wheel, no thermals, no ABS. Controllers: `vehicleController` and `couplings/fifthwheel` only.
+- Fifth wheel: the stock node set (stand `fws1..5`, plate `fw1..3`, `fw13`, guide `ifwk1/2`, pin `fwk1/fwk2`, `fwRig1`, tilt-lock jaws `fwL1/fwL3`), stock beam values, the stock plate triangles, the `fw_axis` rail with `fwk2` as slide node. `fwk2`: `couplerTag fifthwheel_v2`, lock on, strength 1e7, radius 0.1. Coupler nodes are heavy (fwk1 50 kg, fwk2 60 kg).
+- Meshes: stock us_semi long-nose day cab, hood, grille, headlights, signals, doors, glass, mirrors, wipers, exhaust stack, frame, engine block, gearbox, radiator, fuel and air tanks, axles, leaf springs, wheels, fifth wheel, tail lights, plates. Left out: interior, dash, seats, occupants, beacons, steps, mudflaps, engine pipes. Lights glow through the stock glowMap materials; there are no light-emitter bulbs.
+
+Trailer (`hwt_light53`, stock dryvan 53 ft look):
+- Box cage on the 9 stock floor stations: floor 5 nodes per station, walls 4, roof 1 (90 nodes), plus kingpin 3, kingpin plate 7, bogie 20, landing gear 4. All structure `FLT_MAX`.
+- Kingpin and kingpin plate copied from stock positions: `kingp3` has tag `fifthwheel_v2`, `importElectrics` for the lights and `importInputs` brake and parkingbrake; `kingp3` slides on the `kingp1-kingp2` rail and the plate nodes on their rail, as in stock. Kingpin node 60 kg.
+- Tandem bogie: two solid axles at the stock positions, each on a trailing arm (lower link + V upper link to two link mounts), spring 400 kN/m per side preloaded for the empty van, damper 8 kNs/m, bump stops.
+- Wheels: one 0.6 m wide hub wheel per side per axle (stock duals merged), 12 rays, radius 0.525. Brakes: fixed 4500 Nm per wheel, parking 4000 Nm, no air brakes, no ABS.
+- Cargo: config variable `$hwt_cargo` (kg, 0 to 20000) spread over the 27 floor top nodes.
+- Landing gear legs are fixed in a raised position (no actuator). Coupled clearance about 0.25 m.
+- Meshes: stock dryvan floor, walls, roof, front, rear frame, doors, guard, bogie rail; common bogie, wheel, tyre and landing-gear meshes; stock tail, marker and side lamps with the stock glowMap overrides.
+
+Articulated (`hwt_articulated`):
+- The tractor above plus the trailer cage in ONE jbeam. The box is beamed straight to the fifth-wheel pin nodes `fwk1` and `fwk2`, the way the stock trailer kingpin nodes are beamed to its floor. Two shared nodes on a vertical line make a hinge: yaw is free, roll is held. Pitch comes from the fifth-wheel plate, which still rocks on the `fws4` axis; its rocking limiters are set wider than stock (0.30 / 0.75 instead of 0.57 / 0.95) so the box can pitch over ramps. No coupler, no fifthwheel controller.
+- I found no stock articulated vehicle to copy; this hinge is my own design.
+- The dryvan meshes are not visible from `vehicles/us_semi`, so the box uses `vehicles/common` meshes only: `shipping_container_simple_40ft` scaled 1.325 in length (= 53 ft, 2.44 m wide, 2.59 m high) on the cage, the common bogie, wheels, tyres and landing gear, and common halogen tail lamps. The cage is sized to the container (half width 1.22, roof 3.83 m). There is no chassis rail mesh under the container.
+
+## In-game fixes (2026-12-07)
+
+- Trailer: kingpin plate underside triangles (`hwt_dv_kingpin_plate`, kp1l-kp1r-kp3r-kp3l, facing down). Without them nothing held the trailer's nose up: the kingpin sank 0.30 m below the fifth wheel and never latched.
+- Tractor: torque boost ramp (above), front brake 7500 Nm (above).
+
+## Running the in-game suites
+
+```
+python tools/semi_proto/install_test.py           # zip into the TEST folder's mods (refuses while BeamNG runs)
+python tools/harness/run.py --suite semi-proto-dyn,semi-proto-crash,semi-proto-bench --asked --baseline none
+python tools/semi_proto/install_test.py --remove  # take it out again
+python tools/semi_proto/proto_report.py runs/<run>
+```
+
+`build/jbcount.py` is a copy of `semi-companion/tools/jbcount.py` (validate.py needs it).
+
+## Validation done (offline only)
+
+- Every .jbeam parses as strict JSON and with `jbcount.loose_json`; every .pc and info file parses.
+- Node names unique; every beam, triangle, hydro, rail, slide node, wheel node, ref node and powertrain break beam points at an existing node or named beam.
+- Every flexbody group has nodes (or is a wheel hub group); every flexbody mesh name exists in a .dae under `vehicles/<model>/` or `vehicles/common/`.
+- Per-node stiffness bound sqrt(sum of beam springs / node mass) is at most about 3400 rad/s (the stock fifth-wheel nodes with stock values); everything else is lower. The 2000 Hz step tolerates up to about 4000.
+- `jbcount` resolves all three configs with no missing parts.
+
+## Not tested (needs the game)
+
+- Whether it spawns, sits level and holds together at all.
+- Steering direction. If the wheels turn the wrong way, flip the sign of `factor` on the one hydro row (`fsa` to `fa6l`).
+- Static ride height: spring preloads are computed from node masses, not measured.
+- Hub-only wheel grip, rolling and wear at 100 km/h on 10 and 12 rays.
+- Whether the AI drives it smoothly (shift points, brake modulation without ABS).
+- Coupling: tractor `fwk2` latching on trailer `kingp3`, lights and brakes reaching the trailer, plate contact holding the trailer level.
+- Whether the flexbodies line up with the coarse nodes (positions are copied from the stock configs, but each mesh now binds to far fewer nodes, so heavy crashes may stretch meshes oddly).
+- The articulated hinge, the container mesh scale, its position and its default skin.
+
+## In-game test list
+
+Run each for `hwt_light` + `hwt_light53` coupled, and for `hwt_articulated`. Compare against stock `t82_base` + `dryvan 53ft` in the same spots.
+
+1. Spawn: no explosion, no jitter, sits level on the wheels, meshes in place, lights work (low, high, signals, brake, reverse).
+2. AI drive at 100 km/h on a straight highway for 2 minutes: holds speed, shifts up through 5 gears, no wobble.
+3. Hard brake from 100 km/h: stops straight, no jackknife, no wheel lock that does not release.
+4. Lane change at 80 to 100 km/h: no trailer sway that grows.
+5. 60 m ramp at speed: lands without the trailer leaving the fifth wheel or the hinge folding.
+6. Crash a car into it at 100 km/h (side of the box and the cab): deforms, does not explode, does not fall apart.
+7. Coupling holds: drive, brake and turn for 5 minutes without the trailer coming off (`hwt_light` + `hwt_light53`).
+8. Physics cost: frame time and physics load with 4, 8 and 12 units against the same number of stock pairs.
+
+## Known risks
+
+- AI is not trailer-aware: it plans for the tractor only (the articulated unit counts as one long vehicle and may cut corners with the box).
+- Traffic respawn and `hasTrailer` logic were not touched; a respawned tractor may lose its trailer.
+- A lone `hwt_light53` has no brake input and no actuated legs; it rests on the fixed legs and may roll unless the parking brake input is set.
+- No ABS, fixed brake torques: rear lock-up on an empty solo tractor is possible (rear axle load is low).
+- Tilt locks and slider-latch controllers are left out (the stock default state is unlocked too). The trailer is held by the kingpin coupler alone.
+- The cab has no interior; the windows show an empty cab.
+- Population 500 on all three configs: traffic may pick them once the mod is active. The tractor and articulated unit are Type `Truck`, not `PropTraffic`; change the info files once they pass the tests.

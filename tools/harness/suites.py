@@ -1839,3 +1839,82 @@ SUITES['semi-spike'] = {'no_mod': True, 'steps': SEMI_START + [
     {'sleep': 2},
     _sb('orphanCheck', save='orphans'),
 ]}
+
+# ------------------------------------------------------------------ light semi prototype (tools/semi_proto)
+# The prototype mod (tools/semi_proto/hwt_semi_proto, zipped and put into the TEST folder's mods by
+# tools/semi_proto/install_test.py before the launch, removed after) against the stock pair in the same launch:
+# 'pair' stock t82_base + dryvan 53ft, 'lpair' hwt_light + hwt_light53 coupled, 'art' hwt_articulated (one vehicle).
+# Every call goes through pcall: one failing rig does not end the launch (its record says why).
+SEMI_PROTO_KINDS = ('pair', 'lpair', 'art')
+# driving tests: the prototypes first (they are what is being fixed), the stock reference last
+SEMI_PROTO_DYN_KINDS = ('lpair', 'art', 'pair')
+
+
+def _sbp(fn, save=None, timeout=60, **kw):
+    args = '{' + ', '.join(f'{k} = {_lua_val(v)}' for k, v in kw.items()) + '}'
+    code = (f'local ok, r = pcall(__semiBench.{fn}, {args}) '
+            "if not ok then r = { ok = false, err = tostring(r) } end return r")
+    step = {'do': 'lua', 'code': code, 'timeout': timeout}
+    if save:
+        step['save'] = save
+    return step
+
+
+def _dyn(kind, test):
+    return [_sbp('dynSetup', timeout=120, save=f'dyn_spawn_{kind}_{test}', kind=kind, test=test),
+            _sb_poll('ready', max_s=40),
+            {'sleep': 6},
+            _sbp('dynSettle', save=f'dyn_settle_{kind}_{test}'),
+            _sbp('dynStart'),
+            _sb_poll('dynStatus', every=2, max_s=300, save=f'dyn_status_{kind}_{test}'),
+            _sbp('dynEnd', save=f'dyn_{kind}_{test}')]
+
+
+# SEMI_START's setup fails right after a fresh launch ('no one-way road long enough': the navgraph is not complete
+# yet, 2026-12-07 01:22): the proto suites retry it for up to 2 minutes instead
+SEMI_PROTO_START = SEMI_START[:-1] + [
+    # the longest route it can get (the driving tests need ~1.5 km run-up + a straight + 400 m after the event; at
+    # 3200 m the only 450 m straight on WCUSA's fastest road was its last 150 m, run 2026-12-07 01:49)
+    {'poll': "local r for _, L in ipairs({ 9000, 7000, 5500, 4500, 3200 }) do "
+             "local ok, x = pcall(__semiBench.setup, { seed = 4242, minLen = L }) "
+             "if not ok then x = { ok = false, err = tostring(x) } end r = x r.minLen = L if r.ok then break end end "
+             "r.done = r.ok == true return r", 'every': 5, 'max_s': 120, 'save': 'sb_setup'},
+    _sbp('straights', save='straights'),
+]
+
+
+def _proto_dyn_steps(kinds=SEMI_PROTO_DYN_KINDS, tests=('lane', 'brake', 'jump')):
+    steps = list(SEMI_PROTO_START)
+    for kind in kinds:
+        for test in tests:
+            steps += _dyn(kind, test)
+    return steps + [_sb('clearAll')]
+
+
+def _proto_crash(kind, mode):
+    return [_sbp('crashSetup', timeout=120, save=f'crash_setup_{kind}_{mode}', mode=mode, kind=kind),
+            _sb_poll('ready', max_s=40),
+            {'sleep': 4},
+            _sbp('crashLaunch', kmh=100),
+            {'sleep': 10},
+            _sbp('crashEnd', save=f'crash_{kind}_{mode}')]
+
+
+def _proto_bench_steps():
+    steps = SEMI_PROTO_START + semi_bench_phase('car', 0, name='empty_a')
+    for n in SEMI_NS:
+        for kind in SEMI_PROTO_KINDS:
+            steps += semi_bench_phase(kind, n)
+    return steps + semi_bench_phase('car', 0, name='empty_b') + [_sb('clearAll')]
+
+
+# driving: per rig, AI to 100 km/h, 15 s hold, then a lane change / full brake / jump (+6 m/s vertical) on a straight
+SUITES['semi-proto-dyn'] = {'no_mod': True, 'steps': _proto_dyn_steps()}
+# a pessima at 100 km/h into the parked prototype, rear (box) and front (cab)
+SUITES['semi-proto-crash'] = {'no_mod': True, 'steps': SEMI_PROTO_START + _proto_crash('pair', 'rear')
+                              + _proto_crash('pair', 'front') + _proto_crash('lpair', 'rear')
+                              + _proto_crash('lpair', 'front') + _proto_crash('art', 'rear')
+                              + _proto_crash('art', 'front') + [_sb('clearAll')]}
+# frame cost, N = 2 / 4 / 6 of stock pair, light pair, articulated, as semi-bench (same route, camera, phases)
+SUITES['semi-proto-bench'] = {'no_mod': True, 'steps': _proto_bench_steps()}
+

@@ -35,6 +35,11 @@ SB.MODELS = {
   bobtail = { model = 'us_semi', config = 'vehicles/us_semi/t82_base.pc' },
   van = { model = 'simple_traffic', config = 'vehicles/simple_traffic/van_cargobox.pc' },
   car = { model = 'simple_traffic', config = 'vehicles/simple_traffic/pessima_standard.pc' },
+  -- the light prototype (tools/semi_proto, installed as a test mod by the semi-proto suites only)
+  lpair = { model = 'us_semi', config = 'vehicles/us_semi/hwt_light.pc',
+            trailer = { model = 'dryvan', config = 'vehicles/dryvan/hwt_light53.pc' } },
+  lbob = { model = 'us_semi', config = 'vehicles/us_semi/hwt_light.pc' },
+  art = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated.pc' },
 }
 
 -- ------------------------------------------------------------------ output
@@ -289,11 +294,14 @@ function SB.pose(s, lat, r)
   return p, dir, i, rad
 end
 
--- projection of p onto the route polyline: arc length s, signed lateral offset (right +), half width there
-function SB.project(p, r)
+-- projection of p onto the route polyline: arc length s, signed lateral offset (right +), half width there.
+-- sNear: only the segments from sNear - 150 to sNear + 400 (a long route can pass its own other carriageway: run
+-- 2026-12-07 02:45, the 9 km route's nearest point jumped 1 km ahead)
+function SB.project(p, r, sNear)
   r = r or SB.route
   local best, bs, blat, brad
   for i = 1, #r.pos - 1 do
+    if sNear and (r.s[i + 1] < sNear - 150 or r.s[i] > sNear + 400) then goto continue end
     local a, b = r.pos[i], r.pos[i + 1]
     local ab = vec3(b.x - a.x, b.y - a.y, 0)
     local L2 = math.max(1e-6, ab.x * ab.x + ab.y * ab.y)
@@ -307,7 +315,9 @@ function SB.project(p, r)
       blat = (p.x - qx) * rx + (p.y - qy) * ry
       brad = r.radius[i] + (r.radius[i + 1] - r.radius[i]) * f
     end
+    ::continue::
   end
+  if not bs and sNear then return SB.project(p, r) end
   return bs, blat, brad
 end
 
@@ -454,10 +464,94 @@ local function couplerCid(vid, wantName, tagName)
 end
 
 local function nodePos(vid, cid)
+  if not (vid and cid) then return nil end
   local o = getObjectByID(vid)
   if not (o and cid) then return nil end
   local ok, p = pcall(function() return vec3(o:getNodeAbsPosition(cid)) end)
   return ok and p or nil
+end
+
+local function cidByName(vid, name)
+  local ok, nodes = pcall(function() return core_vehicle_manager.getVehicleData(vid).vdata.nodes end)
+  if not (ok and type(nodes) == 'table') then return nil end
+  for cid, nd in pairs(nodes) do if type(nd) == 'table' and nd.name == name then return cid end end
+  return nil
+end
+
+-- what actually spawned: node count and node mass per body (a missing .pc falls back to a stock config: the light
+-- prototype has < 500 nodes per body with its hub nodes, the stock tractor > 800), and the part config field
+local function bodyInfo(id)
+  if not id then return nil end
+  local ok, vd = pcall(function() return core_vehicle_manager.getVehicleData(id).vdata end)
+  if not (ok and type(vd) == 'table' and type(vd.nodes) == 'table') then return { err = 'no vdata' } end
+  local n, m = 0, 0
+  for _, nd in pairs(vd.nodes) do
+    if type(nd) == 'table' then n = n + 1; m = m + (tonumber(nd.nodeWeight) or 0) end
+  end
+  local o = getObjectByID(id)
+  local pc
+  if o then pcall(function() pc = o:getField('partConfig', '0') end) end
+  return { nodes = n, mass = m, partConfig = type(pc) == 'string' and pc:sub(1, 120) or nil }
+end
+
+function SB.verifyRig(e)
+  local v = { tractor = bodyInfo(e.id), trailer = bodyInfo(e.trailer) }
+  if e.kind == 'lpair' or e.kind == 'lbob' or e.kind == 'art' then
+    local nt = v.tractor and v.tractor.nodes or 0
+    local nr = v.trailer and v.trailer.nodes or 0
+    if nt == 0 or nt >= 500 or (e.kind == 'lpair' and (nr == 0 or nr >= 500)) then
+      v.mismatch = true
+      e.err = e.err or ('not the prototype (nodes ' .. nt .. '/' .. nr .. ')')
+    end
+  end
+  return v
+end
+
+-- how far the body reaches behind the ref point p along heading d (m), for the crash run-up: the corners of the
+-- object's world box (node ids read from vdata gave nothing usable in runs 02:37 / 03:01, so the box it is; on a
+-- diagonal heading it overstates by up to a few metres, which only lengthens the run-up)
+function SB.rearMost(id, p, d)
+  local o = getObjectByID(id)
+  if not o then return nil end
+  local ok, box = pcall(function() return o:getWorldBox() end)
+  if not (ok and box) then return nil end
+  local mn, mx = box.minExtents, box.maxExtents
+  local best
+  for _, x in ipairs({ mn.x, mx.x }) do
+    for _, y in ipairs({ mn.y, mx.y }) do
+      local back = -((vec3(x, y, p.z) - p):dot(d))
+      if not best or back > best then best = back end
+    end
+  end
+  return best
+end
+
+-- articulated unit: the fifth-wheel pin fwk2 against the box's front floor node tflo0c (m, change from the first
+-- reading); a growing value is the hinge tearing
+function SB.hingeStretch(e)
+  if e.trailer or not e.id then return nil end
+  if not e.hinge then
+    local a, b = cidByName(e.id, 'fwk2'), cidByName(e.id, 'tflo0c')
+    if not (a and b) then e.hinge = false; return nil end
+    local pa, pb = nodePos(e.id, a), nodePos(e.id, b)
+    if not (pa and pb) then return nil end
+    e.hinge = { a = a, b = b, d0 = pa:distance(pb) }
+  end
+  if e.hinge == false then return nil end
+  local pa, pb = nodePos(e.id, e.hinge.a), nodePos(e.id, e.hinge.b)
+  if not (pa and pb) then return nil end
+  return pa:distance(pb) - e.hinge.d0
+end
+
+-- kingpin minus fifth wheel in the tractor's frame: { forward, right, up } (m), to see why a pair does not latch
+function SB.hitchVec(e)
+  local a, b = nodePos(e.id, e.fw), nodePos(e.trailer, e.kp)
+  local o = getObjectByID(e.id)
+  if not (a and b and o) then return nil end
+  local f, u = vec3(o:getDirectionVector()):normalized(), vec3(o:getDirectionVectorUp()):normalized()
+  local r = f:cross(u)
+  local d = b - a
+  return { d:dot(f), d:dot(r), d:dot(u) }
 end
 
 function SB.hitchDist(e)
@@ -516,6 +610,7 @@ function SB.spawnOne(kind, s, lat, a)
     if not SB.place(e) then e.err = 'no coupler offsets (fw ' .. tostring(e.fw) .. ', kp ' .. tostring(e.kp) .. ')' end
   end
   if a.beforeCouple and not M.trailer then a.beforeCouple(e) end
+  e.verify = SB.verifyRig(e)
   return e
 end
 
@@ -552,7 +647,7 @@ function SB.benchSpawn(a)
     local _, _, _, rad = SB.pose(s, 0)
     local e = SB.spawnOne(a.kind, s, SB.laneLat(rad))
     out.ids[#out.ids + 1] = { id = e.id, trailer = e.trailer, err = e.err, ms = e.spawnMs, trMs = e.trailerSpawnMs,
-      fw = e.fwName, kp = e.kpName }
+      fw = e.fwName, kp = e.kpName, verify = k == 1 and e.verify or nil }
     if e.err then out.err = e.err end
   end
   SB.spawnedT = clock()
@@ -587,7 +682,7 @@ function SB.ready()
         end
       end
       info[#info + 1] = { id = e.id, coupled = c, registered = SB.registered(e), hitch = d, places = e.places,
-        recouples = e.recouples }
+        recouples = e.recouples, hv = SB.hitchVec(e) }
     end
   end
   local waited = clock() - (SB.spawnedT or clock())
@@ -843,18 +938,27 @@ function SB.crashSetup(a)
   SB.clearAll()
   local sStr, tol = SB.straightAt(SB.s0 + (a.sOff or 800))
   local s = sStr or (SB.s0 + 1200)
-  local e = SB.spawnOne('pair', s, 0)
-  SB.crash = { mode = a.mode, pair = e, s = s, straight = sStr ~= nil, straightTol = tol }
+  local e = SB.spawnOne(a.kind or 'pair', s, 0)
+  SB.crash = { mode = a.mode, kind = a.kind or 'pair', pair = e, s = s, straight = sStr ~= nil, straightTol = tol }
   -- the car on the route's centre line, 30 m behind the trailer ('rear') or 30 m ahead of the tractor ('front'),
   -- turned to face what it will hit (run 20261207_011737: placed along the trailer's own heading it started 17 deg
   -- off and hit something else after 0.23 s); spawned only now that the pair stands where placeTrailer put it
-  local tgt = getObjectByID(a.mode == 'front' and e.id or e.trailer)
+  -- (a one-vehicle articulated unit has no trailer: its own body is the target, front and rear)
+  local tgt = getObjectByID((a.mode == 'front' or not e.trailer) and e.id or e.trailer)
   local c = { kind = 'car', s = s, lat = 0 }
   if tgt then
     local tp = vec3(tgt:getPosition())
     local ts = SB.project(tp)
     -- 30 m run-up: from 60 m the coasting car was down to 84 km/h at impact (run 20261207_012302)
     c.s = a.mode == 'front' and (ts + 30) or (ts - 30)
+    if a.kind and a.mode ~= 'front' then
+      -- semi-proto-crash: 30 m from the rear-most node of whatever it hits, the same run-up for every rig
+      -- along the route's own direction (the rig stands on it facing forward; run 01:49: the trailer's direction
+      -- vector gave a wrong rear end and the car started inside the box)
+      local _, rd = SB.pose(ts, 0)
+      local back = SB.rearMost(tgt:getId(), tp, rd)
+      if back then c.s = ts - back - 30; SB.crash.runUp = 30; SB.crash.back = back end
+    end
     local cp = SB.pose(c.s, 0)
     local cd = vec3(tp.x - cp.x, tp.y - cp.y, 0):normalized()
     local z = groundZ(cp.x, cp.y, cp.z) or cp.z
@@ -869,7 +973,8 @@ function SB.crashSetup(a)
   park(e)
   park(c)
   SB.mon = {}
-  for _, id in ipairs({ e.id, e.trailer, c.id }) do
+  -- (not ipairs over { e.id, e.trailer, c.id }: a nil trailer ended the list and the car went unmonitored)
+  for _, id in pairs({ e.id, e.trailer or false, c.id or false }) do
     if id then SB.mon[id] = { n = 0, maxRel = 0, stretch = 0, nan = false } end
   end
   SB.monOn = true
@@ -897,7 +1002,7 @@ function SB.crashLaunch(a)
   local v = (a and a.kmh or 100) / 3.6
   -- aim error: the car's heading against the line to the middle of what it should hit (recorded, not corrected)
   local car = getObjectByID(cr.car.id)
-  local tgt = getObjectByID(cr.mode == 'front' and cr.pair.id or cr.pair.trailer)
+  local tgt = getObjectByID((cr.mode == 'front' or not cr.pair.trailer) and cr.pair.id or cr.pair.trailer)
   if car and tgt then
     local cp, tp = vec3(car:getPosition()), vec3(tgt:getPosition())
     local d = vec3(tp.x - cp.x, tp.y - cp.y, 0):normalized()
@@ -917,8 +1022,13 @@ local function crashUpdate()
   if not (cr and cr.t0 and not cr.done) then return end
   local o = getObjectByID(cr.car.id)
   if o then cr.carSpeeds[#cr.carSpeeds + 1] = { clock() - cr.t0, vec3(o:getVelocity()):length() } end
-  cr.hitch = math.max(cr.hitch, SB.hitchDist(cr.pair))
-  if not SB.coupled(cr.pair) then cr.coupledSeen = false end
+  if cr.pair.trailer then
+    cr.hitch = math.max(cr.hitch, SB.hitchDist(cr.pair))
+    if not SB.coupled(cr.pair) then cr.coupledSeen = false end
+  else
+    local hs = SB.hingeStretch(cr.pair)
+    if hs then cr.hingeMax = math.max(cr.hingeMax or 0, math.abs(hs)) end
+  end
 end
 
 -- after the window: impact speed = highest car speed before its first drop of > 5 m/s within 0.2 s
@@ -952,12 +1062,14 @@ function SB.crashEnd()
   SB.monOn = false
   -- valid: the car hit at 85 km/h or more on a straight, aimed within 5 deg (else the numbers say nothing about a 100 km/h hit)
   local valid = impact ~= nil and impact * 3.6 >= 85 and cr.straight and (cr.aimErr or 99) < 5
-  local rec = SB.out({ k = 'crash', mode = cr.mode, impactKmh = impact and impact * 3.6, tImpact = tImpact,
+  local rec = SB.out({ k = 'crash', mode = cr.mode, kind = cr.kind, impactKmh = impact and impact * 3.6, tImpact = tImpact,
     valid = valid, straight = cr.straight, straightTol = cr.straightTol, aimErrDeg = cr.aimErr, registeredAfter = SB.registered(cr.pair),
     vehicles = vs, exploded = exploded, coupledBefore = cr.coupledBefore, coupledAfter = SB.coupled(cr.pair),
-    coupledThroughout = cr.coupledSeen, hitchBefore = cr.hitchBefore, hitchMax = cr.hitch,
+    coupledThroughout = cr.pair.trailer and cr.coupledSeen or nil, hingeStretchMax = cr.hingeMax,
+    runUp = cr.runUp, back = cr.back, carS = cr.car and cr.car.s, verify = cr.pair.verify, hitchBefore = cr.hitchBefore, hitchMax = cr.hitch,
     frameMs = frames and frames.ms })
   return { ok = true, valid = valid, impactKmh = rec.impactKmh, exploded = exploded, coupledAfter = rec.coupledAfter,
+    hingeStretchMax = cr.hingeMax,
     vehicles = vs }
 end
 
@@ -1467,12 +1579,413 @@ function SB.orphanCheck()
   return { ok = true, pairs = res }
 end
 
+-- ------------------------------------------------------------------ (3) light prototype: driving tests
+-- One rig (stock pair, light pair or the one-vehicle articulated unit) on the bench route: parked settle reading,
+-- AI accelerates to 100 km/h ('limit' at DYN_V), holds it HOLD_S, then on a straight one event:
+--   brake  AI off, full brake, steering 0: stopping distance, heading change, articulation (jackknife), drift
+--   lane   ai.laneChange (the traffic AI's own lane change) of 3.5 m: yaw rate, roll, sway peaks after it
+--   jump   every body of the rig gets +JUMP_VZ m/s vertical at once (thrusters.applyVelocity): ~1.8 m apex,
+--          ~30 m flight at 100 km/h, a ramp-jump landing without a ramp (no 60 m ramp on the WCUSA route)
+-- Every frame: speed, roll / pitch of the cab and of the box, articulation, yaw rate, hitch, coupler link; the crash
+-- monitor (MON: NaN, node speeds, stretch, broken beams) runs on every body of the rig.
+SB.DYN_V = 28.6            -- m/s AI cap (103 km/h): with 'limit' the AI settles a little under it
+SB.DYN_TRIG = 26.9         -- m/s (97 km/h) counts as at speed
+SB.JUMP_VZ = 6.0
+SB.DYN_RUNUP = 1250        -- m from the start to the event spot (every rig was at 97 km/h by ~1000 m, run 02:16)
+SB.DYN_GENTLE_DEG = 8      -- max heading change per 100 m on the run-up and event stretch
+SB.DYN_STRAIGHT_DEG = 5   -- heading change over the next 120 / 260 / 450 m (the WCUSA route has no 2 deg straight)
+
+local function clampAsin(x) return math.deg(math.asin(math.max(-1, math.min(1, x)))) end
+
+-- forward, roll and pitch (deg) of an object (ref nodes)
+local function orientObj(o)
+  local f, u = vec3(o:getDirectionVector()), vec3(o:getDirectionVectorUp())
+  local r = f:cross(u)
+  return f, clampAsin(r:normalized().z), clampAsin(f:normalized().z), u:normalized().z
+end
+
+-- the box of the rig: the trailer object, or (articulated) its floor nodes tflo0c / tflo8c / tflo8l / tflo8r
+local function orientBox(d)
+  local e = d.e
+  if e.trailer then
+    local ot = getObjectByID(e.trailer)
+    if ot then return orientObj(ot) end
+    return nil
+  end
+  if not d.boxCids then return nil end
+  local b = d.boxCids
+  local a, z, l, r = nodePos(e.id, b[1]), nodePos(e.id, b[2]), nodePos(e.id, b[3]), nodePos(e.id, b[4])
+  if not (a and z and l and r) then return nil end
+  local f = (a - z):normalized()
+  local side = (l - r):normalized()
+  local u = f:cross(side):normalized()
+  -- side points left: roll from the right vector (-side), as orientObj does for the cab and the trailer
+  return f, clampAsin(-side.z), clampAsin(f.z), u.z
+end
+
+-- a point on the box for its height: the trailer's ref, or the articulated box's rear floor node
+function SB.boxPoint(d)
+  local e = d.e
+  if e.trailer then
+    local ot = getObjectByID(e.trailer)
+    return ot and vec3(ot:getPosition()) or nil
+  end
+  return d.boxCids and nodePos(e.id, d.boxCids[2]) or nil
+end
+
+local function headingOf(f) return math.atan2(f.x, f.y) end
+local function wrapPi(a)
+  while a > math.pi do a = a - 2 * math.pi end
+  while a < -math.pi do a = a + 2 * math.pi end
+  return a
+end
+
+local function straightAhead(s)
+  local _, d0 = SB.pose(s, 0)
+  local c = math.cos(math.rad(SB.DYN_STRAIGHT_DEG))
+  for _, ds in ipairs({ 120, 260, 450 }) do
+    local _, d1 = SB.pose(s + ds, 0)
+    if d0:dot(d1) <= c then return false end
+  end
+  return true
+end
+
+-- the route's straights (straightAhead true), as [from, to] arc-length runs, and the curvature profile in 100 m
+function SB.straights()
+  local r = SB.route
+  local runs, cur = {}, nil
+  for s = 0, r.len - 50, 25 do
+    if straightAhead(s) then
+      if cur then cur[2] = s else cur = { s, s } end
+    elseif cur then runs[#runs + 1] = cur; cur = nil end
+  end
+  if cur then runs[#runs + 1] = cur end
+  local prof = {}
+  for s = 0, r.len - 100, 100 do
+    local _, d0, _, rad = SB.pose(s, 0)
+    local _, d1 = SB.pose(s + 100, 0)
+    prof[#prof + 1] = { s, math.deg(math.acos(math.max(-1, math.min(1, d0:dot(d1))))), rad }
+  end
+  -- the driving tests start DYN_RUNUP m before the longest straight, so the rig is at speed and held when it gets
+  -- there (run 2026-12-07 02:16: from s0 the 9 km route's first 450 m straight was 5 km away)
+  -- the driving tests: every rig gets the same event spot. The longest gentle stretch (every 100 m under
+  -- DYN_GENTLE_DEG of heading change) of at least DYN_RUNUP + 500 m: start at its beginning, event at +DYN_RUNUP.
+  -- (run 2026-12-07 02:42: waiting for a 450 m straight let the AI slow to 17 km/h for a 36 deg bend just before
+  -- the only one, so the 'at 100 km/h' event ran at 64 km/h)
+  local gentle, g = {}, nil
+  for _, x in ipairs(prof) do
+    if x[2] < SB.DYN_GENTLE_DEG then
+      if g then g[2] = x[1] + 100 else g = { x[1], x[1] + 100 } end
+    elseif g then gentle[#gentle + 1] = g; g = nil end
+  end
+  if g then gentle[#gentle + 1] = g end
+  local best
+  for _, x in ipairs(gentle) do
+    local a0 = math.max(SB.s0, x[1])
+    if x[2] - a0 >= SB.DYN_RUNUP + 500 and (not best or x[2] - x[1] > best[2] - best[1]) then best = x end
+  end
+  SB.dynS = best and math.max(SB.s0, best[1]) or SB.s0
+  SB.dynEv = SB.dynS + SB.DYN_RUNUP
+  local rec = SB.out({ k = 'straights', len = r.len, runs = runs, prof = prof, dynS = SB.dynS, dynEv = SB.dynEv,
+    best = best, gentle = gentle })
+  return { ok = true, len = r.len, runs = runs, dynS = SB.dynS, dynEv = SB.dynEv, best = best }
+end
+
+function SB.dynSetup(a)
+  SB.clearAll()
+  local s = SB.dynS or SB.s0
+  local _, _, _, rad = SB.pose(s, 0)
+  local lat = SB.laneLat(rad)
+  local e = SB.spawnOne(a.kind, s, lat)
+  SB.dyn = { kind = a.kind, test = a.test, e = e, phase = 'parked', rows = {}, ms = {}, sim = {} }
+  SB.spawnedT = clock()
+  park(e)
+  SB.mon = {}
+  for _, id in ipairs({ e.id, e.trailer }) do
+    if id then SB.mon[id] = { n = 0, maxRel = 0, stretch = 0, nan = false } end
+  end
+  SB.monOn = true
+  SB.chase = { t0 = clock(), v = 0, s = s }
+  if not e.trailer and e.id then
+    local b = {}
+    for i, nm in ipairs({ 'tflo0c', 'tflo8c', 'tflo8l', 'tflo8r' }) do b[i] = cidByName(e.id, nm) end
+    if b[1] and b[2] and b[3] and b[4] then SB.dyn.boxCids = b end
+  end
+  SB.out({ k = 'dyn_spawn', kind = a.kind, test = a.test, id = e.id, trailer = e.trailer, err = e.err,
+    spawnMs = e.spawnMs, trailerSpawnMs = e.trailerSpawnMs, fw = e.fwName, kp = e.kpName, lat = lat,
+    box = SB.dyn.boxCids ~= nil, verify = e.verify })
+  if a.kind == 'art' and not SB.dyn.boxCids then SB.dyn.invalid = 'box nodes not found' end
+  return { ok = e.err == nil, verify = e.verify, invalid = SB.dyn.invalid, err = e.err, id = e.id, trailer = e.trailer, box = SB.dyn.boxCids ~= nil }
+end
+
+-- parked reading after the settle sleep: roll / pitch of cab and box, ref node height, wheel hub heights over ground
+function SB.dynSettle()
+  local d = SB.dyn
+  if not d then return { ok = false, err = 'no dyn' } end
+  local e = d.e
+  local o = getObjectByID(e.id)
+  if not o then return { ok = false, err = 'no vehicle' } end
+  local _, roll, pitch, upz = orientObj(o)
+  local _, broll, bpitch, bupz = orientBox(d)
+  local p = vec3(o:getPosition())
+  local g = groundZ(p.x, p.y, p.z)
+  local wn = wheelNodes(e.id)
+  local gT = groundGaps(e.id, wn)
+  local gR
+  if e.trailer then gR = groundGaps(e.trailer, wheelNodes(e.trailer)) end
+  local m = {}
+  for id, x in pairs(SB.mon) do m[#m + 1] = { id = id, nan = x.nan, stretch = x.stretch, maxRel = x.maxRel, broken = x.broken } end
+  d.settle = { roll = roll, pitch = pitch, upz = upz, boxRoll = broll, boxPitch = bpitch, refH = g and (p.z - g) or nil,
+    hubGapTractor = gT, hubGapTrailer = gR, wheels = #wn, coupled = e.trailer and SB.coupled(e) or nil,
+    hitch = e.trailer and SB.hitchDist(e) or nil, registered = e.trailer and SB.registered(e) or nil, mon = m,
+    hitchVec = e.trailer and SB.hitchVec(e) or nil }
+  return { ok = true, settle = d.settle }
+end
+
+function SB.dynStart(a)
+  local d = SB.dyn
+  if not d then return { ok = false, err = 'no dyn' } end
+  a = a or {}
+  d.holdS = a.holdS or 15
+  d.maxAccelS = a.maxAccelS or 120
+  local e = d.e
+  local o = getObjectByID(e.id)
+  local cmd = string.format("input.event('parkingbrake', 0, 2); ai.driveUsingPath({path = %s, avoidCars = 'on', "
+    .. "driveInLane = 'on', routeSpeed = %f, routeSpeedMode = 'limit', aggression = 0.3})",
+    pathFrom(idxAt(e.s)), SB.DYN_V)
+  if e.trailer then pcall(function() getObjectByID(e.trailer):queueLuaCommand("input.event('parkingbrake', 0, 2)") end) end
+  o:queueLuaCommand(cmd)
+  d.phase, d.t0, d.tPh, d.lastRow = 'accel', clock(), clock(), 0
+  d.max = { roll = 0, boxRoll = 0, pitch = 0, boxPitch = 0, yawRate = 0, art = 0, hitch = 0 }
+  d.ev = {}
+  d.linkLost, d.hitchMax = false, 0
+  d.vmax = 0
+  return { ok = true }
+end
+
+local function dynEvent(d, o, v, s, lat)
+  local e = d.e
+  local _, rd0 = SB.pose(s, 0)
+  local _, rd1 = SB.pose(s + 300, 0)
+  d.ev = { t = clock() - d.t0, v = v, s = s, lat = lat, pos = vec3(o:getPosition()), straight = straightAhead(s),
+    routeTurn300 = math.deg(math.acos(math.max(-1, math.min(1, rd0:dot(rd1))))),
+    max = { roll = 0, boxRoll = 0, pitch = 0, boxPitch = 0, yawRate = 0, boxYawRate = 0, art = 0, hitch = 0, hinge = 0,
+      latDev = 0, h = 0, hBox = 0 },
+    artPeaks = {}, dist = 0 }
+  local f = vec3(o:getDirectionVector()); f.z = 0
+  d.ev.h0 = headingOf(f:normalized())
+  local p = vec3(o:getPosition())
+  local g = groundZ(p.x, p.y, p.z)
+  d.ev.h0z = g and (p.z - g) or nil
+  local bp = SB.boxPoint(d)
+  if bp then
+    local gb = groundZ(bp.x, bp.y, bp.z)
+    d.ev.h0zBox = gb and (bp.z - gb) or nil
+  end
+  d.ev.broken0 = {}
+  for id, m in pairs(SB.mon) do d.ev.broken0[id] = m.broken or 0; m.maxRel, m.stretch = 0, 0 end
+  if d.test == 'brake' then
+    o:queueLuaCommand("ai.setMode('disabled'); input.event('throttle', 0, 2); input.event('steering', 0, 2); "
+      .. "input.event('brake', 1, 2)")
+  elseif d.test == 'lane' then
+    -- toward the road centre (lat is + to the right of the centre line)
+    d.ev.disp = lat > 0 and -3.5 or 3.5
+    o:queueLuaCommand(string.format("ai.laneChange(nil, 100, %f)", d.ev.disp))
+  elseif d.test == 'jump' then
+    local code = string.format("local vv = obj:getVelocity(); thrusters.applyVelocity(vec3(vv.x, vv.y, vv.z + %f), 0.1)",
+      SB.JUMP_VZ)
+    for _, id in ipairs({ e.id, e.trailer }) do
+      local x = id and getObjectByID(id)
+      if x then x:queueLuaCommand(code) end
+    end
+  end
+  d.phase, d.tPh = 'event', clock()
+end
+
+local function dynUpdate(dtReal, dtSim)
+  local d = SB.dyn
+  if not (d and d.t0 and d.phase ~= 'done' and d.phase ~= 'parked') then return end
+  local e = d.e
+  local o = getObjectByID(e.id)
+  if not o then d.phase = 'done'; d.err = 'vehicle gone'; return end
+  local dt = (dtSim and dtSim > 0) and dtSim or (dtReal or 0)
+  d.ms[#d.ms + 1] = (dtReal or 0) * 1000
+  d.sim[#d.sim + 1] = (dtReal and dtReal > 0 and dtSim) and dtSim / dtReal or -1
+  local v = vec3(o:getVelocity()):length()
+  local p = vec3(o:getPosition())
+  local s, lat = SB.project(p, nil, d.sLast or e.s)
+  d.sLast = s
+  local f, roll, pitch, upz = orientObj(o)
+  local fb, broll, bpitch, bupz = orientBox(d)
+  local fh = vec3(f.x, f.y, 0):normalized()
+  local h = headingOf(fh)
+  local yawRate = (d.hPrev and dt > 0) and math.deg(wrapPi(h - d.hPrev)) / dt or 0
+  d.hPrev = h
+  local art, bYawRate
+  if fb then
+    local bh = vec3(fb.x, fb.y, 0):normalized()
+    local hb = headingOf(bh)
+    art = math.deg(wrapPi(h - hb))
+    bYawRate = (d.hbPrev and dt > 0) and math.deg(wrapPi(hb - d.hbPrev)) / dt or 0
+    d.hbPrev = hb
+  end
+  local hinge = (not e.trailer) and SB.hingeStretch(e) or nil
+  if hinge then d.hingeMax = math.max(d.hingeMax or 0, math.abs(hinge)) end
+  local hitch = e.trailer and SB.hitchDist(e) or nil
+  if e.trailer then
+    local ok, c = pcall(function() return core_vehicles.vehsCouplings[e.id][e.trailer] end)
+    if not (ok and c) then d.linkLost = true end
+    d.hitchMax = math.max(d.hitchMax, hitch or 0)
+  end
+  d.vmax = math.max(d.vmax, v)
+  d.upMin = math.min(d.upMin or 1, upz or 1, bupz or 1)
+  local function upd(mx)
+    mx.roll = math.max(mx.roll, math.abs(roll))
+    mx.pitch = math.max(mx.pitch, math.abs(pitch))
+    if broll then mx.boxRoll = math.max(mx.boxRoll, math.abs(broll)); mx.boxPitch = math.max(mx.boxPitch, math.abs(bpitch)) end
+    if dt > 0 and d.yawOk then
+      mx.yawRate = math.max(mx.yawRate, math.abs(yawRate))
+      if bYawRate then mx.boxYawRate = math.max(mx.boxYawRate or 0, math.abs(bYawRate)) end
+    end
+    if hinge then mx.hinge = math.max(mx.hinge or 0, math.abs(hinge)) end
+    if art then mx.art = math.max(mx.art, math.abs(art)) end
+    if hitch then mx.hitch = math.max(mx.hitch, hitch) end
+  end
+  d.yawOk = true
+  local tNow = clock() - d.t0
+  if d.phase == 'accel' then
+    if not d.t80 and v >= 22.2 then d.t80 = tNow end
+    if v >= SB.DYN_TRIG then d.t97 = tNow; d.phase, d.tPh = 'hold', clock(); d.hold = { vs = {}, lat = {}, arts = {} } end
+    if tNow > d.maxAccelS or (SB.dynEv and s >= SB.dynEv) then d.slow = true; dynEvent(d, o, v, s, lat) end
+  elseif d.phase == 'hold' then
+    local hd = d.hold
+    upd(d.max)
+    -- SB.stats drops negative samples: lateral wander from the first hold sample and |articulation|
+    hd.lat0 = hd.lat0 or lat
+    hd.vs[#hd.vs + 1] = v; hd.lat[#hd.lat + 1] = math.abs(lat - hd.lat0)
+    if art then hd.arts[#hd.arts + 1] = math.abs(art) end
+    local held = clock() - d.tPh
+    if SB.dynEv then
+      if s >= SB.dynEv then dynEvent(d, o, v, s, lat) end
+    elseif held >= d.holdS and ((v >= SB.DYN_TRIG - 0.8 and straightAhead(s)) or held > d.holdS + 45) then
+      dynEvent(d, o, v, s, lat)
+    end
+  elseif d.phase == 'event' then
+    local ev = d.ev
+    local te = clock() - d.tPh
+    upd(ev.max)
+    ev.dist = ev.dist + v * dt
+    ev.max.latDev = math.max(ev.max.latDev, math.abs(lat - ev.lat))
+    if d.test == 'jump' then
+      local gz = groundZ(p.x, p.y, p.z)
+      if gz and ev.h0z then ev.max.h = math.max(ev.max.h, p.z - gz - ev.h0z) end
+      local bp = SB.boxPoint(d)
+      if bp and ev.h0zBox then
+        local gb = groundZ(bp.x, bp.y, bp.z)
+        if gb then ev.max.hBox = math.max(ev.max.hBox, bp.z - gb - ev.h0zBox) end
+      end
+    end
+    -- articulation peaks (sway): local extremes of art after the event
+    if art then
+      local a1, a2 = ev.aPrev2, ev.aPrev
+      -- a peak: a local extreme over 0.5 deg, at least 0.4 s after the last one (frame noise is not sway)
+      local lastP = ev.artPeaks[#ev.artPeaks]
+      if a1 and a2 and math.abs(a2) > 0.5 and ((a2 > a1 and a2 >= art) or (a2 < a1 and a2 <= art))
+          and (not lastP or te - lastP[1] > 0.4) then
+        ev.artPeaks[#ev.artPeaks + 1] = { te, a2 }
+      end
+      ev.aPrev2, ev.aPrev = ev.aPrev, art
+    end
+    if d.test == 'lane' and not ev.retried and te > 4 and ev.max.latDev < 1.0 then
+      -- clamped to the same-direction lanes (ai.lua laneLimLeft/Right): the other side once, from here
+      ev.retried, ev.disp = true, -ev.disp
+      ev.lat, ev.max.latDev = lat, 0
+      o:queueLuaCommand(string.format("ai.laneChange(nil, 100, %f)", ev.disp))
+      d.tPh = clock()
+      te = 0
+    end
+    local stopDone = d.test == 'brake' and (v < 0.5 or te > 30)
+    local winDone = d.test ~= 'brake' and te > (d.test == 'lane' and 10 or 12)
+    if stopDone or winDone then
+      ev.dur = te
+      ev.vEnd = v
+      ev.straightDist = ev.pos:distance(p)
+      local fe = vec3(f.x, f.y, 0):normalized()
+      ev.headingChange = math.deg(wrapPi(headingOf(fe) - ev.h0))
+      ev.artEnd = art
+      ev.upEnd = upz
+      if d.test == 'brake' and ev.v and ev.v > 1 then
+        ev.d100 = ev.dist * (27.78 / ev.v) ^ 2        -- stopping distance scaled to exactly 100 km/h (d ~ v^2)
+        ev.decel = ev.v * ev.v / (2 * math.max(0.1, ev.dist))
+      end
+      d.phase = 'done'
+    end
+  end
+  if clock() - d.lastRow >= 0.1 then
+    d.lastRow = clock()
+    d.rows[#d.rows + 1] = { t = tNow, ph = d.phase, v = v, s = s, lat = lat, roll = roll, pitch = pitch, broll = broll,
+      bpitch = bpitch, art = art, yr = yawRate, byr = bYawRate, hitch = hitch, hinge = hinge, z = p.z }
+  end
+end
+
+function SB.dynStatus()
+  local d = SB.dyn
+  if not d then return { done = true, err = 'no dyn' } end
+  local o = getObjectByID(d.e.id)
+  local v = o and vec3(o:getVelocity()):length() or -1
+  if d.t0 and d.phase ~= 'done' and clock() - d.t0 > (d.maxTotalS or 270) then d.phase, d.err = 'done', 'timeout' end
+  if not o and d.phase ~= 'done' then d.phase, d.err = 'done', 'vehicle gone' end
+  return { done = d.phase == 'done', phase = d.phase, kmh = v * 3.6, t = d.t0 and (clock() - d.t0) or 0 }
+end
+
+function SB.dynEnd()
+  local d = SB.dyn
+  if not d then return { ok = false, err = 'no dyn' } end
+  local e = d.e
+  local mon = {}
+  local exploded = false
+  for id, m in pairs(SB.mon) do
+    local b0 = d.ev and d.ev.broken0 and d.ev.broken0[id] or m.broken0 or 0
+    local x = { samples = m.n, brokenNew = (m.broken or 0) - b0, beams = m.nBeams, maxNodeRelSpeed = m.maxRel,
+      stretchMax = m.stretch, nan = m.nan }
+    x.exploded = m.nan or m.maxRel > 150 or m.stretch > 1.5
+    exploded = exploded or x.exploded
+    mon[id == e.id and 'tractor' or 'trailer'] = x
+  end
+  SB.monOn = false
+  local hold
+  if d.hold then
+    hold = { speed = SB.stats(d.hold.vs), lat = SB.stats(d.hold.lat), art = SB.stats(d.hold.arts) }
+  end
+  local invalid = d.invalid
+  if not invalid and d.err then invalid = d.err end
+  if not invalid and (not d.ev or not d.ev.v) then invalid = 'no event' end
+  if not invalid and d.ev.v < 25 then invalid = string.format('event at %.0f km/h (< 90)', d.ev.v * 3.6) end
+  if not invalid and not SB.dynEv and not d.ev.straight then
+    invalid = 'event not on a 450 m straight (' .. SB.DYN_STRAIGHT_DEG .. ' deg)'
+  end
+  if not invalid and d.test == 'lane' and d.ev and (d.ev.max.latDev or 0) < 2.5 then invalid = 'lane change < 2.5 m' end
+  if not invalid and d.test == 'jump' and d.ev and (d.ev.max.h or 0) < 0.8 then invalid = 'jump apex < 0.8 m' end
+  local rec = SB.out({ k = 'dyn', kind = d.kind, test = d.test, phaseEnd = d.phase, err = d.err, settle = d.settle,
+    invalid = invalid, box = d.boxCids ~= nil, hingeMax = d.hingeMax, verify = e.verify,
+    t80 = d.t80, t97 = d.t97, slow = d.slow, vmaxKmh = d.vmax * 3.6, hold = hold, holdMax = d.max, ev = d.ev,
+    linkLost = d.linkLost, hitchMax = d.hitchMax, coupledEnd = e.trailer and SB.coupled(e) or nil, upMin = d.upMin,
+    exploded = exploded, mon = mon, frameMs = SB.stats(d.ms), sim = SB.stats(d.sim), rows = d.rows })
+  local out = { ok = true, kind = d.kind, test = d.test, invalid = invalid, box = d.boxCids ~= nil, hingeMax = d.hingeMax,
+    vmaxKmh = rec.vmaxKmh, t97 = d.t97, exploded = exploded,
+    linkLost = d.linkLost, ev = d.ev and { v = d.ev.v, dist = d.ev.dist, max = d.ev.max, headingChange = d.ev.headingChange,
+      straight = d.ev.straight, vEnd = d.ev.vEnd, d100 = d.ev.d100, decel = d.ev.decel } or nil }
+  SB.dyn = nil
+  return out
+end
+
 -- ------------------------------------------------------------------ the frame hook
 function SB.frame(dtReal, dtSim)
   if SB.chase then chaseUpdate() end
   if ph then phaseFrame(dtReal or 0, dtSim) end
   monUpdate()
   crashUpdate()
+  dynUpdate(dtReal, dtSim)
   if #SB.track > 0 then trackUpdate() end
   watchUpdate()
 end
