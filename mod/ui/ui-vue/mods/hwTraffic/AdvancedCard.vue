@@ -120,7 +120,7 @@
             @change="x => set(m[0], num(x, m[0]))" />
         </template>
         <div class="hw-row">
-          <BngButton label="Reset types to normal" :disabled="mixIsDefault" @click="set('resetPoolMix', true)" />
+          <BngButton label="Reset types to default" :disabled="mixIsDefault" @click="set('resetPoolMix', true)" />
         </div>
         <p class="hw-note">Every type still shows up at least once.</p>
 
@@ -180,7 +180,7 @@ const shownCars = computed(() => carRows.value.filter(c => typeFilter.value === 
 // what "Car models" is now: 'auto' (the default) = the pack when one is installed
 const cars = computed(() => (v.value.poolCars === "auto" ? (packs.value.length ? "pack" : "game") : v.value.poolCars))
 const packLabel = computed(() => (packs.value.length === 1 ? packs.value[0].name : "Traffic pack"))
-const amount = x => ({ 0: "Fewest", 0.5: "Fewer", 1: "Normal", 1.5: "More", 2: "Many more", 2.5: "Lots", 3: "Most" }[x ?? 1] || "Normal")
+const amount = x => ({ 0: "Fewest", 0.5: "Fewer", 1: "Default", 1.5: "More", 2: "Many more", 2.5: "Lots", 3: "Most" }[x ?? 1] || "Default")
 const regionLine = computed(() => {
   const r = v.value.poolRegion
   const fb = src.value.fallback || 0
