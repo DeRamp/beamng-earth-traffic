@@ -162,7 +162,7 @@ function M.plan()
   for i, k in ipairs(config.POOL) do
     for j = 1, n[i] do
       out[#out + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = j,
-        config = k.config, semi = k.semi }
+        config = k.config, configDv = k.configDv, semi = k.semi }
     end
   end
   return out
@@ -209,6 +209,35 @@ function M.hasConfig(name, cfg)
   return ok and md and md.configs and md.configs[cfg] ~= nil or false
 end
 
+-- The dry van look for the light semi (semiassets.lua): its meshes are made from the game's own dryvan.dae on this PC
+-- (never shipped), written once into the user folder; later sessions find them up to date. Once per session, before
+-- the first semi spawns. true when the files are there (copied now or already up to date).
+M.semiAssets = nil          -- the install result this session (nil: not tried yet)
+M.assetsIO = nil            -- tests: a fake io for semiassets.install (nil: the game's)
+function M.ensureSemiAssets()
+  if M.semiAssets then return M.semiAssets.ok == true end
+  local ok, res = pcall(function()
+    local sa = require('hwTraffic/semiassets')
+    return sa.install(M.assetsIO or sa.gameIO())
+  end)
+  if not ok then res = { ok = false, err = tostring(res) } end
+  M.semiAssets = res or { ok = false, err = 'no result' }
+  if M.semiAssets.ok then
+    diag.log('I', 'fleet', 'semi dry van meshes: %s', M.semiAssets.copied and 'copied' or 'up to date')
+  else
+    diag.log('W', 'fleet', 'semi dry van meshes not made (%s): the plain light semi instead', tostring(M.semiAssets.err))
+  end
+  return M.semiAssets.ok == true
+end
+
+-- the config to spawn for a kind with its own config: the dry van one when its meshes are there and the game knows
+-- it, else the plain one, else nil (the kind is skipped)
+function M.semiConfig(model, it)
+  if it.configDv and M.ensureSemiAssets() and M.hasConfig(model, it.configDv) then return it.configDv end
+  if M.hasConfig(model, it.config) then return it.config end
+  return nil
+end
+
 local function spawnOne(it)
   local rec = { variant = it.variant }
   M.items[#M.items + 1] = rec
@@ -217,7 +246,8 @@ local function spawnOne(it)
   -- a kind with its own config (the light semi): only that config of its model, never the model's default (a stock
   -- semi without its trailer would be no semi)
   if not rec.config and it.config and rec.model then
-    if M.hasConfig(rec.model, it.config) then rec.config = it.config else rec.model = nil end
+    local cfg = M.semiConfig(rec.model, it)
+    if cfg then rec.config = cfg else rec.model = nil end
   end
   if not rec.model then
     rec.err = 'none of these models is installed: ' .. table.concat(it.models or {}, ', ')
@@ -294,7 +324,7 @@ function M.resize()
   for i, k in ipairs(config.POOL) do
     for _ = have[i] + 1, want[i] do
       M.queue[#M.queue + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = have[i] + 1,
-        config = k.config, semi = k.semi }
+        config = k.config, configDv = k.configDv, semi = k.semi }
       added = added + 1
     end
     local extra = have[i] - want[i]

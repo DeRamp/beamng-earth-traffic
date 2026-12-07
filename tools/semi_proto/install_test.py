@@ -63,17 +63,23 @@ def main():
         return
     if not os.path.isfile(os.path.join(a.src, 'vehicles', 'us_semi', 'hwt_light.pc')):
         sys.exit('refused: no prototype in ' + a.src)
-    n = 0
+    n = skipped = 0
     with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
         for base, _, files in os.walk(a.src):
             for fn in files:
                 p = os.path.join(base, fn)
-                z.write(p, os.path.relpath(p, a.src).replace(os.sep, '/'))
+                rel = os.path.relpath(p, a.src).replace(os.sep, '/')
+                # the mod ships these itself since 2026-12-07 (hwt_articulated*, hwt_underride.dae; the harness
+                # installs mod/ unpacked): one copy in the game's file system, the mod's (Population 0)
+                if os.path.isfile(os.path.join(ROOT, 'mod', rel)):
+                    skipped += 1
+                    continue
+                z.write(p, rel)
                 n += 1
     if n < 9:
         os.remove(dst)
         sys.exit(f'refused: only {n} files in {a.src}')
-    print(f'installed {n} files -> {dst}')
+    print(f'installed {n} files -> {dst} ({skipped} left out: the mod ships them)')
 
 
 if __name__ == '__main__':

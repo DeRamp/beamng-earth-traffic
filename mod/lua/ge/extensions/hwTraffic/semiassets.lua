@@ -1,5 +1,7 @@
--- semiassets.lua: the real dry van look for the one-vehicle articulated semi, made on the player's PC (prototype,
--- NOT shipped, NOT wired into the mod; 2026-12-07 day).
+-- semiassets.lua: the real dry van look for the one-vehicle articulated semi, made on the player's PC (2026-12-07;
+-- in game run 20261207_134016: the copy is imported and all 153 flexbodies of hwt_articulated_dv load). Called by
+-- fleet.ensureSemiAssets once per session before the first pool semi spawns (only with config.t.semis on); on any
+-- failure the pool spawns the plain hwt_articulated.
 --
 -- Why: a vehicle only sees meshes in its own folder and in /vehicles/common/ (common/jbeam/loader.lua:468), so
 -- `hwt_articulated` (a us_semi config) cannot use the stock dryvan meshes in /vehicles/dryvan/. The repo may not hold

@@ -1,23 +1,14 @@
-r"""Prepared move of the light semi into the shipped mod (coordinator 2026-12-07). NOT run yet: the move happens only
-after in-game run L1 (semi-proto-assets) proves the runtime-copied dry van meshes load from the user folder.
+r"""Copies the light semi gen.py builds (tools/semi_proto/hwt_semi_proto) into the shipped mod: done 2026-12-07 after
+in-game run D1 (20261207_134016) showed the runtime dry van copy loads. Run it again after gen.py changes the unit.
 
-    python tools/semi_proto/promote_to_mod.py            # dry run: print what would be copied (the default)
-    python tools/semi_proto/promote_to_mod.py --apply    # copy it into mod/ (no git commands; review, then commit)
-    python tools/semi_proto/promote_to_mod.py --apply --dv   # also the dry van variant hwt_articulated_dv
+    python tools/semi_proto/promote_to_mod.py            # dry run: what differs (the default)
+    python tools/semi_proto/promote_to_mod.py --apply    # copy into mod/vehicles/us_semi/ (no git commands)
+    python tools/semi_proto/promote_to_mod.py --apply --dv --force   # with hwt_articulated_dv, overwriting
 
-What --apply does:
-  tools/semi_proto/hwt_semi_proto/vehicles/us_semi/{hwt_articulated.jbeam, hwt_articulated.pc, hwt_underride.dae}
-      -> mod/vehicles/us_semi/ (unchanged; hwt_underride.dae is our own hand-built mesh, gen.py underride_dae)
-  info_hwt_articulated.json -> mod/vehicles/us_semi/ with "Population": 0 (the prototype has 500: shipped, the game's
-      own traffic and random spawns would pick it; hwTraffic spawns it by config name, fleet.lua)
-  --dv: hwt_articulated_dv.{jbeam,pc} and info_hwt_articulated_dv.json (Population 0) as well. Its meshes
-      (hwt_dryvan_*) are not in the zip: tools/semi_proto/semiassets.lua must write them on the player's PC first.
-  tools/semi_proto/semiassets.lua -> mod/lua/ge/extensions/hwTraffic/semiassets.lua (require name
-      'hwTraffic/semiassets'). Copying it does not call it: wiring M.install(M.gameIO()) into the mod (before the
-      pool spawns, main.lua / fleet.start) is a separate change, needed only with --dv.
-
-Never copied: any .dae or texture made from a BeamNG file (project rule). The script refuses when a target exists
-and differs (pass --force to overwrite), and checks every source file first.
+  hwt_articulated{,_dv}.{jbeam,pc}, hwt_underride.dae (our own hand-built mesh, gen.py underride_dae) as they are;
+  info_*.json with "Population" 0 (hwTraffic spawns them by config name, fleet.lua; the game's own traffic must not).
+  semiassets.lua lives in mod/lua/ge/extensions/hwTraffic/ now (no longer copied from here).
+Never copied: any .dae or texture made from a BeamNG file (project rule).
 """
 import argparse
 import json
@@ -28,8 +19,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 SRC = os.path.join(HERE, 'hwt_semi_proto', 'vehicles', 'us_semi')
 DST = os.path.join(ROOT, 'mod', 'vehicles', 'us_semi')
-LUA_SRC = os.path.join(HERE, 'semiassets.lua')
-LUA_DST = os.path.join(ROOT, 'mod', 'lua', 'ge', 'extensions', 'hwTraffic', 'semiassets.lua')
 
 
 def plan(dv=False):
@@ -43,8 +32,11 @@ def plan(dv=False):
         out.append((os.path.join(SRC, n + '.pc'), os.path.join(DST, n + '.pc'), None))
         out.append((os.path.join(SRC, 'info_' + n + '.json'), os.path.join(DST, 'info_' + n + '.json'), 'pop0'))
     out.append((os.path.join(SRC, 'hwt_underride.dae'), os.path.join(DST, 'hwt_underride.dae'), None))
-    out.append((LUA_SRC, LUA_DST, None))
     return out
+
+
+def norm(b):
+    return b.replace(bytes([13, 10]), bytes([10]))
 
 
 def content(src, transform):
@@ -73,7 +65,7 @@ def main(argv=None):
         state = 'new'
         if os.path.exists(dst):
             with open(dst, 'rb') as f:
-                state = 'same' if f.read() == data else 'DIFFERS'
+                state = 'same' if norm(f.read()) == norm(data) else 'DIFFERS'  # git autocrlf
         if state == 'DIFFERS' and not a.force:
             bad += 1
         print(f'{state:8} {os.path.relpath(src, ROOT)} -> {os.path.relpath(dst, ROOT)}' + (' (Population 0)' if tr else ''))

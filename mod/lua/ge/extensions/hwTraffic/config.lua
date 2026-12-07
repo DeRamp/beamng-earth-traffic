@@ -319,7 +319,9 @@ M.POOL = {
   -- the semi: our light one-vehicle semi (tractor + 53 ft box hinged at the kingpin, mod/vehicles/us_semi/hwt_articulated,
   -- drawn with the game's own semi meshes; 0.35 ms a frame against 0.70 for the stock tractor + dryvan pair, no coupler
   -- to fail, no trailer left behind: semi prototype 2026-12-07, PR 135). Only with config.t.semis on.
-  { variant = 'truck', n = 2, models = { 'us_semi' }, config = 'hwt_articulated', semi = true },
+  -- configDv: the same unit with the real dry van box, used when semiassets.lua made its meshes on this PC (fleet.lua)
+  { variant = 'truck', n = 2, models = { 'us_semi' }, config = 'hwt_articulated', configDv = 'hwt_articulated_dv',
+    semi = true },
 }
 -- simplified configs never used for highway traffic (emergency and special vehicles), by name
 M.SIMPLE_SKIP = { '_parked', 'police', 'ambulance', 'fire', 'interceptor', 'sheriff', 'patrol', 'boxtruck', 'robotvan',

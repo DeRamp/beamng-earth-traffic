@@ -52,6 +52,7 @@ FILE_AREAS = [
     (EXT + 'real.lua', ['swap', 'perf']),
     (EXT + 'match.lua', ['swap']),
     (EXT + 'fleet.lua', ['swap']),
+    (EXT + 'semiassets.lua', ['swap']),         # the light semi's dry van meshes, made on the player's PC (pool semi)
     (EXT + 'motion.lua', ['swap']),
     (EXT + 'earthcompat.lua', ['swap']),
     (EXT + 'contactguard.lua', ['swap', 'looks']),   # draw-side guard: hides a model the player is about to reach
@@ -79,6 +80,7 @@ FILE_AREAS = [
     # and takes the lod0 / lod1 / materials screenshots
     (EXT + 'capture.lua', ['looks', 'core']),
     ('mod/art/*', ['looks']),
+    ('mod/vehicles/*', ['swap', 'looks']),      # the light semi (hwt_articulated, pool truck kind)
     # where the road and its lanes are
     (EXT + 'corridor.lua', ['road', 'sim']),
     (EXT + 'ground.lua', ['road']),

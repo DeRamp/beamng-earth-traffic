@@ -19,7 +19,7 @@ Mod folder (unzipped layout): `hwt_semi_proto/`
 | `vehicles/us_semi/hwt_underride.dae` | our own hand-built mesh (gen.py `underride_dae`, no game file used): rear underride bar, two posts, rear sill, material `trailer_base` (common) |
 | `vehicles/us_semi/hwt_light2.pc`, `vehicles/dryvan/hwt_light53_2.pc` | light pair stop-shake / jump-pitch try: `$hwt_bspring` 150 (brake hold stiffness, default 10), `$hwt_rdamp` 25000 (rear damper, default 15000) |
 
-Runtime module (not in the mod, not wired into hwTraffic): `semiassets.lua`. Pure part (`plan`, `trimDae`, `material`,
+Runtime module (in the mod since 2026-12-07, `mod/lua/ge/extensions/hwTraffic/semiassets.lua`). Pure part (`plan`, `trimDae`, `material`,
 `needsCopy`; tests in `tests/lua/test_semiassets.lua`) and FS part (`install`, `cleanup`, with an injectable `io`
 table). It reads `/vehicles/dryvan/dryvan.dae` and `main.materials.json` through the game's FS, keeps the 11 meshes
 the 53 ft box uses, renames them `hwt_dryvan_*` and the material `hwt_dryvan` (paint off), writes
@@ -142,18 +142,19 @@ Run each for `hwt_light` + `hwt_light53` coupled, and for `hwt_articulated`. Com
 - The cab has no interior; the windows show an empty cab.
 - Population 500 on all three configs: traffic may pick them once the mod is active. The tractor and articulated unit are Type `Truck`, not `PropTraffic`; change the info files once they pass the tests.
 
-## Moving it into the mod (prepared, not done)
+## In the mod (2026-12-07)
 
-`python tools/semi_proto/promote_to_mod.py` (dry run) / `--apply` copies `hwt_articulated` (jbeam, pc, info with
-Population 0), our `hwt_underride.dae` and `semiassets.lua` into `mod/`. Run it only after in-game run L1
-(`semi-proto-assets`) shows the runtime-copied meshes load; `--dv` adds `hwt_articulated_dv`, which also needs
-`semiassets.install` wired into the mod before the pool spawns (not written yet). After `--apply`: add
-`hwTraffic/semiassets` to `tools/harness/pick.py`, run `python tools/check.py`, build with `make_zip.py --prs 135`.
+After in-game run D1 (20261207_134016: the runtime copy imported, 153/153 flexbodies loaded) the mod ships
+`mod/vehicles/us_semi/hwt_articulated{,_dv}.{jbeam,pc}`, their info files (Population 0) and our `hwt_underride.dae`;
+`semiassets.lua` is now `mod/lua/ge/extensions/hwTraffic/semiassets.lua`. With `config.t.semis` on (still off),
+`fleet.ensureSemiAssets` runs it once a session before the first pool semi spawns and `fleet.semiConfig` spawns
+`hwt_articulated_dv` when the meshes are there, else the plain `hwt_articulated`. After gen.py changes the unit:
+`python tools/semi_proto/promote_to_mod.py` (dry run) / `--apply --dv --force`. `install_test.py` leaves out of the
+prototype zip every file the mod ships.
 
 ## In the pool (`semi-pool` suite)
 
-`python tools/harness/run.py --suite semi-pool --asked --baseline none` after `install_test.py` (the config comes
-from `hwt_semi_proto.zip` until the move): I-405 midday, `config.t.semis` on in memory only, the pool resized to
+`python tools/harness/run.py --suite semi-pool --asked --baseline none` (no prototype zip needed): I-405 midday, `config.t.semis` on in memory only, the pool resized to
 take the two `hwt_articulated`, 5 min of autopilot. `tools/harness/semipool_probe.lua` (tests in
 `tests/lua/test_semipool_probe.lua`) judges: both semis in the pool, every model semi in the player's path swapped
 in before 10 m bumper gap, no swap with a non-semi on either side, at least 3 semi swaps (else INCONCLUSIVE);

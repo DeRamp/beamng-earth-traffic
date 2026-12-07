@@ -1,8 +1,8 @@
 -- Light semi in the pool (coordinator 2026-12-07, PR 135): with config.t.semis on, the pool's truck kind is us_semi
 -- config hwt_articulated (n 2). One chunk for the harness `lua {code}` command; MODE set by the suite:
 --   pool     changes nothing: does the game know the config, the pool's truck items (model, vid, error) and the pool
---            entries of that config. Fails (error) unless the config exists, both truck items spawned without an
---            error and both hwt_articulated entries are in the pool.
+--            entries of that config. Fails (error) unless the config exists and as many light semis as fleet.counts
+--            plans for the pool size (2 at 24, 3 at Medium) spawned without an error and are in the pool.
 --   install  wraps fade.update (the end of the mod's frame; wrap AFTER contact_probe's install so both run). Every frame,
 --            every model car with c.truck on the player's carriageway whose c.gap / c.reachT tiers.update refreshed
 --            this frame (c.reachAt == now; pinned model cars keep stale values and are skipped):
@@ -29,6 +29,8 @@ local main = rawget(_G, 'hwTraffic_main')
 if not (fade and real and fleet and config and main and main.S) then return { err = 'mod not loaded' } end
 local S = main.S
 local CFG = 'hwt_articulated'
+-- the pool semi is the dry van one when semiassets made its meshes (fleet.semiConfig), else the plain one
+local CFGS = { hwt_articulated = true, hwt_articulated_dv = true }
 local clock = os.clockhp or os.clock
 
 local function poolInfo()
@@ -36,27 +38,39 @@ local function poolInfo()
   for _, it in ipairs(fleet.items or {}) do
     if it.variant == 'truck' then
       items[#items + 1] = { model = it.model, config = it.config, vid = it.vid, err = it.err }
-      if it.err or not it.vid or it.config ~= CFG then itemErr = itemErr + 1 end
+      if it.err or not it.vid or not CFGS[it.config] then itemErr = itemErr + 1 end
     end
   end
   local entries, states = 0, {}
   for _, e in ipairs(real.pool or {}) do
-    if e.config == CFG then
+    if CFGS[e.config] then
       entries = entries + 1
-      states[#states + 1] = { vid = e.vid, state = e.state, len = e.len and math.floor(e.len * 10) / 10 }
+      states[#states + 1] = { vid = e.vid, config = e.config, state = e.state, len = e.len and math.floor(e.len * 10) / 10 }
     end
   end
   local cars = package.loaded['hwTraffic/cars']
-  return { hasConfig = fleet.hasConfig and fleet.hasConfig('us_semi', CFG) or false, semis = config.t.semis,
+  -- how many the pool should hold: fleet.counts scales each kind's n with poolSize (run 20261207_135514: 3 at Medium)
+  local want = 0
+  local okC, n = pcall(fleet.counts, config.v.poolSize)
+  if okC and type(n) == 'table' then
+    for i, k in ipairs(config.POOL or {}) do if k.semi then want = want + (n[i] or 0) end end
+  end
+  return { want = want, hasConfig = fleet.hasConfig and fleet.hasConfig('us_semi', CFG) or false, semis = config.t.semis,
     fleetState = fleet.state, items = items, itemErr = itemErr, entries = entries, states = states,
-    queue = #(fleet.queue or {}), truckLen = cars and cars.truckLen, stats = fleet.stats }
+    queue = #(fleet.queue or {}), assets = fleet.semiAssets and { ok = fleet.semiAssets.ok,
+      copied = fleet.semiAssets.copied, err = fleet.semiAssets.err, reason = fleet.semiAssets.reason },
+    truckLen = cars and cars.truckLen, stats = fleet.stats }
 end
 
 if MODE == 'pool' then
   local o = poolInfo()
-  if not o.hasConfig then error('semi pool: us_semi has no config ' .. CFG .. ' (hwt_semi_proto.zip not installed?)') end
-  if o.entries ~= 2 then error('semi pool: ' .. o.entries .. ' ' .. CFG .. ' in the pool, want 2 (fleet ' .. tostring(o.fleetState) .. ')') end
-  if #o.items ~= 2 or o.itemErr > 0 then
+  if not o.hasConfig then
+    error('semi pool: us_semi has no config ' .. CFG .. ' (mod/vehicles/us_semi missing from this install?)')
+  end
+  if o.entries ~= o.want or o.want < 1 then
+    error('semi pool: ' .. o.entries .. ' light semis in the pool, want ' .. o.want .. ' (fleet ' .. tostring(o.fleetState) .. ')')
+  end
+  if #o.items ~= o.want or o.itemErr > 0 then
     error('semi pool: truck items ' .. #o.items .. ', bad ' .. o.itemErr .. ': ' .. tostring(o.items[1] and o.items[1].err))
   end
   return o
@@ -102,7 +116,7 @@ if MODE == 'install' then
     for i = k + 1, #sw do
       local r = sw[i]
       local e = r.vid and real.byVid[r.vid]
-      if r.dir == 'in' and e and e.config == CFG and #G.bindMs < 60 then G.bindMs[#G.bindMs + 1] = r.ms or -1 end
+      if r.dir == 'in' and e and CFGS[e.config] and #G.bindMs < 60 then G.bindMs[#G.bindMs + 1] = r.ms or -1 end
     end
     G.lastSwap = sw[#sw]
     if not (S.W and S.onCorridor and S.playerCw) then return end
@@ -117,7 +131,7 @@ if MODE == 'install' then
         -- a semi pool entry bound to a car that is no truck
         if c.tier == 'real' and c.vid and not G.mismatchCars[c.id] then
           local e = real.byVid[c.vid]
-          if e and e.config == CFG then
+          if e and CFGS[e.config] then
             G.mismatchCars[c.id] = true
             G.mismatch = G.mismatch + 1
           end
@@ -141,7 +155,7 @@ if MODE == 'install' then
             local e = c.vid and real.byVid[c.vid]
             r.swapCfg = e and e.config or '?'
             G.swaps = G.swaps + 1
-            if r.swapCfg ~= CFG then G.mismatch = G.mismatch + 1 end
+            if not CFGS[r.swapCfg] then G.mismatch = G.mismatch + 1 end
             -- this frame and the two before it (already in `recent`) count as post-swap
             if t >= postUntil then for _, d in ipairs(recent) do addPost(d) end end
             postUntil = t + 2

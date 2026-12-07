@@ -1,10 +1,10 @@
 -- luacheck: max line length 260 (synthetic Collada fixture below)
--- tools/semi_proto/semiassets.lua (prototype, not shipped): the pure part (trim, material copy, idempotence) and the
+-- mod/lua/ge/extensions/hwTraffic/semiassets.lua: the pure part (trim, material copy, idempotence) and the
 -- FS part against a fake file system. No game file is read: the Collada text below is synthetic.
 local S = {}
 
 local function load()
-  return dofile(HW_ROOT .. '/tools/semi_proto/semiassets.lua')
+  return dofile(HW_ROOT .. '/mod/lua/ge/extensions/hwTraffic/semiassets.lua')
 end
 
 local DAE = [[<?xml version="1.0" encoding="utf-8"?>

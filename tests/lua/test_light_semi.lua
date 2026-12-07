@@ -2,6 +2,7 @@
 local config = require('hwTraffic/config')
 local fleet = require('hwTraffic/fleet')
 local tiers = require('hwTraffic/tiers')
+local E = require('engine_stub')
 
 local S = {}
 
@@ -38,6 +39,51 @@ function S.semi_is_reached_sooner_than_a_car()
   T.ok(math.abs((rc - rs) - config.v.semiLead_s) < 1e-6, string.format('semi lead %.2f s (car %.2f, semi %.2f)', rc - rs, rc, rs))
   local close = { s = 6, len = 16.5, lane = 0, v = 20, truck = true }
   T.ok(tiers.reach(close, pm) >= 0, 'never below zero')
+end
+
+-- fleet.semiConfig: the dry van unit when semiassets made its meshes and the game knows the config, else the plain one
+local function withDv(fn)
+  local m = E.models.us_semi
+  m.configs.hwt_articulated_dv = { style = 'Semi Truck', half = { 1.3, 10.6, 2.0 } }
+  local savedA, savedIO = fleet.semiAssets, fleet.assetsIO
+  local ok, err = pcall(fn)
+  m.configs.hwt_articulated_dv = nil
+  fleet.semiAssets, fleet.assetsIO = savedA, savedIO
+  if not ok then error(err, 0) end
+end
+
+function S.semi_config_prefers_the_dry_van_when_its_meshes_are_there()
+  local _, k = truckIndex()
+  T.eq(k.configDv, 'hwt_articulated_dv', 'the pool kind names the dry van config')
+  withDv(function()
+    fleet.semiAssets = { ok = true, copied = false }
+    T.eq(fleet.semiConfig('us_semi', k), 'hwt_articulated_dv', 'meshes there + config known: the dry van one')
+    fleet.semiAssets = { ok = false, err = 'no /vehicles/dryvan/dryvan.dae in this game' }
+    T.eq(fleet.semiConfig('us_semi', k), 'hwt_articulated', 'no meshes: the plain one')
+  end)
+  fleet.semiAssets = { ok = true }
+  T.eq(fleet.semiConfig('us_semi', k), 'hwt_articulated', 'meshes there but the game has no dv config: the plain one')
+  T.eq(fleet.semiConfig('us_semi', { config = 'nope' }), nil, 'no known config: none (the kind is skipped)')
+  fleet.semiAssets = nil
+end
+
+function S.ensure_semi_assets_runs_once_and_falls_back_on_failure()
+  withDv(function()
+    local n = 0
+    fleet.semiAssets = nil
+    -- a game without the stock dryvan: install says no, once; the plain semi is spawned
+    fleet.assetsIO = { exists = function() n = n + 1; return false end }
+    T.eq(fleet.ensureSemiAssets(), false, 'no source: not made')
+    T.eq(fleet.ensureSemiAssets(), false, 'cached')
+    T.eq(n, 1, 'install tried once a session')
+    local _, k = truckIndex()
+    T.eq(fleet.semiConfig('us_semi', k), 'hwt_articulated', 'falls back to the plain semi')
+    -- an io that throws: caught, not made
+    fleet.semiAssets = nil
+    fleet.assetsIO = { exists = function() error('boom') end }
+    T.eq(fleet.ensureSemiAssets(), false, 'an error in install is caught')
+    T.ok(tostring(fleet.semiAssets.err):find('boom', 1, true) ~= nil, 'and recorded')
+  end)
 end
 
 return S

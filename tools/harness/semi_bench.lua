@@ -51,7 +51,7 @@ SB.MODELS = {
   -- look test only (semi-proto-shots): the articulated unit with the common box-truck body instead of the container
   artv = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_vbox.pc' },
   -- 2026-12-07 day: the articulated unit with the stock dryvan meshes copied at runtime into vehicles/us_semi/
-  -- (tools/semi_proto/semiassets.lua; the suite runs the copy first)
+  -- (mod/lua/ge/extensions/hwTraffic/semiassets.lua; the suite runs the copy first)
   artdv = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_dv.pc' },
   -- light pair with the stop-shake / jump-pitch changes (gen.py LPAIR2), against lpair in the same launch
   lpair2 = { model = 'us_semi', config = 'vehicles/us_semi/hwt_light2.pc',
@@ -941,7 +941,7 @@ function SB.phaseEnd()
 end
 
 -- ------------------------------------------------------------------ runtime dry van meshes (semi-proto-assets)
--- tools/semi_proto/semiassets.lua, sent by the suite as the global __semiAssets. op = 'install' | 'force' | 'cleanup'
+-- mod/lua/ge/extensions/hwTraffic/semiassets.lua, sent by the suite as the global __semiAssets. op = 'install' | 'force' | 'cleanup'
 -- | 'state' (which of its files exist). The written files are in the TEST user folder only.
 function SB.assets(a)
   a = a or {}

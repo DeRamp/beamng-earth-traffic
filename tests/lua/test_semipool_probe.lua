@@ -17,7 +17,7 @@ local function stubs(opts)
     saved[k] = package.loaded['hwTraffic/' .. k]
   end
   saved.main = rawget(_G, 'hwTraffic_main')
-  local pool = { { vid = 11, config = 'hwt_articulated', state = 'parked', len = 21.3 },
+  local pool = { { vid = 11, config = opts.dv and 'hwt_articulated_dv' or 'hwt_articulated', state = 'parked', len = 21.3 },
     { vid = 12, config = 'hwt_articulated', state = 'parked', len = 21.3 }, { vid = 13, config = 'sedan', state = 'parked' } }
   local byVid = {}
   for _, e in ipairs(pool) do byVid[e.vid] = e end
@@ -26,11 +26,12 @@ local function stubs(opts)
     { variant = 'truck', model = 'us_semi', config = 'hwt_articulated', vid = 12 } }
   if opts.badItem then items[2] = { variant = 'truck', model = nil, err = 'none of these models is installed: us_semi' } end
   local fleet = { state = 'ready', queue = {}, items = items,
-    stats = { spawned = 3 }, hasConfig = function(_, c) return not opts.noConfig and c == 'hwt_articulated' end }
+    stats = { spawned = 3 }, counts = function() return { 20, opts.want or 2 } end, hasConfig = function(_, c) return not opts.noConfig and c == 'hwt_articulated' end }
   package.loaded['hwTraffic/fade'] = { update = function() end }
   package.loaded['hwTraffic/real'] = real
   package.loaded['hwTraffic/fleet'] = fleet
-  package.loaded['hwTraffic/config'] = { t = { semis = true }, v = { contactGap_m = 12 } }
+  package.loaded['hwTraffic/config'] = { t = { semis = true }, v = { contactGap_m = 12, poolSize = 24 },
+    POOL = { { variant = 'sedan' }, { variant = 'truck', semi = true } } }
   package.loaded['hwTraffic/world'] = { now = function() return 7 end }
   package.loaded['hwTraffic/cars'] = { truckLen = 21.3 }
   local cars = {}
@@ -61,13 +62,18 @@ function S.pool_ok_and_errors()
   local ok, err = pcall(run, 'pool')
   assert(not ok and tostring(err):find('no config hwt_articulated', 1, true), tostring(err))
   restore()
+  -- Medium pool size: fleet.counts plans 3 semis; 2 in the pool is then short (run 20261207_135514 had 3 = right)
+  stubs({ want = 3 })
+  ok, err = pcall(run, 'pool')
+  assert(not ok and tostring(err):find('2 light semis in the pool, want 3', 1, true), tostring(err))
+  restore()
   stubs({ badItem = true })
   ok, err = pcall(run, 'pool')
   assert(not ok and tostring(err):find('truck items 2, bad 1', 1, true), tostring(err))
   restore()
   stubs({ emptyPool = true })
   ok, err = pcall(run, 'pool')
-  assert(not ok and tostring(err):find('0 hwt_articulated in the pool, want 2', 1, true), tostring(err))
+  assert(not ok and tostring(err):find('0 light semis in the pool, want 2', 1, true), tostring(err))
   restore()
 end
 
@@ -77,7 +83,7 @@ local function truck(id, bumper, lat, reachT)
 end
 
 function S.swap_in_time_passes()
-  local st = stubs()
+  local st = stubs({ dv = true })   -- one of the two is the dry van config: both count as the light semi
   run('install')
   -- three semis come in from 120 m bumper gap and are swapped in at 40 m, never closer as models
   for i = 1, 3 do

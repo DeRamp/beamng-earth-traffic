@@ -48,7 +48,7 @@ def dae_names(model):
     # meshes semiassets.lua copies on the player's PC into vehicles/us_semi/ (hwt_<stock dryvan mesh>): counted
     # when the stock dryvan.dae holds the source node, so a renamed or missing stock mesh still fails here
     if model == 'us_semi':
-        sa = open(os.path.join(here, '..', 'semiassets.lua'), encoding='utf-8').read()
+        sa = open(os.path.join(here, '..', '..', '..', 'mod', 'lua', 'ge', 'extensions', 'hwTraffic', 'semiassets.lua'), encoding='utf-8').read()
         wanted = re.findall(r"'(dryvan_[A-Za-z0-9_]+)'", sa[sa.find('M.MESHES'):sa.find('}', sa.find('M.MESHES'))])
         z = zipfile.ZipFile(os.path.join(GAME, 'dryvan.zip'))
         txt = z.read('vehicles/dryvan/dryvan.dae').decode('utf-8', 'replace')

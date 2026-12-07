@@ -1951,7 +1951,8 @@ SHOT_VIEWS = ('rear0', 'rearclose', 'rear34l', 'rear34r', 'side', 'front')
 
 
 def _assets_chunk():
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'semi_proto', 'semiassets.lua'),
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'mod', 'lua', 'ge', 'extensions', 'hwTraffic',
+                            'semiassets.lua'),
                encoding='utf-8').read()
     return {'do': 'lua', 'code': "rawset(_G, '__semiAssets', (function()\n" + src + "\nend)())\n"
                                   "return { loaded = __semiAssets ~= nil, version = __semiAssets and __semiAssets.VERSION }",
@@ -2099,8 +2100,8 @@ SUITES['semi-proto-render'] = {'no_mod': True, 'steps': SEMI_PROTO_START
 
 # ------------------------------------------------------------------ the light semi in hwTraffic's pool (PR 135)
 # Coordinator 2026-12-07: with config.t.semis on (in memory, this run only; config.lua keeps false), the pool's truck
-# kind is us_semi config hwt_articulated (n 2). Needs tools/semi_proto/install_test.py first (hwt_semi_proto.zip in
-# the TEST mods: the config is not in mod/ yet). BeamNG.Earth, I-405 midday (free flow, the most passing), about 5 min
+# kind is us_semi config hwt_articulated (n 2), the dry van hwt_articulated_dv when fleet.ensureSemiAssets made its
+# meshes. The mod ships both configs (mod/vehicles/us_semi, 2026-12-07): no prototype zip needed. BeamNG.Earth, I-405 midday (free flow, the most passing), about 5 min
 # of driving. Questions: do the semis spawn in the pool, do model semis swap in before the player reaches them, does
 # the player ever touch a model car, frame time. tools/harness/semipool_probe.lua; contact_probe.lua for touches.
 _SEMIPOOL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'semipool_probe.lua'), encoding='utf-8').read()
