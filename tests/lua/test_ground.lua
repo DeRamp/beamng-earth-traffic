@@ -560,4 +560,41 @@ function S.graph_line_heights_are_the_road()
   if not savedVec then vec3 = nil end
 end
 
+-- In game 2026-12-07 (E115 in a cutting under an overpass, owner: "they spawn on top, because of the bridge"): past
+-- the road graph the line went on along Earth's distant routes, whose heights there were 8 m over the road (the deck's
+-- height). Only the graph's stretch (spec.lineZ = { a, b }) is the road; past it the profile measures the road as on
+-- any other line: not the line's height, not the deck over the road.
+function S.route_heights_past_the_graph_are_not_the_road()
+  local saved, savedVec = rawget(_G, 'be'), rawget(_G, 'vec3')
+  local function road(y) return 0.02 * y end
+  be = { getSurfaceHeightBelow = function(_, q)
+    local hits = { road(q.y) }
+    if q.y >= 1300 and q.y <= 1330 then hits[#hits + 1] = road(q.y) + 8 end   -- the overpass deck
+    local best = -1e10
+    for _, h in ipairs(hits) do if h <= q.z and h > best then best = h end end
+    return best
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2400, 50 do pts[#pts + 1] = { 0, y, road(y) + (y > 1000 and 8 or 0) } end   -- routes past 1000 m: 8 m up
+  local cw = { id = 'MIX', line = geo.polyline(pts), spec = { lineZ = { 0, 1000 } } }
+  T.ok(ground.lineZ(cw, 500) and not ground.lineZ(cw, 1200) and not ground.lineZ(cw), 'the graph stretch only')
+  ground.reset()
+  local i0 = ground.seed(cw, 100, road(100) + 0.3, 0)
+  for _ = 1, 20 do ground.update(cw, i0, 1700, 100, 0, 40) end
+  local worst, at = 0, 0
+  for s = 0, 1700, 5 do
+    local z = ground.at(cw, s)
+    if z then
+      local e = math.abs(z - road(s))
+      if e > worst then worst, at = e, s end
+    end
+  end
+  T.ok(worst < 0.6, string.format('profile on the road past the graph too, under the deck: worst %.2f m at s %d', worst, at))
+  local zs = ground.zShown(cw, 2100, road(2100) + 8)
+  T.ok(zs == nil or math.abs(zs - (road(2100) + 8)) > 1, 'impostor past the profile: not the route height')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S

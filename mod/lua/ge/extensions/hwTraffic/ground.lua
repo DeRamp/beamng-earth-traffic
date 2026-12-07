@@ -159,7 +159,16 @@ end
 -- The band is narrower than the usual one (same drive): rays on the line hit the top of the median barrier and the
 -- snow on it 1.5-2.4 m over the road, inside +-2.5 m, and puppets 120-240 m out rode on it.
 M.LINE_UP, M.LINE_DOWN = 0.75, 1.5
-local function lineZ(cw) return cw.spec and cw.spec.lineZ end
+-- spec.lineZ: true (the whole line) or { a, b }, the stretch (m along the line) traced from the road graph. A line
+-- carried on along Earth's distant routes (mapstream.extendFromRoutes) has heights from Earth's coarser route tiles
+-- there: in game 2026-12-07 (E115 in a cutting under an overpass) 7-8 m over the road, and the rays on the deck
+-- "confirmed" them: soft bodies were set down on the deck height and fell onto the cars below. Those heights are
+-- only a guess, as on any other line.
+local function lineZ(cw, s)
+  local z = cw.spec and cw.spec.lineZ
+  if type(z) == 'table' then return s ~= nil and s >= z[1] and s <= z[2] end
+  return z == true
+end
 M.lineZ = lineZ
 local function fill(cw, p, i, from, dirn, now)
   local zPrev = p.z[from]
@@ -173,7 +182,7 @@ local function fill(cw, p, i, from, dirn, now)
   p.run = p.run or {}
   if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i], p.run[i] = zExp, true, now, run + 1; return end
   local x, y, zl, ldx, ldy = geo.sample(cw.line, s, 0)
-  if lineZ(cw) and zl then
+  if lineZ(cw, s) and zl then
     local g = probe(x, y, zl, M.LINE_UP, M.LINE_DOWN)
     if g then p.z[i], p.est[i], p.run[i] = g, nil, nil
     else p.z[i], p.est[i], p.run[i] = zl, true, nil; M.stats.estimated = M.stats.estimated + 1 end
@@ -365,7 +374,7 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now)
   car.zMeasured = zp ~= nil
   if not zp then
     -- past the profile, a line with the road's heights is the road (2026-12-07); else the guesses below
-    local zn = cw and (lineZ(cw) and zLine or M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))
+    local zn = cw and (lineZ(cw, sc) and zLine or M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))
     if zn then return zn + (car.zr or 0) end
     return zLine + (car.zc or 0)
   end
@@ -571,7 +580,7 @@ function M.zShown(cw, s, zLine)
     if p.z[i] and not p.est[i] then return M.at(cw, s) end
   end
   -- a line with the road's heights (2026-12-07): no far rays from 800 m up (trees, decks) and no grade guesses
-  if lineZ(cw) then return zLine end
+  if lineZ(cw, s) then return zLine end
   local z = M.farAt(cw, s)
   if z then return z end
   local f = M.far[cw.id]

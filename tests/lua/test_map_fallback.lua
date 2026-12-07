@@ -564,6 +564,23 @@ function S.estimated_road_grows_on_for_a_player_on_b()
   cleanup(main)
 end
 
+-- spec.lineZ (ground.lua) through cuts and moves: true stays true, a stretch moves and is clipped
+function S.line_heights_stretch_follows_cuts()
+  local mapstream = require('hwTraffic/mapstream')
+  T.eq(mapstream.zRange(true, -100, 500), true, 'a wholly traced line stays so')
+  T.eq(mapstream.zRange(nil, 0, 500), nil, 'no heights: none')
+  local r = mapstream.zRange({ 0, 1000 }, -400, 1000)
+  T.ok(r and r[1] == 0 and r[2] == 600, 'cut at 400: the first 600 m')
+  r = mapstream.zRange({ 0, 1000 }, 300, 2000)
+  T.ok(r and r[1] == 300 and r[2] == 1300, 'routes in front: moved on')
+  T.eq(mapstream.zRange({ 0, 1000 }, -1200, 500), nil, 'cut past the stretch: nothing left')
+  local spec = { points = { { 0, 0, 0 }, { 0, 1000, 0 }, { 0, 2000, 0 } }, lanes = 2, speed_kmh = 100, ramps = {},
+    lineZ = { 0, 1200 } }
+  local c = mapstream.cutSpec(spec, 500, 1800)
+  T.ok(c.lineZ and math.abs(c.lineZ[1]) < 1e-6 and math.abs(c.lineZ[2] - 700) < 1e-6, 'cutSpec moves the stretch')
+  T.ok(spec.lineZ[1] == 0 and spec.lineZ[2] == 1200, 'the original spec untouched')
+end
+
 -- mapstream.prepare: lines paired by direction, not by id; the player's own line far from every new one is "lost"
 function S.grow_pairs_lines_by_direction()
   local mapstream = require('hwTraffic/mapstream')
@@ -730,6 +747,12 @@ function S.estimated_road_runs_on_along_earths_routes()
   T.ok(B and B.line.length > 4500, string.format('the other way too: %.0f m', B and B.line.length or 0))
   local bx, by = geo.sample(B.line, 0, 0)
   T.ok(by > 4500 and math.abs(bx + 25) < 3, string.format('B starts far ahead on the southbound line (%.0f, %.0f)', bx, by))
+  -- the graph's heights only where the graph traced it (ground.lua lineZ: the routes' heights are a guess)
+  local zA, zB = A.spec.lineZ, B.spec.lineZ
+  T.ok(type(zA) == 'table' and zA[2] < A.line.length - 2000, string.format('A: graph heights end before the routes (%s of %.0f m)',
+    type(zA) == 'table' and math.floor(zA[2]) or tostring(zA), A.line.length))
+  T.ok(type(zB) == 'table' and zB[1] > 2000, string.format('B: graph heights start after the routes in front (%s)',
+    type(zB) == 'table' and math.floor(zB[1]) or tostring(zB)))
   -- driving on: never reloaded
   local cor = S2.cor
   for _ = 1, 4 do

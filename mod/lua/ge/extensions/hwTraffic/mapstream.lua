@@ -28,6 +28,17 @@ M.stats = { grown = 0, failed = 0, lastWhy = nil, lastMs = 0, lastWarmMs = 0 }
 
 local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
 
+-- spec.lineZ (ground.lua: true, or { a, b } the stretch traced from the road graph) of a line of length len whose
+-- points moved by off m along it: { a, b } clipped to [0, len], nil when nothing of it is left. true is the whole
+-- line (a cut of a wholly traced line stays wholly traced).
+function M.zRange(z, off, len)
+  if z == true then return true end
+  if type(z) ~= 'table' then return nil end
+  local a, b = math.max(0, z[1] + off), math.min(len, z[2] + off)
+  if b - a < 1 then return nil end
+  return { a, b }
+end
+
 -- [a, b] (m along its line) of a corridor spec (game-coordinate points, per-segment lanes and speeds, ramps at s_m):
 -- a new spec, its ramps shifted to start at 0
 function M.cutSpec(spec, a, b)
@@ -67,6 +78,7 @@ function M.cutSpec(spec, a, b)
   out.lanes = type(L) == 'table' and lanes or L
   out.speed_kmh = type(V) == 'table' and speeds or V
   out.chain = nil
+  out.lineZ = M.zRange(spec.lineZ, -a, b - a)
   return out
 end
 
@@ -304,6 +316,8 @@ function M.extendFromRoutes(cor, routes)
   local na = {}
   for k, v in pairs(spec) do na[k] = v end
   na.points = pts
+  -- (the graph's heights end where the routes take over: ground.lua lineZ)
+  na.lineZ = M.zRange(spec.lineZ == true and { 0, L.length } or spec.lineZ, 0, L.length)
   if type(spec.lanes) == 'table' then na.lanes = lanes end
   if type(spec.speed_kmh) == 'table' then na.speed_kmh = speeds end
   local nA = rebuilt(A, na)
@@ -332,6 +346,8 @@ function M.extendFromRoutes(cor, routes)
         local fl = geo.polyline(front)
         local x1, y1 = front[#front][1], front[#front][2]
         local shift = (fl and fl.length or 0) + math.sqrt((bs.points[1][1] - x1) ^ 2 + (bs.points[1][2] - y1) ^ 2)
+        -- (the routes in front of it: the graph's heights start shift m on, ground.lua lineZ)
+        nb.lineZ = M.zRange(bs.lineZ == true and { 0, B.line.length } or bs.lineZ, shift, shift + B.line.length)
         local function prefixed(t, v)
           if type(t) ~= 'table' then return t end
           local out = {}
