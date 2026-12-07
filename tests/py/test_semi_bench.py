@@ -47,9 +47,9 @@ castRayStatic = function() return 4 end
 be = { getPhysicsRunning = function() return true end, setPhysicsRunning = function() end }
 -- a straight one-way road north (n1..n40, 100 m apart, 120 km/h) with a 25 m/s ramp off n12 to the east
 local nodes = {}
+-- stored as the game's final graph is: single-sided, under the outNode only (map.lua convertToSingleSided)
 local function link(a, b, v)
-  nodes[a].links[b] = { oneWay = true, inNode = a, outNode = b, speedLimit = v }
-  nodes[b].links[a] = nodes[a].links[b]
+  nodes[b].links[a] = { oneWay = true, inNode = a, outNode = b, speedLimit = v }
 end
 for i = 1, 40 do nodes['n' .. i] = { pos = vec3(0, (i - 1) * 100, 10), radius = 7, links = {} } end
 for i = 1, 39 do link('n' .. i, 'n' .. (i + 1), 33.3) end

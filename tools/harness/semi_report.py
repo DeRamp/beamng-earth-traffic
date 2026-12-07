@@ -143,7 +143,7 @@ def crash_tables(recs):
     out.append('|' + '---|' * 12)
     for r in cr:
         for vname, v in sorted((r.get('vehicles') or {}).items()):
-            out.append('| ' + ' | '.join([str(r.get('mode')), str(r.get('valid')), f(r.get('impactKmh'), 0),
+            out.append('| ' + ' | '.join([f"{r.get('mode')} (aim {f(r.get('aimErrDeg'), 1)} deg, straight {r.get('straight')} tol {r.get('straightTol')})", str(r.get('valid')), f(r.get('impactKmh'), 0),
                                           str(r.get('exploded')),
                                           f"{r.get('coupledBefore')}/{r.get('coupledAfter')}/{r.get('coupledThroughout')}",
                                           f(r.get('hitchMax')), vname,
@@ -207,9 +207,10 @@ def spike_tables(recs):
             out.append(f"  - trailers in traffic table: {r.get('trailersInTraffic')}, traffic state {r.get('state')}")
         elif k == 'respawn':
             out.append(f"- respawn {r.get('tag')} (#{r.get('n')}{', FORCED' if r.get('forced') else ''}): hasTrailer {r.get('hasTrailer')}, speed in first "
-                       f"1.5 s {f(r.get('speedMin1s'), 1)}..{f(r.get('speedMax1s'), 1)} m/s, hitch at 0.5/2/6 s "
+                       f"1.5 s {f(r.get('speedMin1s'), 1)}..{f(r.get('speedMax1s'), 1)} m/s (at 0.5/1/2/6 s {f(r.get('speedAt05'), 1)}/"
+                       f"{f(r.get('speedAt1'), 1)}/{f(r.get('speedAt2'), 1)}/{f(r.get('speedAt6'), 1)}), hitch at 0.5/2/6 s "
                        f"{f(r.get('hitchAt05'))}/{f(r.get('hitchAt2'))}/{f(r.get('hitchAt6'))} m, coupled at 6 s "
-                       f"{r.get('coupledAt6')}, trailer active {r.get('trailerActive')}, trailer wheel margin "
+                       f"{r.get('coupledAt6')} (throughout from 0.5 s {r.get('coupledFrom05')}), trailer active {r.get('trailerActive')}, trailer wheel margin "
                        f"{f(r.get('trailerWheelMargin'))} m, overlaps {r.get('overlaps')}, moved "
                        f"{f(r.get('movedFrom'), 0)} m")
         elif k == 'respawn_unforced':
@@ -243,6 +244,9 @@ def report(run_dir):
                      f"{setup.get('othersAtStart')}, fps limits on: {bad or 'none'} (reason {lim.get('reason')})")
         mk = g(setup, 'metrics', 'keys') or []
         lines.append(f"- engine metric keys ({len(mk)}): {', '.join(k.split('=')[0] for k in mk) or 'NONE (no split)'}")
+        if (g(setup, 'metrics', 'poly') or -1) < 0 and (g(setup, 'metrics', 'draws') or -1) < 0:
+            lines.append('- render triangles / draw calls: not exposed by this game build ($GFXDeviceStatistics reads -1, '
+                         'also with the GPU timing overlay on; Engine.Render has no getter): tris and draws columns stay empty')
         if setup.get('hwTrafficMain') or bad:
             lines.append('- **INVALID**: the mod is loaded or an fps limit is on')
         lines.append('')

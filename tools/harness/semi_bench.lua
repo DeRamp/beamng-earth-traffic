@@ -157,20 +157,38 @@ function SB.stats(xs)
 end
 
 -- ------------------------------------------------------------------ the road: a fixed route on the level's fastest road
+-- one-way links as a directed adjacency: inNode -> outNode. The game's final graph is single-sided
+-- (map.lua convertToSingleSided keeps nodes[n].links[l] only when inNode == l), so a link is never found under its
+-- inNode; read both sides and key by inNode/outNode, whichever way the table is stored.
+local adjCache = setmetatable({}, { __mode = 'k' })
+local function oneWayAdj(nodes)
+  local adj = adjCache[nodes]
+  if adj then return adj end
+  adj = {}
+  local seen = {}
+  for _, n in pairs(nodes) do
+    for _, l in pairs(n.links or {}) do
+      if l.oneWay and not seen[l] and l.inNode and l.outNode and nodes[l.inNode] and nodes[l.outNode] then
+        seen[l] = true
+        adj[l.inNode] = adj[l.inNode] or {}
+        adj[l.inNode][l.outNode] = l
+      end
+    end
+  end
+  adjCache[nodes] = adj
+  return adj
+end
+SB.oneWayAdj = oneWayAdj
+
 local function linkOut(nodes, from, to)
-  local l = nodes[from] and nodes[from].links and nodes[from].links[to]
-  if l and l.oneWay and l.inNode == from then return l end
-  return nil
+  local a = oneWayAdj(nodes)[from]
+  return a and a[to] or nil
 end
 
--- outgoing one-way links of node `name` (a one-way link runs inNode -> outNode: suites.FREEWAY note)
+-- outgoing one-way links of node `name` (a one-way link runs inNode -> outNode)
 local function outgoing(nodes, name)
   local res = {}
-  local n = nodes[name]
-  if not n or not n.links then return res end
-  for other, l in pairs(n.links) do
-    if l.oneWay and l.inNode == name and nodes[other] then res[#res + 1] = { to = other, l = l } end
-  end
+  for other, l in pairs(oneWayAdj(nodes)[name] or {}) do res[#res + 1] = { to = other, l = l } end
   table.sort(res, function(a, b) return a.to < b.to end)   -- deterministic order
   return res
 end
@@ -229,12 +247,10 @@ function SB.buildRoute(minLen)
   local m = map.getMap()
   local nodes = m.nodes
   local cands = {}
-  for name, n in pairs(nodes) do
-    for other, l in pairs(n.links or {}) do
-      if l.oneWay and l.inNode == name and nodes[other] then
-        local d = n.pos:distance(nodes[other].pos)
-        if d > 40 then cands[#cands + 1] = { a = name, b = other, v = l.speedLimit or 0, d = d } end
-      end
+  for name, outs in pairs(oneWayAdj(nodes)) do
+    for other, l in pairs(outs) do
+      local d = nodes[name].pos:distance(nodes[other].pos)
+      if d > 40 then cands[#cands + 1] = { a = name, b = other, v = l.speedLimit or 0, d = d } end
     end
   end
   table.sort(cands, function(x, y)
@@ -555,13 +571,27 @@ function SB.ready()
       e.isCoupled, e.hitch = c, d
       if not c then
         all = false
-        if (e.places or 0) < 2 and clock() - (e.placedT or 0) > 3 then SB.place(e) end
+        -- placed again (at most 3 times) when the kingpin is off the fifth wheel 3 s after a place (it often lands
+        -- ~0.48 m off and the second place latches); the kingpin can also sit on the fifth wheel (< 0.2 m) with no
+        -- coupler link because the auto-coupling window that placeTrailer opens closed first (run 20261207_010337,
+        -- pair_2: hitch 0.108 m after two places): then that window is opened again every second
+        local since = clock() - (e.placedT or 0)
+        if (e.places or 0) < 3 and since > 3 and not (d >= 0 and d < 0.15) then
+          SB.place(e)
+        elseif d >= 0 and d < 0.2 and since > 1 and clock() - (e.recoupleT or 0) > 1 then
+          e.recoupleT = clock()
+          e.recouples = (e.recouples or 0) + 1
+          pcall(function()
+            getObjectByID(e.id):queueLuaCommand('beamstate.activateAutoCoupling("fifthwheel_v2")')
+          end)
+        end
       end
-      info[#info + 1] = { id = e.id, coupled = c, registered = SB.registered(e), hitch = d, places = e.places }
+      info[#info + 1] = { id = e.id, coupled = c, registered = SB.registered(e), hitch = d, places = e.places,
+        recouples = e.recouples }
     end
   end
   local waited = clock() - (SB.spawnedT or clock())
-  local done = all or waited > 10
+  local done = all or waited > 15
   if done and not SB.readyLogged then
     SB.readyLogged = true
     SB.out({ k = 'coupled', pairs = n, allCoupled = all, waited = waited, info = info })
@@ -791,37 +821,45 @@ local function monUpdate()
   end
 end
 
--- the pair parked mid-route (s0 + 1200), the car 60 m behind the trailer's kingpin (rear) or 45 m ahead of the
+-- the pair parked on the first straight after s0 + 800, the car 30 m behind the trailer (rear) or 30 m ahead of the
 -- tractor facing it (front), all on the centre line
--- the first straight (heading change < 2 deg over +-100 m) from s0 + 800 on
-function SB.straightAt(from)
+-- the first straight from s0 + 800 on: heading change under tol over +-100 m. Tolerance 2 deg first, then 4 and 6
+-- (run 20261207_011737: West Coast USA's fastest road has no 2 deg straight, so every crash read straight = false)
+function SB.straightAt(from, tol)
   local r = SB.route
-  for s = from, r.len - 150, 10 do
-    local _, d1 = SB.pose(s - 100, 0)
-    local _, d2 = SB.pose(s + 100, 0)
-    local _, d3 = SB.pose(s, 0)
-    if d1:dot(d2) > math.cos(math.rad(2)) and d1:dot(d3) > math.cos(math.rad(2)) then return s end
+  for _, t in ipairs(tol and { tol } or { 2, 4, 6 }) do
+    local c = math.cos(math.rad(t))
+    for s = from, r.len - 150, 10 do
+      local _, d1 = SB.pose(s - 100, 0)
+      local _, d2 = SB.pose(s + 100, 0)
+      local _, d3 = SB.pose(s, 0)
+      if d1:dot(d2) > c and d1:dot(d3) > c then return s, t end
+    end
   end
   return nil
 end
 
 function SB.crashSetup(a)
   SB.clearAll()
-  local s = SB.straightAt(SB.s0 + (a.sOff or 800)) or (SB.s0 + 1200)
+  local sStr, tol = SB.straightAt(SB.s0 + (a.sOff or 800))
+  local s = sStr or (SB.s0 + 1200)
   local e = SB.spawnOne('pair', s, 0)
-  SB.crash = { mode = a.mode, pair = e, s = s, straight = SB.straightAt(SB.s0 + (a.sOff or 800)) ~= nil }
-  -- the car on the line of what it will hit: behind the trailer along the trailer's heading ('rear'), or ahead of the
-  -- tractor facing it ('front'); spawned only now that the pair stands where placeTrailer put it
+  SB.crash = { mode = a.mode, pair = e, s = s, straight = sStr ~= nil, straightTol = tol }
+  -- the car on the route's centre line, 30 m behind the trailer ('rear') or 30 m ahead of the tractor ('front'),
+  -- turned to face what it will hit (run 20261207_011737: placed along the trailer's own heading it started 17 deg
+  -- off and hit something else after 0.23 s); spawned only now that the pair stands where placeTrailer put it
   local tgt = getObjectByID(a.mode == 'front' and e.id or e.trailer)
   local c = { kind = 'car', s = s, lat = 0 }
   if tgt then
-    local tp, td = vec3(tgt:getPosition()), vec3(tgt:getDirectionVector())
-    td.z = 0
-    td = td:normalized()
-    local cp = a.mode == 'front' and (tp + td * 45) or (tp - td * 60)
-    local cd = a.mode == 'front' and (td * -1) or td
-    local z = groundZ(cp.x, cp.y, tp.z) or tp.z
-    c.id = spawnVeh(SB.MODELS.car.model, SB.MODELS.car.config, vec3(cp.x, cp.y, z + 0.3), cd, true)
+    local tp = vec3(tgt:getPosition())
+    local ts = SB.project(tp)
+    -- 30 m run-up: from 60 m the coasting car was down to 84 km/h at impact (run 20261207_012302)
+    c.s = a.mode == 'front' and (ts + 30) or (ts - 30)
+    local cp = SB.pose(c.s, 0)
+    local cd = vec3(tp.x - cp.x, tp.y - cp.y, 0):normalized()
+    local z = groundZ(cp.x, cp.y, cp.z) or cp.z
+    -- not a safe spawn: safeSpawn may shift the car off the line it was aimed along
+    c.id = spawnVeh(SB.MODELS.car.model, SB.MODELS.car.config, vec3(cp.x, cp.y, z + 0.3), cd, false)
     if c.id then SB.veh[#SB.veh + 1] = c else c.err = 'car spawn failed' end
   else
     c.err = 'no target'
@@ -912,10 +950,10 @@ function SB.crashEnd()
     vs[name(id)] = x
   end
   SB.monOn = false
-  -- valid: the car hit at 85 km/h or more on a straight (else the numbers say nothing about a 100 km/h hit)
-  local valid = impact ~= nil and impact * 3.6 >= 85 and cr.straight
+  -- valid: the car hit at 85 km/h or more on a straight, aimed within 5 deg (else the numbers say nothing about a 100 km/h hit)
+  local valid = impact ~= nil and impact * 3.6 >= 85 and cr.straight and (cr.aimErr or 99) < 5
   local rec = SB.out({ k = 'crash', mode = cr.mode, impactKmh = impact and impact * 3.6, tImpact = tImpact,
-    valid = valid, straight = cr.straight, aimErrDeg = cr.aimErr, registeredAfter = SB.registered(cr.pair),
+    valid = valid, straight = cr.straight, straightTol = cr.straightTol, aimErrDeg = cr.aimErr, registeredAfter = SB.registered(cr.pair),
     vehicles = vs, exploded = exploded, coupledBefore = cr.coupledBefore, coupledAfter = SB.coupled(cr.pair),
     coupledThroughout = cr.coupledSeen, hitchBefore = cr.hitchBefore, hitchMax = cr.hitch,
     frameMs = frames and frames.ms })
@@ -1291,6 +1329,12 @@ function SB.trafficJoin()
   return rec
 end
 
+-- nil without a trailer, else true / false
+local function ifTrailer(e, v)
+  if not e.trailer then return nil end
+  return v and true or false
+end
+
 -- every frame: a respawn (respawnCount changes) starts a 6 s follow of tractor + trailer
 local function watchUpdate()
   if not gameplay_traffic or #SB.watch == 0 then return end
@@ -1310,14 +1354,26 @@ local function watchUpdate()
         vr = ot and vec3(ot:getVelocity()):length() or -1, hitch = e.trailer and SB.hitchDist(e) or -1,
         coupled = e.trailer and SB.coupled(e) or false, trActive = ot and ot:getActive() or false }
       if dt > 6 then
+        -- the frames of the respawn teleport itself report the jump as a velocity (run 20261207_011826: 152071
+        -- m/s): speeds over 80 m/s are left out (as checkers._physical does), and hitchMax only counts from 0.5 s
         local vmax, vmin, hitchMax, h05, h2, h6 = -99, 99, 0, nil, nil, nil
+        local v05, v1, v2, v6, coupledAll = nil, nil, nil, nil, true
         for _, r in ipairs(f.rows) do
-          if r.t <= 1.5 then vmax = math.max(vmax, r.v); vmin = math.min(vmin, r.v) end
-          hitchMax = math.max(hitchMax, r.hitch)
+          local phys = math.abs(r.v) <= 80
+          if r.t <= 1.5 and phys then vmax = math.max(vmax, r.v); vmin = math.min(vmin, r.v) end
+          if r.t >= 0.5 then hitchMax = math.max(hitchMax, r.hitch) end
+          if r.t >= 0.5 and e.trailer and not r.coupled then coupledAll = false end
           if not h05 and r.t >= 0.5 then h05 = r.hitch end
           if not h2 and r.t >= 2 then h2 = r.hitch end
+          if phys then
+            if not v05 and r.t >= 0.5 then v05 = r.v end
+            if not v1 and r.t >= 1 then v1 = r.v end
+            if not v2 and r.t >= 2 then v2 = r.v end
+            v6 = r.v
+          end
           h6 = r.hitch
         end
+        if vmax == -99 then vmax, vmin = nil, nil end
         local worst, gap, ovl = nil, nil, nil
         if e.trailer then
           e.twn = e.twn or wheelNodes(e.trailer)
@@ -1328,7 +1384,10 @@ local function watchUpdate()
         SB.out({ k = 'respawn', tag = e.tag, id = e.id, n = e.lastRespawn, hasTrailer = f.hasTrailer,
           forced = e.forced or false,
           speedMax1s = vmax, speedMin1s = vmin, hitchAt05 = h05, hitchAt2 = h2, hitchAt6 = h6, hitchMax = hitchMax,
-          coupledAt6 = e.trailer and SB.coupled(e) or nil, registeredAt6 = e.trailer and SB.registered(e) or nil,
+          speedAt05 = v05, speedAt1 = v1, speedAt2 = v2, speedAt6 = v6,
+          -- `x and false or nil` is nil: a decoupled trailer read as "no trailer" (run 20261207_011826, T2)
+          coupledAt6 = ifTrailer(e, SB.coupled(e)), coupledFrom05 = ifTrailer(e, coupledAll),
+          registeredAt6 = ifTrailer(e, SB.registered(e)),
           trailerActive = ot and ot:getActive() or false,
           trailerWheelMargin = worst, trailerGroundGap = gap, overlaps = ovl,
           movedFrom = f.pos0:distance(vec3(o:getPosition())) })
