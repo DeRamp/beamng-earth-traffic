@@ -130,6 +130,13 @@ function S.player_put_into_a_pool_car_is_put_back()
     real.guardPlayer()
     T.eq(entered, own, 'put back into his own car')
     T.eq(real.stats.playerRestored, n + 1, 'counted')
+    -- his own car gone: nothing to enter, and the watchdog must not park the car he sits in
+    entered = nil
+    real.ownPlayerVid = 999999
+    E.player = pool
+    real.guardPlayer()
+    T.eq(entered, nil, 'no car to go back to')
+    T.eq(real.playerVid, pool.id, 'the watchdog knows which car he is in (never parked)')
   end)
   E.player, real.byVid[pool.id], real.ownPlayerVid, be.enterVehicle = savedP, savedB, savedO, savedEnter
   if not ok then error(err, 0) end

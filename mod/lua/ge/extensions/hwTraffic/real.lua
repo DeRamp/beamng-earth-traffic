@@ -1472,15 +1472,21 @@ end
 -- watchdog below would then park the car he sits in 1.5 km away. Every frame: remember his own car; if he is in a
 -- pool car, put him back into it.
 M.ownPlayerVid = nil
+M.playerVid = nil         -- the player's vehicle id this frame (the watchdog never parks it)
 function M.guardPlayer()
   local ok, id = pcall(function() return be:getPlayerVehicleID(0) end)
-  if not ok or type(id) ~= 'number' or id < 0 then return end
+  if not ok or type(id) ~= 'number' or id < 0 then M.playerVid = nil; return end
+  M.playerVid = id
   if M.byVid[id] or M.byTrailer[id] then
-    local own = M.ownPlayerVid and world.getObj(M.ownPlayerVid)
-    if own and M.ownPlayerVid ~= id then
-      pcall(function() be:enterVehicle(0, own) end)
+    local ownId = M.ownPlayerVid
+    local own = ownId and ownId ~= id and not M.byVid[ownId] and not M.byTrailer[ownId] and world.getObj(ownId)
+    local t = now()
+    if own and t - (M.guardT or -1e9) > 0.5 then
+      M.guardT = t
+      local okE = pcall(function() be:enterVehicle(0, own) end)
       M.stats.playerRestored = (M.stats.playerRestored or 0) + 1
-      diag.log('W', 'real', 'the game put the player into pool car %d; put him back into his car %d', id, M.ownPlayerVid)
+      diag.log('W', 'real', 'the game put the player into pool car %d; %s his car %d', id,
+        okE and 'put him back into' or 'could not put him back into', ownId)
     end
   else
     M.ownPlayerVid = id
@@ -1494,7 +1500,8 @@ local function watchdog(t)
   if t - (M.watchT or -1e9) < 1.0 then return end
   M.watchT = t
   for _, e in ipairs(M.pool) do
-    if e.state == 'parked' then
+    -- never park the car the player sits in (guardPlayer could not put him back: his own car is gone)
+    if e.state == 'parked' and e.vid ~= M.playerVid then
       local veh = world.getObj(e.vid)
       if veh then
         local okA, active = pcall(function() return veh:getActive() end)
