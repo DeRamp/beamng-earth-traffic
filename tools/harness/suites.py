@@ -2120,6 +2120,11 @@ if G.swaps < 3 then error('INCONCLUSIVE: semi pool: only ' .. G.swaps .. ' semi 
 if (G.capHits or 0) > 0 then error('INCONCLUSIVE: semi pool: truck table full (' .. G.capHits .. ' trucks not recorded)') end
 local main = rawget(_G, 'hwTraffic_main'); local S = main and main.S
 local ms = S and S.W and S.playerCw and S.W.mic[S.playerCw]
+local st = package.loaded['hwTraffic/stream']
+local rl = st and st.stats and st.stats.reloads
+if G.reloads0 ~= nil and rl ~= G.reloads0 then
+  error('INCONCLUSIVE: semi pool: the corridor reloaded during the drive (' .. tostring(G.reloads0) .. ' -> ' .. tostring(rl) .. ')')
+end
 if G.wantShare and not (ms and ms.truckShare and math.abs(ms.truckShare - G.wantShare) < 1e-6) then
   error('INCONCLUSIVE: semi pool: truck share ' .. tostring(ms and ms.truckShare) .. ' at the end, set ' .. G.wantShare .. ' (corridor reloaded?)')
 end
@@ -2133,6 +2138,8 @@ _SEMIPOOL_SHARE_NEW = ("local m = package.loaded['hwTraffic/micro']; if not m th
                        "m.__hwtNewOrig = m.__hwtNewOrig or m.new; local o = m.__hwtNewOrig; "
                        "m.new = function(...) local ms = o(...); if ms then ms.truckShare = 0.2 end; return ms end; "
                        "return true")
+_SEMIPOOL_SHARE_UNDO = ("local m = package.loaded['hwTraffic/micro']; "
+                        "if m and m.__hwtNewOrig then m.new = m.__hwtNewOrig end; return true")
 SUITES['semi-pool'] = {
     'earth': True,
     'steps': earth_start(**dict(I405_BUSY_US, hour=12.5))
@@ -2151,7 +2158,10 @@ SUITES['semi-pool'] = {
         {'do': 'lua', 'code': _SEMIPOOL % 'install', 'timeout': 10, 'save': 'semipool_install'}],
         around_audit=([{'do': 'lua', 'code': _SEMIPOOL_PAUSE % 'true', 'timeout': 10}],
                       [{'do': 'lua', 'code': _SEMIPOOL_PAUSE % 'false', 'timeout': 10}]))
-    + [{'do': 'lua', 'code': _SEMIPOOL % 'summary', 'timeout': 10, 'save': 'semipool_summary'},
+    # the wrap undone before anything can fail (a batch attaches the next suite to this game; contrarian c61b5b2).
+    # The pool resize, t.semis and the probe wraps stay: run semi-pool alone or last in a launch.
+    + [{'do': 'lua', 'code': _SEMIPOOL_SHARE_UNDO, 'timeout': 10, 'save': 'semipool_share_undo'},
+       {'do': 'lua', 'code': _SEMIPOOL % 'summary', 'timeout': 10, 'save': 'semipool_summary'},
        {'do': 'lua', 'code': _CONTACT % 'summary', 'timeout': 10, 'save': 'semipool_contact'},
        {'do': 'lua', 'code': _SEMIPOOL % 'pool', 'timeout': 10, 'save': 'semipool_pool_end'},
        {'do': 'lua', 'code': _CONTACT_GATE.replace('release smoke', 'semi pool'), 'timeout': 10,

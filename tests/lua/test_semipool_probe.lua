@@ -192,4 +192,17 @@ function S.far_trucks_not_recorded_and_share_checked()
   restore()
 end
 
+-- a truck already real when first seen is no swap of this probe's (contrarian c61b5b2)
+function S.truck_already_real_is_not_a_swap()
+  local st = stubs()
+  run('install')
+  local a = truck('a', 40, 0, 3)
+  a.tier, a.vid = 'real', 11
+  st.cars[1] = a
+  st.fade.update(0.016)
+  local o = run('summary')
+  assert(o.swaps == 0 and o.trucksSeen == 1, 'swaps ' .. o.swaps)
+  restore()
+end
+
 return S

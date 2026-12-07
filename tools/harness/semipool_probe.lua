@@ -164,6 +164,8 @@ if MODE == 'install' then
         if not r then
           if G.nTrucks >= 200 then G.capHits = (G.capHits or 0) + 1; goto continue end
           r = { id = c.id, first = t - G.t0, minGapModel = math.huge, minGapReal = math.huge }
+          -- already real when first seen (bound before install): not a swap this probe saw (contrarian c61b5b2)
+          if c.tier == 'real' then r.swapT, r.preReal = -1, true end
           G.trucks[c.id] = r
           G.nTrucks = G.nTrucks + 1
         end
