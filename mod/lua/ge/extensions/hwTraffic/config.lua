@@ -140,6 +140,7 @@ M.v = {
   poolMixCars = 1, poolMixSuvs = 1, poolMixPickups = 1, poolMixVans = 1,
   poolRegionHold_s = 30,
   poolRetargetGap_s = 4,
+  packNearMaxKB = 12000,          -- a traffic pack car's LOD 0 file over this is not used (nearbuild.lua; load stalls)
   coverBuildMs = 40,              -- LOD 1 model building per frame while the pool's loading screen is up (main.lua)
   newObjectsPerFrame = 4,         -- new LOD 0 / LOD 1 static objects made a frame (each module); the first corridor wanted ~60 at once
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)

@@ -388,7 +388,10 @@ local function buildJob(cfg, vid, model)
     end
     if not p.ix then need[#need + 1] = p end
   end
-  if #need > 0 then
+  -- a traffic pack's model folder can hold hundreds of MB of detailed meshes (Agent's EU Standard 1: 43 files, 869 MB,
+  -- Station68 2026-12-07): reading every file when a guess missed was most of run E's stutter. Pack cars use the
+  -- guessed files only; what is not found there is left out of the LOD 0 model.
+  if #need > 0 and (model == nil or model == config.SIMPLE_MODEL) then
     for _, f in ipairs(files) do
       local ix = readIndex(f)
       coroutine.yield()
@@ -407,6 +410,13 @@ local function buildJob(cfg, vid, model)
   end
   if #found == 0 then return fail(cfg, 'none of its meshes is in ' .. dir) end
   local text, st = daetrim.build(found)
+  -- a pack car's LOD 0 file over the cap is not used (it stays LOD 1 until its soft body swaps in): loading one costs
+  -- 30-35 ms per MB on the frame it is first drawn (Station68 run F: a 21 MB file, a 741 ms frame); the game's own
+  -- traffic models trim to 7-13 MB
+  local capKB = config.v.packNearMaxKB or 12000
+  if model and model ~= config.SIMPLE_MODEL and #text > capKB * 1024 then
+    return fail(cfg, string.format('pack model too detailed for LOD 0 (%d KB > %d KB)', math.floor(#text / 1024), capKB))
+  end
   local nRen
   text, nRen = daetrim.renameMaterials(text, M.glowRenames(vdata, M.materialNames(text)))
   st.glowRenamed = nRen

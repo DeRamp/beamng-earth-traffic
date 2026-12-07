@@ -1223,7 +1223,7 @@ end
 -- about 20 s, while he drove. Like the game's own traffic (freeroam.lua onPlayerCameraReady), the pool now spawns
 -- behind the loading screen: at the level start, and when he turns the mod on or respawns the pool from the menus.
 -- Anything else (no loading screen API) spawns as before. COVER_MAX_S: never hold the screen longer than that.
-local COVER_TAG, COVER_MAX_S = 'hwTrafficPool', 50
+local COVER_TAG, COVER_MAX_S, COVER_MAX_PACK_S = 'hwTrafficPool', 50, 120
 local coverWork
 local function wall() return (os.clockhp or os.clock)() end
 local function coverStart(why)
@@ -1435,7 +1435,10 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   end
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
-    if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
+    -- a pool from traffic packs gets longer: the first spawn of a pack model alone took 25 s on Station68 (run E,
+    -- 2026-12-07), so its LOD 0 builds all ran while driving
+    local maxS = config.t.poolCars == 'pack' and COVER_MAX_PACK_S or COVER_MAX_S
+    if wall() - S.cover.t0 > maxS then coverEnd('took too long')
     elseif fleet.state ~= 'spawning' then
       local ok, more = pcall(coverWork)
       if not ok then diag.log('E', 'fleet', 'loading behind the loading screen: %s', tostring(more)) end
