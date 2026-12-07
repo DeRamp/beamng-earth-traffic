@@ -26,7 +26,8 @@ local function stubs(opts)
     { variant = 'truck', model = 'us_semi', config = 'hwt_articulated', vid = 12 } }
   if opts.badItem then items[2] = { variant = 'truck', model = nil, err = 'none of these models is installed: us_semi' } end
   local fleet = { state = 'ready', queue = {}, items = items,
-    stats = { spawned = 3 }, counts = function() return { 20, opts.want or 2 } end, hasConfig = function(_, c) return not opts.noConfig and c == 'hwt_articulated' end }
+    stats = { spawned = 3 }, counts = function() return { 20, opts.want or 2 } end,
+    hasConfig = function(_, c) return not opts.noConfig and c == 'hwt_articulated' end }
   package.loaded['hwTraffic/fade'] = { update = function() end }
   package.loaded['hwTraffic/real'] = real
   package.loaded['hwTraffic/fleet'] = fleet
