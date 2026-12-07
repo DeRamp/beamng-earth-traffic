@@ -21,6 +21,9 @@ M.SUN_LOW = { 1.00, 0.62, 0.38 }      -- sun colour at the horizon ...
 M.SUN_HIGH = { 1.00, 0.97, 0.92 }     -- ... and high in the sky
 M.HAZE_SUN = 0.35                     -- the haze takes this share of the sun light
 M.HAZE_GAIN = 1.8                     -- haze brightness against the sky light (noon: about the old fixed haze)
+M.HAZE_LOW = { 0.86, 0.76, 0.68 }     -- the haze a low sun ahead lights warm (the snow at the horizon in the shot)
+M.GLOSS = 0.04                        -- clearcoat: every face reflects this much of the sky (dark paints read grey,
+                                      -- not black: the dark cars 60 m out in the shot were 20-40, not 4)
 
 local function clamp01(x) return x < 0 and 0 or (x > 1 and 1 or x) end
 local function smooth(x) x = clamp01(x); return x * x * (3 - 2 * x) end
@@ -54,7 +57,8 @@ function M.set(az, el, hazeRgb, source)
   end
   local hz = hazeRgb or { 0.66, 0.71, 0.78 }
   for i = 1, 3 do
-    local lin = pow(hz[i], M.GAMMA) * (s.sky[i] + s.sun[i] * M.HAZE_SUN) * M.HAZE_GAIN
+    local hzi = M.HAZE_LOW[i] + (hz[i] - M.HAZE_LOW[i]) * w
+    local lin = pow(hzi, M.GAMMA) * (s.sky[i] + s.sun[i] * M.HAZE_SUN) * M.HAZE_GAIN
     s.haze[i] = pow(clamp01(lin), 1 / M.GAMMA)
   end
   return s
@@ -103,7 +107,7 @@ function M.face(dst, rgb, dark, nx, ny, nz, h)
   local dl = nx * s.lx + ny * s.ly + nz * s.lz
   if dl < 0 then dl = 0 end
   for i = 1, 3 do
-    local lin = pow(clamp01((rgb[i] or 0) * dark), M.GAMMA) * (s.sky[i] * amb + s.sun[i] * dl)
+    local lin = pow(clamp01((rgb[i] or 0) * dark), M.GAMMA) * (s.sky[i] * amb + s.sun[i] * dl) + M.GLOSS * s.sky[i] * amb
     local c = pow(clamp01(lin), 1 / M.GAMMA)
     dst[i] = c * (1 - h) + s.haze[i] * h
   end

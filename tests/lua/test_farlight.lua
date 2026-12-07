@@ -27,7 +27,7 @@ function S.noon_is_brighter_and_black_stays_dark()
   local roof = fl.face({}, { 0.92, 0.92, 0.91 }, 1, 0, 0, 1, 0)
   T.ok(roof[1] > 0.85, string.format('noon white roof is near white: %.2f', roof[1]))
   local blk = fl.face({}, { 0.03, 0.03, 0.03 }, 1, 0, 0, 1, 0)
-  T.ok(blk[1] < 0.05, string.format('black paint stays black: %.3f', blk[1]))
+  T.ok(blk[1] < 0.2 and blk[1] < roof[1] * 0.25, string.format('black paint stays dark (clearcoat sky only): %.3f', blk[1]))
   local sh = fl.face({}, { 0.92, 0.92, 0.91 }, 1, 0, 1, 0, 0)   -- side away from a south sun
   T.ok(sh[1] < roof[1] * 0.7, 'the shade side is clearly darker than the roof')
 end
