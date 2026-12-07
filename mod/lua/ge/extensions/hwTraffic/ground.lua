@@ -150,6 +150,32 @@ function M.graphZ(x, y, z, ldx, ldy)
   return a.pos.z + (b.pos.z - a.pos.z) * t
 end
 
+-- In game 2026-12-07 (E115 near Moscow, owner: "the far cars jump at the moment of spawn", "they fly up, sometimes
+-- yes, sometimes no"): a carriageway traced from the game's road graph (corridorLoad, spec.lineZ) carries the road's
+-- own heights in its line, within 0.2 m of the road wherever it was checked. The profile still went on from its
+-- neighbour (a grade carried over a missed ray, a hit on a coarse far ground tile or a deck): puppets 200-300 m out
+-- were drawn 3-6 m over the road and slid down when the sample was measured again. On such a line the expected
+-- height is the line's, a ray is taken only within a narrow band round it, and a miss keeps the line's height.
+-- The band is narrower than the usual one (same drive): rays on the line hit the top of the median barrier and the
+-- snow on it 1.5-2.4 m over the road, inside +-2.5 m, and puppets 120-240 m out rode on it.
+M.LINE_UP, M.LINE_DOWN = 0.75, 1.5
+-- spec.lineZ: true (the whole line was traced from the road graph) or { a, b }, the stretch of it that was (PR 131
+-- review, 2026-12-06): on 0.13.0 an estimated road is carried on along Earth's distant routes (mapstream
+-- extendFromRoutes), whose heights are not the road's (a route point without one takes the tile's pivot; gaps are
+-- bridged in a straight line), so only the traced stretch is trusted. Without s: whether any of the line is.
+local function lineZ(cw, s)
+  local t = cw and cw.spec and cw.spec.lineZ
+  if type(t) == 'table' then return s == nil or (s >= t[1] and s <= t[2]) end
+  return t and true or false
+end
+M.lineZ = lineZ
+-- the line's own height at s (a line with the road's heights), or nil
+local function lineHeight(cw, s)
+  if not lineZ(cw, s) then return nil end
+  local _, _, z = geo.sample(cw.line, max(0, min(cw.line.length, s)), 0)
+  return z
+end
+M.lineHeight = lineHeight
 local function fill(cw, p, i, from, dirn, now)
   local zPrev = p.z[from]
   local zPrev2 = p.z[from - dirn]
@@ -161,7 +187,14 @@ local function fill(cw, p, i, from, dirn, now)
   local s = i * M.STEP
   p.run = p.run or {}
   if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i], p.run[i] = zExp, true, now, run + 1; return end
-  local x, y, _, ldx, ldy = geo.sample(cw.line, s, 0)
+  local x, y, zl, ldx, ldy = geo.sample(cw.line, s, 0)
+  if lineZ(cw, s) and zl then
+    local g = probe(x, y, zl, M.LINE_UP, M.LINE_DOWN)
+    if g then p.z[i], p.est[i], p.run[i] = g, nil, nil
+    else p.z[i], p.est[i], p.run[i] = zl, true, nil; M.stats.estimated = M.stats.estimated + 1 end
+    p.t[i] = now
+    return
+  end
   local g
   if M.GRAPH then
     local gz = M.graphZ(x, y, zExp, ldx or 0, ldy or 0)
@@ -324,9 +357,32 @@ M.limit = limit
 -- sc: the centre's s where the car is drawn this frame (micro.pose: interpolated between model steps). Without it
 -- the model's step position (5 Hz): on a grade the drawn car stood still in height and jumped every 0.2 s (jitter,
 -- owner 2026-12-04; jitter-i405 trace on 0.9.3)
+-- In game 2026-12-07 (owner: "simplified models spawn in the air and come down onto the road"): a car drawn where the
+-- profile does not reach yet stands on an estimate (the profile's edge carried on, the far samples, the line height),
+-- and when the profile got there it glided from the estimate to the road at the climb rate above, metres in the air
+-- for seconds. The first measured height after estimated ones is taken at once (M.SNAP_EST_M off at least): an
+-- estimate is no place the car was really seen to be.
+-- (PR 131 review): only on a stretch with the road's heights (US data and Earth's distant-route extensions keep
+-- the glide), only when the sample under the car is a real ray hit (not an estimate the profile carried on), and
+-- never by more than SNAP_MAX_M (a sample dropped by a re-chain and measured again must not throw a puppet 12 m).
+M.SNAP_EST_M, M.SNAP_MAX_M = 0.5, 8
+local function measuredAt(cw, s)
+  local p = cw and M.prof[cw.id]
+  if not p or p.line ~= cw.line then return false end
+  local i = floor(s / M.STEP + 0.5)
+  return p.z[i] ~= nil and not p.est[i]
+end
 function M.carZ(cw, car, x, y, zLine, refresh, now, sc)
   now = now or world.now()
-  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now), now)
+  local z = M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now)
+  local s = sc or car.s - (car.len or 4.6) / 2
+  local measured = measuredAt(cw, s)
+  if measured and car.zWasEst and car.zSmooth and lineZ(cw, s) then
+    local dz = math.abs(z - car.zSmooth)
+    if dz > M.SNAP_EST_M and dz <= M.SNAP_MAX_M then car.zSmooth = nil end
+  end
+  car.zWasEst = not measured
+  return limit(car, z, now)
 end
 
 M.ZR_RATE = 0.5       -- m/s the drawn correction moves toward the measured one
@@ -335,7 +391,8 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now)
   sc = sc or car.s - (car.len or 4.6) / 2
   local zp = cw and (M.smoothOn() and M.atSmooth(cw, sc) or M.at(cw, sc))
   if not zp then
-    local zn = cw and (M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))
+    -- past the profile, a line with the road's heights is the road (2026-12-07); else the guesses below
+    local zn = cw and (lineZ(cw, sc) and zLine or M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))
     if zn then return zn + (car.zr or 0) end
     return zLine + (car.zc or 0)
   end
@@ -381,7 +438,8 @@ M.ROLL_HALF_M = 0.85                     -- half the wheel track the side rays a
 M.ROLL_BAND_M = 0.4
 function M.smoothOn() return config.t.smoothMotion ~= false end
 local function heightAt(cw, s)
-  return M.atSmooth(cw, s) or M.near(cw, s) or M.farAt(cw, s) or M.farGuess(cw, s)
+  -- past the profile, the same height the car stands on (rawCarZ): the line's, where it has the road's (PR 131)
+  return M.atSmooth(cw, s) or lineHeight(cw, s) or M.near(cw, s) or M.farAt(cw, s) or M.farGuess(cw, s)
 end
 M.heightAt = heightAt
 function M.carTilt(cw, car, x, y, z, dx, dy, sc, refresh, now)
@@ -540,12 +598,16 @@ function M.zShown(cw, s, zLine)
     local i = floor(s / M.STEP + 0.5)
     if p.z[i] and not p.est[i] then return M.at(cw, s) end
   end
+  -- a line with the road's heights (2026-12-07): no far rays from 800 m up (trees, decks) and no grade guesses. Only
+  -- where the far rays found ground at all (PR 131 review: the owner's 2026-12-03 rule, no LOD 2 cars past the ground
+  -- Earth has loaded, holds on these lines too)
+  local onLine = lineZ(cw, s)
   local z = M.farAt(cw, s)
-  if z then return z end
+  if z then return onLine and zLine or z end
   local f = M.far[cw.id]
   if not f or f.line ~= cw.line then return nil end
   local i = floor(s / M.FAR_STEP + 0.5)
-  if f.z[i] or f.z[i - 1] or f.z[i + 1] then return M.farGuess(cw, s) end
+  if f.z[i] or f.z[i - 1] or f.z[i + 1] then return onLine and zLine or M.farGuess(cw, s) end
   return nil
 end
 

@@ -348,4 +348,30 @@ function S.second_pin_in_a_frame_keeps_the_rate()
   T.near(d.latDt, 1 / 60, 1e-9, 'over the frame time')
 end
 
+-- In game 2026-12-07 (E115 at 170 km/h): every cell round the player kept 2-5 invisible ghosts. A cell entering a
+-- moving window puts LOD 2's cars on LOD 2's spots, and car k and car k + lanes share a lane only (lanes x GOLD) mod 1
+-- of a cell apart (18 m on 5 lanes): from the (lanes + 1)th car on they did not fit. They now go where there is room.
+function S.cells_entering_the_window_leave_no_whole_ghosts()
+  local W, cw = setup({ lanes = 5, ramps = {} })
+  local ms, st = W.mic[cw.id], W.mac[cw.id]
+  local c = cw.cells
+  for i = 1, c.n do st.k[i] = 9.4 / c.len; st.v[i] = 27 end
+  local savedImp = package.loaded['hwTraffic/impostors']
+  local ph = {}
+  for i = 1, c.n do ph[i] = (i * 0.37) % 1 end
+  package.loaded['hwTraffic/impostors'] = { phase = { [st] = ph } }
+  ms.cars, ms.ghost, ms.eased = {}, {}, {}
+  ms.wa, ms.wb = nil, nil
+  micro.setWindow(ms, st, 2000, 400, 200)
+  local before = ms.wb
+  micro.setWindow(ms, st, 2900, 400, 200)                     -- moved on: cells before+1 .. wb come in on LOD 2's spots
+  package.loaded['hwTraffic/impostors'] = savedImp
+  local worst = 0
+  for i = before + 1, ms.wb do worst = math.max(worst, ms.ghost[i] or 0) end
+  T.ok(ms.wb > before, 'the window moved on')
+  T.ok(worst < 1, string.format('no whole car left a ghost in the cells that came in (worst %.2f)', worst))
+  local gap = checkLanes(ms)
+  T.ok(gap > 0, 'no overlaps: ' .. gap)
+end
+
 return S

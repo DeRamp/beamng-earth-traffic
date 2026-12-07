@@ -219,6 +219,7 @@ end
 function M.release()
   local gt = rawget(_G, 'gameplay_traffic')
   for _, e in ipairs(M.pool) do
+    if e.tdsOn then tdscompat.unequip(e.vid, e.tdsOn); e.tdsOn = nil end
     local veh = world.getObj(e.vid)
     if e.own then
       -- ours: delete (the semi's trailer too); the pool is spawned again when the mod turns back on
@@ -401,6 +402,7 @@ function M.scrubPoolVehicle(e, veh)
 end
 
 function M.park(e)
+  if e.tdsOn then tdscompat.unequip(e.vid, e.tdsOn); e.tdsOn = nil end
   local veh = world.getObj(e.vid)
   if not veh then e.state = 'lost'; return end
   if e.trailer then couple(e, false); trailerDo(e, 'park') end
@@ -824,6 +826,7 @@ function M.finishBind(e)
   M.applyLights(e, veh, true)
   e.state, e.car, e.since, e.routeT, e.lastSpeed, e.wreckAiOff = 'bound', car, now(), -1e9, nil, nil
   e.w, e.trafficOn, e.routeKey = nil, nil, nil
+  e.tdsOn = tdscompat.equip(e.vid, car)   -- Traffic driver styles' in-car helpers (tdscompat.lua): the API that did
   e.bindMs = t and t:stop() or nil
   car.vid = e.vid
   M.stats.binds = M.stats.binds + 1
@@ -1043,12 +1046,13 @@ function M.route(e, cw, force)
   local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
   local mode = config.t.realDrive or 'traffic'
   e.driveMode = mode
+  local aggr = tdscompat.aggression(car) or config.v.aiAggression   -- (its driver's, with Traffic driver styles on)
   if mode == 'traffic' then
     -- the game's own traffic driving: lane keeping and lane changes; no route of ours
     if e.trafficOn then return end
     e.trafficOn = true
     veh:queueLuaCommand(string.format('ai.setMode("traffic"); ai.driveInLane("on"); ai.setAvoidCars("on"); '
-      .. 'ai.setAggression(%.2f); ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', config.v.aiAggression, v0))
+      .. 'ai.setAggression(%.2f); ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', aggr, v0))
   else
     e.trafficOn = nil
     -- through hwTrafficVE.drivePath when it is loaded: it keeps the arguments and sends them again when the game's
@@ -1057,7 +1061,7 @@ function M.route(e, cw, force)
       'local a = {wpTargetList = {%s}, driveInLane = "on", avoidCars = "%s", routeSpeed = %.2f, '
         .. 'routeSpeedMode = "limit", aggression = %.2f}; '
         .. 'if hwTrafficVE and hwTrafficVE.drivePath then hwTrafficVE.drivePath(a) else ai.driveUsingPath(a) end',
-      table.concat(names, ','), mode == 'pathNoAvoid' and 'off' or 'on', v0, config.v.aiAggression))
+      table.concat(names, ','), mode == 'pathNoAvoid' and 'off' or 'on', v0, aggr))
   end
   M.stats.routeCalls = M.stats.routeCalls + 1
   diag.event('route', { vid = e.vid, wps = wps, v0 = v0 })
@@ -1138,7 +1142,10 @@ end
 function M.updateBound(e, ms, by, steerNow)
   local car = e.car
   local veh = world.getObj(e.vid)
-  if not veh then e.state = 'lost'; M.stats.lost = M.stats.lost + 1; return false end
+  if not veh then
+    if e.tdsOn then tdscompat.unequip(e.vid, e.tdsOn); e.tdsOn = nil end   -- (their registry forgets it too)
+    e.state = 'lost'; M.stats.lost = M.stats.lost + 1; return false
+  end
   local cw = ms.cw
   local c = world.vehCentre(veh)
   local vel = veh:getVelocity()
@@ -1612,6 +1619,7 @@ function M.vehicleDestroyed(vid)
   local e = M.byVid[vid]
   if not e then return end
   if e.trailer then M.byTrailer[e.trailer.vid] = nil end
+  if e.tdsOn then tdscompat.unequip(e.vid, e.tdsOn); e.tdsOn = nil end
   e.state = 'lost'
   if e.car then e.car.vid = nil end
   M.byVid[vid] = nil

@@ -122,4 +122,185 @@ function S.unpark_out_of_sight_and_retry_a_held_move()
   T.ok(config.v.worldUnparkCool_s > 0, 'config sane')
 end
 
+-- ------------------------------------------------------------------ their drivers in our traffic (their API.md v1)
+-- Model cars get their driver on top of ours, soft bodies their in-car helpers; nothing changes without their mod or
+-- with it off.
+local cars = require('hwTraffic/cars')
+local config = require('hwTraffic/config')
+
+-- their mod, mocked: drivers from the caller's RNG, the model's terms, equip / unequip calls recorded
+local function fakeTds(on)
+  local calls = { equip = {}, unequip = {} }
+  local api = { version = 1 }
+  function api.enabled() return on.v end
+  function api.driver(rnd)
+    local u = rnd()
+    local style = u < 0.3 and 'calm' or (u < 0.85 and 'normal' or 'reckless')
+    return { style = style, aggression = style == 'reckless' and 0.6 or 0.4 }
+  end
+  function api.model(d)
+    if d.style == 'calm' then return { v0f = 0.95, T = 1.25, politeness = 0.5, keepRight = 0.3 } end
+    if d.style == 'normal' then return { v0f = 1.1, T = 1.0, politeness = 0.3, keepRight = 0.1 } end
+    return { v0f = 1.25, T = 0.7, politeness = 0.05, keepRight = 0 }
+  end
+  function api.equip(vid, d) calls.equip[#calls.equip + 1] = { vid = vid, d = d } return true end
+  function api.unequip(vid) calls.unequip[#calls.unequip + 1] = vid return true end
+  rawset(_G, 'trafficDriverStyles', { api = api })
+  return calls
+end
+
+local function cleanup()
+  rawset(_G, 'trafficDriverStyles', nil)
+  rawset(_G, 'beamngEarth_trafficstyles', nil)
+  cars.styler = nil
+end
+
+local function make(n, seed)
+  cars.resetIds()
+  local r = cars.rng(seed or 5)
+  local out = {}
+  for i = 1, n do out[i] = cars.newCar(r, i % 10 == 0) end
+  return out
+end
+
+function S.no_mod_no_change()
+  cleanup()
+  tdscompat.update()
+  T.ok(cars.styler == nil, 'no styler without their mod')
+  local a = make(20)
+  for _, c in ipairs(a) do T.ok(c.tds == nil and c.politeness == nil and c.keepRight == nil, 'no driver of theirs') end
+  T.ok(tdscompat.api() == nil, 'no api')
+  T.ok(tdscompat.equip(5, a[1]) == nil, 'equip: nothing to call')
+  T.ok(tdscompat.aggression(a[1]) == nil, 'aggression: ours')
+end
+
+function S.their_drivers_on_model_cars()
+  local on = { v = true }
+  fakeTds(on)
+  tdscompat.update()
+  T.ok(cars.styler ~= nil, 'styler set while their mod is on')
+  local styled = make(40)
+  cleanup()
+  local plain = make(40)
+  local seen = {}
+  for i = 1, 40 do
+    local c, p = styled[i], plain[i]
+    -- the model's own draws untouched: same body, size and paint with or without their driver
+    T.eq(c.body, p.body, 'same body')
+    T.eq(c.paint, p.paint, 'same paint')
+    T.eq(c.len, p.len, 'same length')
+    if c.truck then
+      T.ok(c.tds == nil, 'trucks keep our drivers')
+    else
+      T.ok(c.tds and c.tds.style, 'a driver of theirs')
+      seen[c.tds.style] = true
+      T.ok(c.T >= tdscompat.MIN_T_S, 'time gap floored')
+      T.ok(c.politeness ~= nil and c.keepRight ~= nil, 'MOBIL terms per car')
+      -- on top of our own spread (the same car unstyled), within the limits
+      local lim = config.v.v0_ms / 30
+      local want = ({ calm = 0.95, normal = 1.1, reckless = 1.25 })[c.tds.style] * p.v0f
+      want = math.max(tdscompat.V0F_MIN * lim, math.min(tdscompat.V0F_MAX * lim, want))
+      T.near(c.v0f, want, 1e-9, 'desired speed: ours times their model\'s')
+    end
+  end
+  T.ok(seen.calm and seen.normal, 'several styles')
+  -- the same car id gives the same driver (repeatable runs)
+  fakeTds(on)
+  tdscompat.update()
+  local again = make(40)
+  for i = 1, 40 do T.eq(again[i].tds and again[i].tds.style, styled[i].tds and styled[i].tds.style, 'repeatable') end
+  cleanup()
+end
+
+function S.switched_off_means_ours()
+  local on = { v = false }
+  fakeTds(on)
+  tdscompat.update()
+  T.ok(cars.styler == nil, 'their mod off: no styler')
+  T.ok(tdscompat.api() == nil, 'their mod off: no api')
+  on.v = true
+  tdscompat.update()
+  T.ok(cars.styler ~= nil, 'back on: styler again')
+  cleanup()
+end
+
+function S.soft_bodies_get_their_helpers()
+  local on = { v = true }
+  local calls = fakeTds(on)
+  tdscompat.update()
+  local c = make(1)[1]
+  T.ok(tdscompat.equip(77, c), 'equipped')
+  T.eq(calls.equip[1].vid, 77, 'their equip called with the vid')
+  T.eq(calls.equip[1].d, c.tds.d, 'and its driver')
+  T.eq(tdscompat.aggression(c), math.max(tdscompat.AGGR_MIN, math.min(tdscompat.AGGR_MAX, c.tds.aggression)),
+    'the driver aggression for the game AI, clamped')
+  T.ok(tdscompat.unequip(77), 'unequipped')
+  T.eq(calls.unequip[1], 77, 'their unequip called')
+  -- switched off later: helpers still taken out (their unequip does not need the mod on); aggression ours again
+  on.v = false
+  T.ok(tdscompat.equip(78, c) == nil, 'off: no equip')
+  T.ok(tdscompat.aggression(c) == nil, 'off: our aggression again')
+  T.ok(tdscompat.unequip(77), 'off: unequip still goes through')
+  cleanup()
+end
+
+-- PR 131 review fixes: unstyled cars get no helpers; the API that equipped a car takes them out (even after the
+-- other host appeared or the mod was unloaded); our own switch turns it all off; neighbouring ids spread over styles
+function S.review_fixes()
+  cleanup()
+  local plain = make(1)[1]
+  local on = { v = true }
+  local calls = fakeTds(on)
+  tdscompat.update()
+  T.ok(tdscompat.equip(10, plain) == nil and #calls.equip == 0, 'a car with no driver of theirs: no helpers')
+  local c = make(1)[1]
+  local a = tdscompat.equip(11, c)
+  T.ok(a == rawget(_G, 'trafficDriverStyles').api, 'equip returns the API that did it')
+  rawset(_G, 'trafficDriverStyles', nil)
+  T.ok(tdscompat.unequip(11, a) and calls.unequip[1] == 11, 'unequipped through it after the mod went away')
+  fakeTds(on)
+  config.t.driverStyles = false
+  tdscompat.update()
+  T.ok(tdscompat.api() == nil and cars.styler == nil, 'driverStyles off: nothing of theirs')
+  config.t.driverStyles = true
+  -- first draws of neighbouring ids' seeds: not clumped
+  local prev, same = nil, 0
+  for id = 1, 200 do
+    local x = cars.rng(tdscompat.seedOf(id))()
+    if prev and math.abs(x - prev) < 0.05 then same = same + 1 end
+    prev = x
+  end
+  T.ok(same < 30, 'neighbouring ids draw apart (' .. same .. ' of 199 within 0.05)')
+  cleanup()
+end
+
+function S.old_api_ignored()
+  rawset(_G, 'trafficDriverStyles', { api = { version = 0, enabled = function() return true end } })
+  T.ok(tdscompat.api() == nil, 'version 0 not used')
+  rawset(_G, 'trafficDriverStyles', { getModCars = function() return { ids = {} } end })
+  T.ok(tdscompat.api() == nil, 'no api table: not used')
+  cleanup()
+end
+
+-- The same styles built into BeamNG.Earth (beamngEarth_trafficstyles, Earth's trafficStyles setting) carry the same
+-- API: used when the add-on is not there; the add-on wins when both are
+function S.earth_built_in_api_used()
+  local on = { v = true }
+  local calls = fakeTds(on)
+  local api = rawget(_G, 'trafficDriverStyles').api
+  rawset(_G, 'trafficDriverStyles', nil)
+  rawset(_G, 'beamngEarth_trafficstyles', { api = api })
+  tdscompat.update()
+  T.ok(cars.styler ~= nil, 'built-in styles on: styler set')
+  local c = make(1)[1]
+  T.ok(c.tds and c.tds.style, 'a driver from the built-in styles')
+  T.ok(tdscompat.equip(91, c) and calls.equip[1].vid == 91, 'built-in equip called')
+  T.ok(tdscompat.unequip(91) and calls.unequip[1] == 91, 'built-in unequip called')
+  local other = { version = 1, enabled = function() return true end }
+  rawset(_G, 'trafficDriverStyles', { api = other })
+  T.ok(tdscompat.api() == other, 'the add-on wins when both are there')
+  rawset(_G, 'beamngEarth_trafficstyles', nil)
+  cleanup()
+end
+
 return S

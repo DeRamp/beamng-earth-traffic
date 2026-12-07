@@ -67,7 +67,20 @@ function M.cutSpec(spec, a, b)
   out.lanes = type(L) == 'table' and lanes or L
   out.speed_kmh = type(V) == 'table' and speeds or V
   out.chain = nil
+  -- the stretch with the road graph's own heights (ground.lua lineZ), in the cut's own s
+  if type(spec.lineZ) == 'table' then
+    local z0, z1 = math.max(spec.lineZ[1], a) - a, math.min(spec.lineZ[2], b) - a
+    out.lineZ = z1 > z0 and { z0, z1 } or nil
+  elseif spec.lineZ then
+    out.lineZ = { 0, b - a }
+  end
   return out
+end
+
+-- spec.lineZ as a range on a line of length L (true: all of it)
+local function zRange(lz, L)
+  if type(lz) == 'table' then return lz end
+  return lz and { 0, L } or nil
 end
 
 -- A carriageway rebuilt over [a, b] of its line, or nil. as: the running carriageway it takes the place of (its id,
@@ -304,6 +317,8 @@ function M.extendFromRoutes(cor, routes)
   local na = {}
   for k, v in pairs(spec) do na[k] = v end
   na.points = pts
+  -- the route's heights are not the road's (ground.lua lineZ): only the traced line before it keeps them
+  na.lineZ = zRange(spec.lineZ, L.length)
   if type(spec.lanes) == 'table' then na.lanes = lanes end
   if type(spec.speed_kmh) == 'table' then na.speed_kmh = speeds end
   local nA = rebuilt(A, na)
@@ -332,6 +347,8 @@ function M.extendFromRoutes(cor, routes)
         local fl = geo.polyline(front)
         local x1, y1 = front[#front][1], front[#front][2]
         local shift = (fl and fl.length or 0) + math.sqrt((bs.points[1][1] - x1) ^ 2 + (bs.points[1][2] - y1) ^ 2)
+        local zr = zRange(bs.lineZ, B.line.length)
+        nb.lineZ = zr and { zr[1] + shift, zr[2] + shift } or nil
         local function prefixed(t, v)
           if type(t) ~= 'table' then return t end
           local out = {}

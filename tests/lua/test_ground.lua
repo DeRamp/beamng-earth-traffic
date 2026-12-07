@@ -490,4 +490,133 @@ function S.height_correction_eases_per_second()
   if not savedVec then vec3 = nil end
 end
 
+-- In game 2026-12-07 (owner: "simplified models spawn in the air and come down onto the road"): a car drawn where the
+-- profile does not reach yet stands on an estimate; when the profile gets there the car is put on the road at once,
+-- not glided down at the climb rate. Measured to measured stays rate limited.
+function S.estimate_to_measured_snaps_once()
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 5 } end      -- the line's heights 5 m over the road (at 0)
+  -- (PR 131 review: only on a line with the road graph's heights; US data keeps the glide, see below)
+  local cw = { id = 'EST', line = geo.polyline(pts), spec = { lineZ = true } }
+  ground.reset()
+  local car = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+  local t = 0
+  local z
+  for _ = 1, 30 do t = t + 1 / 60; z = ground.carZ(cw, car, 0, 1000, 5, false, t, 1000) end
+  T.near(z, 5, 1e-6, 'no profile: the line height')
+  -- the profile arrives: the road at 0 round s 1000
+  local p = { line = cw.line, z = {}, est = {}, t = {} }
+  for i = 90, 110 do p.z[i] = 0 end
+  ground.prof[cw.id] = p
+  t = t + 1 / 60
+  z = ground.carZ(cw, car, 0, 1000, 5, false, t, 1000)
+  T.near(z, 0, 1e-6, 'first measured height taken at once')
+  -- measured from now on: a later jump of the profile glides
+  for i = 90, 110 do p.z[i] = 2 end
+  t = t + 1 / 60
+  z = ground.carZ(cw, car, 0, 1000, 5, false, t, 1000)
+  T.ok(z > 0 and z < 0.2, string.format('measured to measured: rate limited (%.3f)', z))
+  -- a line without the road's heights (US data): glides as before
+  local function arrive(spec)
+    local cw2 = { id = 'EST2', line = cw.line, spec = spec }
+    ground.reset()
+    local car2 = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+    local t2 = 0
+    for _ = 1, 30 do t2 = t2 + 1 / 60; ground.carZ(cw2, car2, 0, 1000, 5, false, t2, 1000) end
+    local p2 = { line = cw.line, z = {}, est = {}, t = {} }
+    for i = 90, 110 do p2.z[i] = 0 end
+    ground.prof[cw2.id] = p2
+    return ground.carZ(cw2, car2, 0, 1000, 5, false, t2 + 1 / 60, 1000), p2
+  end
+  T.ok(arrive(nil) > 4, 'no lineZ: glides down, no snap')
+  -- an estimated sample is no measurement: no snap
+  local cw3 = { id = 'EST3', line = cw.line, spec = { lineZ = true } }
+  ground.reset()
+  local car3 = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+  local t3 = 0
+  for _ = 1, 30 do t3 = t3 + 1 / 60; ground.carZ(cw3, car3, 0, 1000, 5, false, t3, 1000) end
+  local p3 = { line = cw.line, z = {}, est = {}, t = {} }
+  for i = 90, 110 do p3.z[i], p3.est[i] = 0, true end
+  ground.prof[cw3.id] = p3
+  T.ok(ground.carZ(cw3, car3, 0, 1000, 5, false, t3 + 1 / 60, 1000) > 4, 'estimate to estimate: no snap')
+  -- more than SNAP_MAX_M off: glides (a re-chain must not throw a car)
+  local pp = { line = cw.line, z = {}, est = {}, t = {} }
+  for i = 90, 110 do pp.z[i] = 0 end
+  local q4 = {}
+  for y = 0, 2000, 50 do q4[#q4 + 1] = { 0, y, 12 } end
+  local cw4 = { id = 'EST4', line = geo.polyline(q4), spec = { lineZ = true } }
+  pp.line = cw4.line
+  ground.reset()
+  local car4 = { v = 25, s = 1004.6, len = 4.6, zr = 0, zrT = 0 }
+  local t4 = 0
+  for _ = 1, 30 do t4 = t4 + 1 / 60; ground.carZ(cw4, car4, 0, 1000, 12, false, t4, 1000) end
+  ground.prof[cw4.id] = pp
+  T.ok(ground.carZ(cw4, car4, 0, 1000, 12, false, t4 + 1 / 60, 1000) > 11, 'over SNAP_MAX_M: no snap')
+  ground.reset()
+end
+
+-- In game 2026-12-07 (E115, owner: "the far cars jump at the moment of spawn"): a line traced from the game's road
+-- graph carries the road's heights (spec.lineZ). The profile takes a ray only near the line's height (not a deck,
+-- not a coarse ground tile 5 m off, not the median barrier 1.6 m up), keeps the line's height where rays miss, and past the profile the cars (model
+-- and impostor) stand on the line, not on far rays from 800 m up or a carried grade.
+function S.graph_line_heights_are_the_road()
+  local saved, savedVec = rawget(_G, 'be'), rawget(_G, 'vec3')
+  local function road(y) return 0.04 * y end
+  be = { getSurfaceHeightBelow = function(_, q)
+    if q.y >= 1300 and q.y <= 1400 then return -1e10 end                      -- nothing loaded: every ray misses
+    local hits = { road(q.y) }
+    if q.y >= 900 and q.y <= 1000 then hits = { road(q.y) + 5 } end            -- a coarse tile 5 m over the road
+    if q.y >= 600 and q.y <= 620 then hits[#hits + 1] = road(q.y) + 6 end      -- a deck 6 m up
+    if q.y >= 1500 and q.y <= 1600 then hits[#hits + 1] = road(q.y) + 1.6 end  -- the median barrier and its snow
+    local best = -1e10
+    for _, h in ipairs(hits) do if h <= q.z and h > best then best = h end end
+    return best
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2400, 50 do pts[#pts + 1] = { 0, y, road(y) } end
+  local cw = { id = 'MAP', line = geo.polyline(pts), spec = { lineZ = true } }
+  ground.reset()
+  local i0 = ground.seed(cw, 100, road(100) + 0.3, 0)
+  for _ = 1, 20 do ground.update(cw, i0, 1700, 100, 0, 40) end
+  local worst, at = 0, 0
+  for s = 0, 1700, 5 do
+    local z = ground.at(cw, s)
+    T.ok(z, 'profile covers s ' .. s)
+    local e = math.abs(z - road(s))
+    if e > worst then worst, at = e, s end
+  end
+  T.ok(worst < 0.5, string.format('profile on the road everywhere: worst %.2f m at s %d', worst, at))
+  T.ok(ground.prof[cw.id].est[135], 'a missed ray is marked estimated')
+  -- past the profile: the line height, whatever the far samples say
+  ground.far[cw.id] = { line = cw.line, z = { [10] = 400, [11] = 400 }, t = {} }
+  T.near(ground.zShown(cw, 2100, road(2100)), road(2100), 1e-6, 'impostor past the profile on the line')
+  local car = { v = 25, s = 2104.6, len = 4.6, zr = 0, zrT = 0 }
+  local z = ground.carZ(cw, car, 0, 2100, road(2100), false, 1, 2100)
+  T.near(z, road(2100), 1e-6, 'model car past the profile on the line')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
+-- PR 131 review: spec.lineZ as a range. Only the stretch traced from the road graph is trusted; the kilometres 0.13.0
+-- carries an estimated road on along Earth's distant routes (guessed heights) are not, and a cut keeps the range in
+-- its own s.
+function S.line_heights_trusted_only_on_the_traced_stretch()
+  local mapstream = require('hwTraffic/mapstream')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 10 } end
+  local line = geo.polyline(pts)
+  T.ok(ground.lineZ({ line = line, spec = { lineZ = true } }, 1500), 'true: all of it')
+  local cw = { line = line, spec = { lineZ = { 0, 1000 } } }
+  T.ok(ground.lineZ(cw, 900) and not ground.lineZ(cw, 1100), 'a range: only inside it')
+  T.eq(ground.lineHeight(cw, 1100), nil, 'no line height outside it')
+  T.near(ground.lineHeight(cw, 500), 10, 1e-6, 'the line height inside it')
+  local cut = mapstream.cutSpec({ points = pts, lineZ = { 0, 1000 }, lanes = 2, speed_kmh = 100 }, 600, 1800)
+  T.ok(cut.lineZ and math.abs(cut.lineZ[1]) < 1e-6 and math.abs(cut.lineZ[2] - 400) < 1e-6, 'cut: the range moves with it')
+  local cut2 = mapstream.cutSpec({ points = pts, lineZ = { 0, 1000 }, lanes = 2, speed_kmh = 100 }, 1200, 1800)
+  T.eq(cut2.lineZ, nil, 'cut past the range: none of it trusted')
+  local cut3 = mapstream.cutSpec({ points = pts, lineZ = true, lanes = 2, speed_kmh = 100 }, 200, 1800)
+  T.ok(cut3.lineZ and math.abs(cut3.lineZ[2] - 1600) < 1e-6, 'true: the whole cut')
+end
+
 return S
