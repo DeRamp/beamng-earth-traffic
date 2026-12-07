@@ -59,7 +59,7 @@
       <label>Cars from: {{ v.poolCars === "pack" ? "Installed traffic packs" : "The game's traffic cars" }}</label>
       <div class="hw-row">
         <BngButton label="Game's traffic cars" :disabled="v.poolCars !== 'pack'" @click="set('poolCars', 'game')" />
-        <BngButton label="Traffic packs" :disabled="v.poolCars === 'pack' || !packs.length" @click="set('poolCars', 'pack')" />
+        <BngButton v-if="packs.length" label="Traffic packs" :disabled="v.poolCars === 'pack'" @click="set('poolCars', 'pack')" />
       </div>
       <p class="hw-note" v-if="!packs.length">No traffic packs found. Packs with vehicle groups (like Agent's Simplified
         Realistic Traffic) show up here once installed.</p>

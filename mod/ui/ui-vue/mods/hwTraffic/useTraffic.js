@@ -12,6 +12,7 @@ function clean(s) {
   s.pool = s.pool || {}
   s.pool.kinds = list(s.pool.kinds)
   s.pool.missing = list(s.pool.missing)
+  if (s.pool.source) s.pool.source.groups = list(s.pool.source.groups)
   s.presets = list(s.presets)
   s.lods = list(s.lods)
   s.values = s.values || {}
