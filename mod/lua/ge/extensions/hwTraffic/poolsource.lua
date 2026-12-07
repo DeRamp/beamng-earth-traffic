@@ -47,7 +47,11 @@ M.why = {}            -- model/config -> why a pack car was left out (debug wind
 
 -- ------------------------------------------------------------------ kinds (pure)
 -- A car's kind of our pool (config.POOL index) from the game's info strings. nil = not a pool car (a truck, bus,
--- emergency vehicle, parked twin: the pool has no stand-in kind for those while semis are off).
+-- camper, taxi or liveried fleet car, emergency vehicle, parked twin: the pool has no stand-in kind for those while
+-- semis are off, and a livery clashes with the plain model car it replaces, issue #82).
+-- Packs often give no Body Style (Agent's pack, Station68 2026-12-07: only its coach has one, and it says "Saloon"),
+-- so the config's own name and its Configuration text ("Mazda CX-5 20S Touring", "Suzuki Every PA") are read too:
+-- first words that say the kind outright, then the Body Style, then car names we know, else a sedan.
 local KIND_BY_STYLE = {
   { 'pickup', 'pickup' }, { 'minivan', 'van_mini' }, { 'mpv', 'van_mini' }, { 'kei van', 'van_mini' },
   { 'van', 'van' }, { 'crossover', 'suv_cross' }, { 'suv', 'suv' }, { 'off-road', 'suv' }, { 'offroad', 'suv' },
@@ -56,15 +60,93 @@ local KIND_BY_STYLE = {
 }
 local NOT_POOL = { 'truck', 'bus', 'coach', 'semi', 'tractor', 'trailer', 'prop', 'parked', 'police', 'ambulance',
   'fire', 'taxi', 'utility' }
-function M.kindOf(style, typ, name)
+-- words in a config's name / Configuration that rule it out (whole words)
+M.NOT_POOL_WORDS = { 'truck', 'bus', 'coach', 'camper', 'campervan', 'autoquest', 'box', 'bed', 'packer', 'platform',
+  'refrigerator', 'taxi', 'cab', 'police', 'ambulance', 'fire', 'fedex', 'yamato', 'seino', 'post', 'alsok', 'panasonic',
+  'jashin', 'honpo', 'street view', 'roadwork', 'road work', 'futura', 'dyna', 'toyoace', 'dutro', 'scrapheap', 'hire' }
+-- words that say the kind outright (whole words, first match wins)
+M.KIND_WORDS = {
+  { 'pickup', 'pickup' }, { 'pick up', 'pickup' },
+  { 'transit', 'van' }, { 'caravan', 'van' }, { 'nv350', 'van' }, { 'sprinter', 'van' }, { 'ducato', 'van' },
+  { 'van', 'van_mini' }, { 'cargo', 'van_mini' }, { 'minivan', 'van_mini' }, { 'mpv', 'van_mini' },
+  { 'suv', 'suv' }, { 'crossover', 'suv_cross' },
+  { 'wagon', 'sedan_wagon' }, { 'estate', 'sedan_wagon' }, { 'touring sports', 'sedan_wagon' }, { 'avant', 'sedan_wagon' },
+  { 'variant', 'sedan_wagon' }, { 'swace', 'sedan_wagon' },
+  { 'hatchback', 'sedan_hatch' }, { 'hatch', 'sedan_hatch' },
+}
+-- car names (model families, lower case, whole words) -> kind. Plain knowledge of the cars, nothing read from a pack.
+M.CAR_KIND = {
+  -- minivans / MPVs
+  alphard = 'van_mini', vellfire = 'van_mini', stepwgn = 'van_mini', freed = 'van_mini', solio = 'van_mini',
+  ['delica'] = 'van_mini', scenic = 'van_mini', ['grand scenic'] = 'van_mini', ix20 = 'van_mini', every = 'van_mini',
+  minicab = 'van_mini', scrum = 'van_mini', clipper = 'van_mini', ['nv100'] = 'van_mini', como = 'van_mini',
+  ['ad van'] = 'van_mini', ['nv150'] = 'van_mini', sienna = 'van_mini', odyssey = 'van_mini', sharan = 'van_mini',
+  touran = 'van_mini', zafira = 'van_mini', ['b-max'] = 'van_mini', ['c-max'] = 'van_mini', berlingo = 'van_mini',
+  kangoo = 'van_mini',
+  -- SUVs and crossovers
+  ['range rover'] = 'suv', q7 = 'suv', jimny = 'suv', ['land cruiser'] = 'suv', x5 = 'suv', touareg = 'suv',
+  qashqai = 'suv_cross', kadjar = 'suv_cross', yeti = 'suv_cross', x1 = 'suv_cross', countryman = 'suv_cross',
+  ['cx-5'] = 'suv_cross', ['cx-30'] = 'suv_cross', ['cx-3'] = 'suv_cross', xbee = 'suv_cross', taft = 'suv_cross',
+  tiguan = 'suv_cross', ['rav4'] = 'suv_cross', ['cr-v'] = 'suv_cross', juke = 'suv_cross', ['x-trail'] = 'suv_cross',
+  -- full-size sedans
+  crown = 'sedan_full', ['5-series'] = 'sedan_full', ['s-class'] = 'sedan_full', ['e-class'] = 'sedan_full',
+  a6 = 'sedan_full', a8 = 'sedan_full',
+  -- small cars and kei cars
+  panda = 'sedan_hatch', ypsilon = 'sedan_hatch', seicento = 'sedan_hatch', ['600'] = 'sedan_hatch',
+  picanto = 'sedan_hatch', ['107'] = 'sedan_hatch', aygo = 'sedan_hatch', c1 = 'sedan_hatch', agila = 'sedan_hatch',
+  aveo5 = 'sedan_hatch', aveo = 'sedan_hatch', fiesta = 'sedan_hatch', fortwo = 'sedan_hatch', fox = 'sedan_hatch',
+  ['mazda 2'] = 'sedan_hatch', ibiza = 'sedan_hatch', ka = 'sedan_hatch', leaf = 'sedan_hatch', leon = 'sedan_hatch',
+  demio = 'sedan_hatch', micra = 'sedan_hatch', march = 'sedan_hatch', mini = 'sedan_hatch', cooper = 'sedan_hatch',
+  mito = 'sedan_hatch', polo = 'sedan_hatch', twingo = 'sedan_hatch', ['147'] = 'sedan_hatch', ['500'] = 'sedan_hatch',
+  golf = 'sedan_hatch', yaris = 'sedan_hatch', vitz = 'sedan_hatch', ['1-series'] = 'sedan_hatch',
+  a200 = 'sedan_hatch', ['a-class'] = 'sedan_hatch', clio = 'sedan_hatch', ds3 = 'sedan_hatch', ['308'] = 'sedan_hatch',
+  aqua = 'sedan_hatch', alto = 'sedan_hatch', carol = 'sedan_hatch', lapin = 'sedan_hatch', mira = 'sedan_hatch',
+  pleo = 'sedan_hatch', pixis = 'sedan_hatch', move = 'sedan_hatch', latte = 'sedan_hatch', canbus = 'sedan_hatch',
+  ['n-wgn'] = 'sedan_hatch', otti = 'sedan_hatch', ek = 'sedan_hatch', spark = 'sedan_hatch', swift = 'sedan_hatch',
+  jazz = 'sedan_hatch', fit = 'sedan_hatch', corsa = 'sedan_hatch', ['208'] = 'sedan_hatch', ['207'] = 'sedan_hatch',
+  -- sedans and coupes
+  ['3-series'] = 'sedan', ['330i'] = 'sedan', a4 = 'sedan', ['9-3'] = 'sedan', is250 = 'sedan', corolla = 'sedan',
+  rcz = 'sedan', ['307'] = 'sedan', civic = 'sedan', camry = 'sedan', accord = 'sedan', passat = 'sedan',
+  ['c-class'] = 'sedan', mazda3 = 'sedan', ['mazda 6'] = 'sedan',
+}
+local function words(s) return ' ' .. tostring(s or ''):lower():gsub('[^%w%-]+', ' ') .. ' ' end
+local function hasWord(w, word) return w:find(' ' .. word .. ' ', 1, true) ~= nil end
+
+function M.kindOf(style, typ, name, text, extra)
   local s = tostring(style or ''):lower()
   local t = tostring(typ or ''):lower()
   local n = tostring(name or ''):lower()
-  for _, w in ipairs(config.SIMPLE_SKIP) do if n:find(w, 1, true) then return nil end end
+  -- the game's skip list as whole words here ('fire' must not rule out a Toyota Vellfire)
+  local nw = words(n:gsub('_', ' '))
+  for _, x in ipairs(config.SIMPLE_SKIP) do if hasWord(nw, (x:gsub('_', ''))) then return nil end end
   if t ~= '' and t ~= 'car' and t ~= 'proptraffic' and t ~= 'traffic' then return nil end
-  for _, w in ipairs(NOT_POOL) do if s:find(w, 1, true) then return nil end end
+  if extra and extra.large then return nil end           -- isLarge: a coach or bus
+  local w = words(n:gsub('_', ' ') .. ' ' .. tostring(text or ''))
+  for _, x in ipairs(M.NOT_POOL_WORDS) do if hasWord(w, x) then return nil end end
   local vn
-  for _, r in ipairs(KIND_BY_STYLE) do if s:find(r[1], 1, true) then vn = r[2]; break end end
+  local kei = extra and tostring(extra.japanType or ''):lower() == 'kei'
+  for _, r in ipairs(M.KIND_WORDS) do
+    -- a kei "wagon" (eK Wagon, N-WGN) is a tall small car, not an estate
+    if hasWord(w, r[1]) and not (kei and r[2] == 'sedan_wagon') then vn = r[2]; break end
+  end
+  -- the game's Body Style when the pack gives one (it knows its own car best)
+  if not vn and s ~= '' then
+    for _, x in ipairs(NOT_POOL) do if s:find(x, 1, true) then return nil end end
+    for _, r in ipairs(KIND_BY_STYLE) do if s:find(r[1], 1, true) then vn = r[2]; break end end
+  end
+  if not vn then
+    -- the longest car name that matches (so 'grand scenic' beats 'scenic')
+    local best = 0
+    for name2, k in pairs(M.CAR_KIND) do
+      if k and #name2 > best and hasWord(w, name2) then vn, best = k, #name2 end
+    end
+  end
+  if not vn and extra and extra.japanType then
+    local j = tostring(extra.japanType):lower()
+    if j:find('commercial', 1, true) then return nil end   -- trucks, taxis and fleet vans
+    if j == 'kei' then vn = 'sedan_hatch' end
+  end
+  vn = vn or (text and 'sedan')   -- a car we know nothing more of: a sedan (only for packs that say what it is)
   if not vn then return nil end
   for i, k in ipairs(config.POOL) do if k.variant == vn then return i end end
   return nil
@@ -75,28 +157,39 @@ local function infoOf(model, cfg)
   local base = M.readJson('/vehicles/' .. model .. '/info.json') or {}
   local c = cfg and M.readJson('/vehicles/' .. model .. '/info_' .. cfg .. '.json') or {}
   return {
-    style = c['Body Style'] or base['Body Style'], type = base.Type, configType = c.Type,
+    style = c['Body Style'] or base['Body Style'], type = base.Type, configType = c['Config Type'] or c.Type,
+    text = tostring(c.Configuration or '') .. ' ' .. tostring(c.Description or ''),
+    extra = { large = c.isLarge and true or nil, japanType = c.japanType },
     country = c.Country or base.Country, region = c.Region or base.Region,
     population = tonumber(c.Population or base.Population),
   }
 end
 
--- the region of a pack car: its group's when the group names one, else its config's Region (the game's keys), else
--- its model's Country
-local function carRegion(groupRegion, info)
-  if groupRegion then return groupRegion end
+-- the regions a pack car serves: its group's when the group names one, plus every region its config's Region tag
+-- serves (the game's keys: Agent's pack tags its Japanese cars asiaPacific, some EU cars northAmerica too; Station68
+-- 2026-12-07), else its model's Country. Returns a set { [region] = true } and the first one (for the debug window).
+local function carRegions(groupRegion, info)
+  local set, first = {}, groupRegion
+  if groupRegion then set[groupRegion] = true end
   local r = info.region
   if type(r) == 'table' then
     for k, v in pairs(r) do
       local key = type(k) == 'string' and k or v
-      if type(key) == 'string' then
-        local s = key:lower()
-        if s == 'northamerica' then return 'NA' elseif s == 'europe' then return 'EU'
-        elseif s == 'asiapacific' then return 'JP' elseif s == 'china' then return 'CN' end
+      local m = type(key) == 'string' and M.GAME_REGION[key:lower()]
+      if m then
+        for code in pairs(m) do set[code] = true end
+        if not first then
+          local s = key:lower()
+          first = (s == 'northamerica' and 'NA') or (s == 'europe' and 'EU') or (s == 'china' and 'CN') or 'JP'
+        end
       end
     end
   end
-  return regions.countryRegion(info.country)
+  if not first then
+    first = regions.countryRegion(info.country)
+    if first then set[first] = true end
+  end
+  return set, first
 end
 
 function M.scan()
@@ -114,13 +207,22 @@ function M.scan()
         if type(model) == 'string' and model ~= '' and model ~= config.SIMPLE_MODEL then
           local key = model .. '/' .. tostring(cfg)
           local info = infoCache[key]
-          if not info then info = infoOf(model, cfg); infoCache[key] = info end
-          local kind = M.kindOf(info.style, info.type, cfg)
-          if kind and info.configType and tostring(info.configType):lower():find('parked', 1, true) then kind = nil end
+          if info == nil then
+            -- a group may name a config the pack does not have (Agent's JP groups name 2): leave it out, it would
+            -- fail to spawn and, being the only car of its region, block the real ones
+            info = type(cfg) == 'string' and M.readJson('/vehicles/' .. model .. '/' .. cfg .. '.pc') and infoOf(model, cfg)
+              or false
+            infoCache[key] = info
+          end
+          local kind = info and M.kindOf(info.style, info.type, cfg, info.text, info.extra)
+          if not info then
+            why[key] = 'no such config in the installed files'
+          elseif kind and info.configType and tostring(info.configType):lower():find('parked', 1, true) then kind = nil end
           if kind then
+            local set, first = carRegions(gr.region, info)
             gr.cars[#gr.cars + 1] = { model = model, config = cfg, paint = e.paintName, kind = kind,
-              region = carRegion(gr.region, info), population = info.population }
-          else
+              region = first, regions = set, population = info.population }
+          elseif info then
             why[key] = 'no pool kind for body style ' .. tostring(info.style) .. ' / type ' .. tostring(info.type)
           end
         end
@@ -208,7 +310,7 @@ function M.candidates(groups, i, r)
   for _, g in ipairs(groups or {}) do
     if want == nil or want == '' or g.name == want then
       for _, c in ipairs(g.cars) do
-        if c.kind == i and (r == nil or c.region == r) then
+        if c.kind == i and (r == nil or c.region == r or (c.regions and c.regions[r])) then
           local key = c.model .. '/' .. tostring(c.config)
           if not byModel[c.model] then byModel[c.model] = {}; models[#models + 1] = c.model end
           local l = byModel[c.model]

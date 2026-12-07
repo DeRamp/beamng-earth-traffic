@@ -36,6 +36,12 @@ local FILES = {
   ['/vehicles/X_damas/info.json'] = { Type = 'Car', ['Body Style'] = 'Van', Country = 'South Korea' },
   ['/vehicles/X_bigsedan/info.json'] = { Type = 'Car', ['Body Style'] = 'Sedan', Country = 'United States' },
   ['/vehicles/X_golf/info_golf_traffic.json'] = { Type = 'PropTraffic', Population = 9000 },
+  -- the configs that exist (a group may name one that does not: Agent's JP groups name 2, Station68 2026-12-07)
+  ['/vehicles/X_golf/golf_traffic.pc'] = { parts = {} }, ['/vehicles/X_passat/passat_traffic.pc'] = { parts = {} },
+  ['/vehicles/X_passat/passatb_traffic.pc'] = { parts = {} }, ['/vehicles/X_truck/truck_traffic.pc'] = { parts = {} },
+  ['/vehicles/X_golf/golf_parked.pc'] = { parts = {} }, ['/vehicles/X_kei/kei_traffic.pc'] = { parts = {} },
+  ['/vehicles/X_crown/crown_traffic.pc'] = { parts = {} }, ['/vehicles/X_damas/damas_traffic.pc'] = { parts = {} },
+  ['/vehicles/X_bigsedan/big_traffic.pc'] = { parts = {} },
   ['/vehicles/X_golf/info_golf_parked.json'] = { Type = 'PropParked', Population = 9000 },
 }
 
@@ -128,6 +134,80 @@ function S.pick_follows_the_region_with_fallbacks()
   T.eq(poolsource.pick(g, idx('sedan'), 1, nil).model, 'X_bigsedan', 'its sedan')
   config.t.poolGroup = 'uninstalled pack'
   T.ok(poolsource.pick(g, idx('sedan_wagon'), 1, nil), 'a chosen pack that is gone: every group')
+  reset()
+end
+
+-- Agent's Simplified Realistic Traffic as Station68 read it (2026-12-07): three models holding many configs each, no
+-- Body Style (the coach says "Saloon" with isLarge), the kind only in the Configuration text and japanType, every
+-- config tagged with the game's Region (Japanese cars asiaPacific), and 2 group entries that name missing configs.
+local AGENT = {
+  ['/vehicleGroups/agentTraffic/jp_urban.vehGroup.json'] = { type = 'custom', name = 'JP Urban', tags = { 'agent' },
+    data = { { model = 'A_jp', config = 'every_pa' }, { model = 'A_jp', config = 'every_nissan_gl' },
+      { model = 'A_jp', config = 'carry_stock' }, { model = 'A_jp', config = 'cx5_base' },
+      { model = 'A_jp', config = 'alto_stock' }, { model = 'A_jp', config = 'jpntaxi_km' },
+      { model = 'A_jp', config = 'crown_base' }, { model = 'A_jp', config = 'crew_base' },
+      { model = 'A_jp', config = 'alphard_x' } } },
+  ['/vehicleGroups/agentTraffic/eu.vehGroup.json'] = { type = 'custom', name = 'EU', data = {
+    { model = 'A_eu', config = 'futura_lhd' }, { model = 'A_eu', config = 'qashqai' }, { model = 'A_eu', config = 'panda' },
+    { model = 'A_eu', config = 'corolla_ts' }, { model = 'A_eu', config = 'transit' }, { model = 'A_eu', config = 'ducato' },
+    { model = 'A_eu', config = 'saab' } } },
+  ['/vehicles/A_jp/info.json'] = { Type = 'Car', Country = 'Japan' },
+  ['/vehicles/A_eu/info.json'] = { Type = 'Car', Country = 'Italy' },
+}
+local function agentCfg(model, cfg, conf, extra)
+  AGENT['/vehicles/' .. model .. '/' .. cfg .. '.pc'] = { parts = {} }
+  local info = { Type = 'PropTraffic', ['Config Type'] = 'Traffic', Configuration = conf, Description = 'XX1',
+    Population = 5000, Region = (model == 'A_jp') and { asiaPacific = true } or { europe = true } }
+  for k, v in pairs(extra or {}) do info[k] = v end
+  AGENT['/vehicles/' .. model .. '/info_' .. cfg .. '.json'] = info
+end
+agentCfg('A_jp', 'every_pa', 'Suzuki Every PA', { japanType = 'kei' })
+agentCfg('A_jp', 'carry_stock', 'Suzuki Carry Truck 4WD', { japanType = 'kei' })
+agentCfg('A_jp', 'cx5_base', 'Mazda CX-5 20S Smart Edition', { Region = { asiaPacific = true, europe = true, northAmerica = true } })
+agentCfg('A_jp', 'alto_stock', 'Suzuki Alto S', { japanType = 'kei' })
+agentCfg('A_jp', 'jpntaxi_km', 'Toyota JPN Taxi Kokusai Motorcars Taxi', { japanType = 'commercial' })
+agentCfg('A_jp', 'crown_base', 'Toyota Crown Hybrid G Four')
+agentCfg('A_jp', 'crew_base', 'Nissan Crew CL', { japanType = 'commercial' })
+agentCfg('A_jp', 'alphard_x', 'Toyota Alphard X')
+agentCfg('A_eu', 'futura_lhd', 'VDL Futura FDH2-129', { ['Body Style'] = 'Saloon', isLarge = true })
+agentCfg('A_eu', 'qashqai', 'Nissan Qashqai+2 dCi')
+agentCfg('A_eu', 'panda', 'Fiat Panda 1.2 Easy')
+agentCfg('A_eu', 'corolla_ts', 'Toyota Corolla Touring Sports Hybrid Icon')
+agentCfg('A_eu', 'transit', 'Ford Transit Diesel')
+agentCfg('A_eu', 'ducato', 'Fiat Ducato Elddis Autoquest 270')
+agentCfg('A_eu', 'saab', 'Saab 9-3 Vector', { Region = { europe = true, northAmerica = true } })
+
+function S.agent_pack_kinds_and_regions()
+  install(AGENT); reset()
+  local g = poolsource.scan()
+  local by = {}
+  for _, gr in ipairs(g) do for _, c in ipairs(gr.cars) do by[c.config] = c end end
+  T.ok(not by.every_nissan_gl, 'a config the pack does not have is left out')
+  T.ok(poolsource.why['A_jp/every_nissan_gl'], '... and says why')
+  T.eq(by.every_pa and by.every_pa.kind, idx('van_mini'), 'Every: kei van')
+  T.ok(not by.carry_stock, 'kei truck out')
+  T.eq(by.cx5_base and by.cx5_base.kind, idx('suv_cross'), 'CX-5: crossover')
+  T.eq(by.alto_stock and by.alto_stock.kind, idx('sedan_hatch'), 'Alto: small car')
+  T.ok(not by.jpntaxi_km, 'taxi out (livery)')
+  T.eq(by.crown_base and by.crown_base.kind, idx('sedan_full'), 'Crown: full-size')
+  T.ok(not by.crew_base, 'commercial with no other word: out')
+  T.eq(by.alphard_x and by.alphard_x.kind, idx('van_mini'), 'Alphard: minivan')
+  T.ok(not by.futura_lhd, 'the coach (isLarge) out')
+  T.eq(by.qashqai and by.qashqai.kind, idx('suv_cross'), 'Qashqai')
+  T.eq(by.panda and by.panda.kind, idx('sedan_hatch'), 'Panda')
+  T.eq(by.corolla_ts and by.corolla_ts.kind, idx('sedan_wagon'), 'Corolla Touring Sports: wagon')
+  T.eq(by.transit and by.transit.kind, idx('van'), 'Transit: van')
+  T.ok(not by.ducato, 'campervan out')
+  T.eq(by.saab and by.saab.kind, idx('sedan'), 'Saab 9-3: sedan')
+  -- regions: JP group + asiaPacific; the CX-5 serves Europe and North America too, the Saab North America
+  T.ok(by.every_pa.regions.JP, 'Every: JP')
+  T.ok(by.cx5_base.regions.EU and by.cx5_base.regions.NA, 'CX-5 tagged europe + northAmerica too')
+  T.ok(by.saab.regions.NA and by.saab.regions.EU, 'Saab: EU group + northAmerica tag')
+  T.ok(not by.panda.regions.NA, 'Panda: Europe only')
+  local jp = poolsource.pick(g, idx('sedan_hatch'), 1, 'JP')
+  T.eq(jp and jp.config, 'alto_stock', 'Japan small car: the Alto (not blocked by the missing configs)')
+  local na = poolsource.pick(g, idx('suv_cross'), 1, 'NA')
+  T.eq(na and na.config, 'cx5_base', 'North America crossover: the CX-5 by its Region tag')
   reset()
 end
 
