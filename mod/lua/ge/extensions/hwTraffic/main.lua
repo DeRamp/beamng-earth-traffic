@@ -1437,7 +1437,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.cover then
     -- a pool from traffic packs gets longer: the first spawn of a pack model alone took 25 s on Station68 (run E,
     -- 2026-12-07), so its LOD 0 builds all ran while driving
-    local maxS = config.t.poolCars == 'pack' and COVER_MAX_PACK_S or COVER_MAX_S
+    local maxS = fleet.usesPacks() and COVER_MAX_PACK_S or COVER_MAX_S
     if wall() - S.cover.t0 > maxS then coverEnd('took too long')
     elseif fleet.state ~= 'spawning' then
       local ok, more = pcall(coverWork)
@@ -1644,7 +1644,7 @@ local UI_SETTINGS = {
   standby = { 'v', 'standby', 'int', 0, 4, preset = true },
   poolSize = { 'v', 'poolSize', 'int', 11, 40 },
   -- where the pool's cars come from (poolsource.lua, 2026-12-07)
-  poolCars = { 't', 'poolCars', 'choice', { game = true, pack = true } },
+  poolCars = { 't', 'poolCars', 'choice', { auto = true, game = true, pack = true } },
   poolRegion = { 't', 'poolRegion', 'choice', { any = true, auto = true, NA = true, EU = true, JP = true, OC = true,
     KR = true, CN = true, LA = true, ME = true, RU = true, IN = true, SEA = true, AF = true } },
   poolGroup = { 't', 'poolGroup', 'text', 120 },
@@ -1738,8 +1738,10 @@ function M.poolSourceState()
   for _, e in ipairs(real.pool) do
     if e.own and e.model and e.model ~= config.SIMPLE_MODEL and not e.trailer then fromPack = fromPack + 1 end
   end
+  local fallback = 0     -- pool cars with no local version: from another region (the card says so)
+  for _, it in ipairs(fleet.items) do if it.fallback then fallback = fallback + 1 end end
   return { groups = ok and groups or {}, here = poolsource.here.region, hereIso = poolsource.here.iso,
-    active = poolsource.activeRegion(), fromPack = fromPack }
+    active = poolsource.activeRegion(), fromPack = fromPack, fallback = fallback }
 end
 
 -- The Traffic card's "Bug reports and stats" part.

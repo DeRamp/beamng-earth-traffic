@@ -131,12 +131,13 @@ function M.pickSimple(bodies, k, cat, region)
     return avail
   end
   local avail = collect(region)
-  if #avail == 0 and region then avail = collect(nil) end
+  local fellBack = false
+  if #avail == 0 and region then avail, fellBack = collect(nil), true end
   if #avail == 0 then return nil end
   k = math.max(1, k or 1)
   local list = avail[(k - 1) % #avail + 1]
   local round = math.floor((k - 1) / #avail)
-  return list[round % #list + 1]
+  return list[round % #list + 1], fellBack
 end
 
 -- A kind's share in the pool: config.POOL n times the player's mix for its body (2026-12-07, ESC > Traffic >
@@ -198,22 +199,30 @@ function M.item(i, j, cat, groups)
   local it = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = j }
   if k.trailer then return it end
   local region = poolsource.activeRegion()
-  if config.t.poolCars == 'pack' and groups and #groups > 0 then
+  if groups and #groups > 0 then
     local car, how = poolsource.pick(groups, i, j, region)
     if car then
       it.model, it.config, it.pack, it.how = car.model, car.config, true, how
+      it.fallback = how ~= 'region' and region ~= nil
       return it
     end
   end
-  it.config = M.pickSimple(k.bodies, j, cat, region)
+  it.config, it.fallback = M.pickSimple(k.bodies, j, cat, region)
   if it.config then it.model = config.SIMPLE_MODEL end
   return it
 end
 
+-- the pack groups the pool uses: none for 'game'; 'auto' (the default) and 'pack' use what is installed
 local function packGroups()
-  if config.t.poolCars ~= 'pack' then return nil end
+  if config.t.poolCars == 'game' then return nil end
   local ok, g = pcall(poolsource.list)
   return ok and g or nil
+end
+
+-- does the pool take cars from traffic packs now ('pack', or 'auto' with one installed)?
+function M.usesPacks()
+  local g = packGroups()
+  return g ~= nil and #g > 0
 end
 
 -- The spawn list for config.v.poolSize.
@@ -268,7 +277,7 @@ local function spawn(name, pos, cfg)
 end
 
 local function spawnOne(it)
-  local rec = { variant = it.variant }
+  local rec = { variant = it.variant, fallback = it.fallback }
   M.items[#M.items + 1] = rec
   if it.model then rec.model, rec.config = it.model, it.config
   else

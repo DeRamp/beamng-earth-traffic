@@ -56,6 +56,13 @@ local function install(files)
   end
 end
 
+-- the shipped defaults (Aidan 2026-12-07: "make defaults that make sense"), read before any test changes them
+local DEFAULT_CARS, DEFAULT_REGION = config.t.poolCars, config.t.poolRegion
+function S.defaults_follow_the_player_and_use_a_pack()
+  T.eq(DEFAULT_CARS, 'auto', 'car models: a pack when one is installed')
+  T.eq(DEFAULT_REGION, 'auto', 'match local cars: on')
+end
+
 local function reset()
   config.t.poolCars, config.t.poolRegion, config.t.poolGroup = 'game', 'any', ''
   poolsource.here = { t = -1e9 }
@@ -302,7 +309,17 @@ function S.plan_uses_pack_cars_when_chosen()
   T.ok(pack > 0, 'pack cars in the plan')
   T.ok(game > 0, 'kinds the pack lacks keep the game configs')
   T.eq(#p, config.v.poolSize, 'pool size')
+  local fb = 0
+  for _, it in ipairs(p) do if it.fallback then fb = fb + 1 end end
+  T.ok(fb > 0, 'kinds with no European car are marked (the card says how many)')
+  -- the default: 'auto' = packs when one is installed, the game's cars when none is
+  config.t.poolCars = 'auto'
+  T.ok(fleet.usesPacks(), "auto with a pack installed: uses it")
+  install({}); poolsource.reset()
+  T.ok(not fleet.usesPacks(), 'auto with none: the game cars')
+  for _, it in ipairs(fleet.plan(cat)) do T.ok(not it.pack, 'no pack cars') end
   reset()
 end
+
 
 return S

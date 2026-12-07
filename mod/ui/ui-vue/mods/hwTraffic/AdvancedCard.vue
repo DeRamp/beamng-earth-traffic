@@ -50,54 +50,61 @@
       <p class="hw-note" v-if="v.autoEnabled">Now {{ nowFps }} fps, distant traffic at {{ Math.round((state.autoScale || 1) * 100) }}%.</p>
       <p class="hw-note" v-else>Off: turn on "Draw less when FPS drops" on the Traffic page.</p>
 
-      <BngCardHeading>Car pool</BngCardHeading>
-      <label>Cars in the pool: {{ v.poolSize }}</label>
-      <BngSlider :min="11" :max="40" :step="1" :modelValue="v.poolSize" @update:modelValue="x => (last['poolSize'] = x)"
-        @change="x => set('poolSize', num(x, 'poolSize'))" />
-      <p class="hw-note">Parked cars that get swapped in. More means more variety and more memory.</p>
+      <!-- 2026-12-07 (Aidan: "make it make more sense to the average player"): the car pool as the player sees it,
+           the cars close traffic turns into; pool size, kinds table and respawn are details or on the Debug page -->
+      <BngCardHeading>Nearby cars</BngCardHeading>
+      <p class="hw-note">Distant traffic is drawn simply. Close up it turns into real cars you can crash into. Changes
+        apply right away: parked cars are swapped a few at a time.</p>
 
-      <label>Cars from: {{ v.poolCars === "pack" ? "Installed traffic packs" : "The game's traffic cars" }}</label>
-      <div class="hw-row">
-        <BngButton label="Game's traffic cars" :disabled="v.poolCars !== 'pack'" @click="set('poolCars', 'game')" />
-        <BngButton v-if="packs.length" label="Traffic packs" :disabled="v.poolCars === 'pack'" @click="set('poolCars', 'pack')" />
+      <label>Car models</label>
+      <div class="hw-row" v-if="packs.length">
+        <BngButton label="Built-in" :disabled="cars === 'game'" @click="set('poolCars', 'game')" />
+        <BngButton :label="packLabel" :disabled="cars === 'pack'" @click="set('poolCars', 'pack')" />
       </div>
-      <p class="hw-note" v-if="!packs.length">No traffic packs found. Packs with vehicle groups (like Agent's Simplified
-        Realistic Traffic) show up here once installed.</p>
-      <template v-else-if="v.poolCars === 'pack'">
-        <label>Pack: {{ v.poolGroup || "All packs found" }}</label>
-        <div class="hw-row">
-          <BngButton label="All" :disabled="!v.poolGroup" @click="set('poolGroup', '')" />
-          <BngButton v-for="g in packs" :key="g.name" :label="g.name + ' (' + g.cars + ')'" :disabled="v.poolGroup === g.name"
-            @click="set('poolGroup', g.name)" />
-        </div>
-        <p class="hw-note">{{ src.fromPack || 0 }} of {{ state.pool.total }} pool cars come from a pack. Kinds a pack
-          lacks use the game's cars.</p>
-      </template>
+      <p class="hw-note" v-if="!packs.length">Using the game's built-in traffic cars. Install a traffic car pack (like
+        Agent's Simplified Realistic Traffic) for more models.</p>
+      <p class="hw-note" v-else-if="cars === 'pack'">{{ src.fromPack || 0 }} of {{ state.pool.total }} come from the
+        pack; types it doesn't have use built-in cars. Pack cars can take a moment longer to appear.</p>
 
-      <label>Region: {{ regionLine }}</label>
+      <label>Match local cars</label>
       <div class="hw-row">
-        <BngButton label="Any" :disabled="v.poolRegion === 'any'" @click="set('poolRegion', 'any')" />
-        <BngButton label="Where I'm driving" :disabled="v.poolRegion === 'auto'" @click="set('poolRegion', 'auto')" />
-        <BngButton v-for="r in REGIONS" :key="r[0]" :label="r[1]" :disabled="v.poolRegion === r[0]" @click="set('poolRegion', r[0])" />
+        <BngButton label="On (follows where you drive)" :disabled="v.poolRegion === 'auto'" @click="set('poolRegion', 'auto')" />
+        <BngButton label="Off (cars from everywhere)" :disabled="v.poolRegion === 'any'" @click="set('poolRegion', 'any')" />
       </div>
-      <p class="hw-note">"Where I'm driving" switches the pool when you reach another part of the world (BeamNG.Earth).</p>
+      <p class="hw-note">{{ regionLine }}</p>
 
-      <label>Mix</label>
-      <template v-for="m in MIX" :key="m[0]">
-        <label>{{ m[1] }}: {{ Math.round((v[m[0]] ?? 1) * 100) }}%</label>
-        <BngSlider :min="0" :max="3" :step="0.25" :modelValue="v[m[0]] ?? 1" @update:modelValue="x => (last[m[0]] = x)"
-          @change="x => set(m[0], num(x, m[0]))" />
-      </template>
-      <p class="hw-note">Every kind keeps at least one car, so a swap always finds a stand-in.</p>
       <p>{{ poolLine }}</p>
-      <table class="hw-table" v-if="state.pool.kinds.length">
-        <tr><th>Kind</th><th>In pool</th><th>Free</th></tr>
-        <tr v-for="k in state.pool.kinds" :key="k.name">
-          <td>{{ label(k.name) }}</td><td>{{ k.total }}</td><td>{{ k.free }}</td>
-        </tr>
-      </table>
-      <p class="hw-warn" v-for="m in state.pool.missing" :key="m">{{ m }}</p>
-      <BngButton label="Respawn pool" @click="set('respawnPool', true)" />
+
+      <BngButton :label="more ? 'Fewer options' : 'More options'" @click="more = !more" />
+      <template v-if="more">
+        <label>Region</label>
+        <div class="hw-row">
+          <BngButton v-for="r in REGIONS" :key="r[0]" :label="r[1]" :disabled="v.poolRegion === r[0]" @click="set('poolRegion', r[0])" />
+        </div>
+        <p class="hw-note">Always use one region's cars, wherever you drive.</p>
+
+        <template v-if="packs.length > 1 && cars === 'pack'">
+          <label>Pack cars from</label>
+          <div class="hw-row">
+            <BngButton label="All" :disabled="!v.poolGroup" @click="set('poolGroup', '')" />
+            <BngButton v-for="g in packs" :key="g.name" :label="g.name" :disabled="v.poolGroup === g.name"
+              @click="set('poolGroup', g.name)" />
+          </div>
+        </template>
+
+        <label>Traffic types</label>
+        <template v-for="m in MIX" :key="m[0]">
+          <label>{{ m[1] }}: {{ amount(v[m[0]]) }}</label>
+          <BngSlider :min="0" :max="3" :step="0.5" :modelValue="v[m[0]] ?? 1" @update:modelValue="x => (last[m[0]] = x)"
+            @change="x => set(m[0], num(x, m[0]))" />
+        </template>
+        <p class="hw-note">Every type still shows up at least once.</p>
+
+        <label>Number of nearby cars: {{ v.poolSize }}</label>
+        <BngSlider :min="11" :max="40" :step="1" :modelValue="v.poolSize" @update:modelValue="x => (last['poolSize'] = x)"
+          @change="x => set('poolSize', num(x, 'poolSize'))" />
+        <p class="hw-note">More means more variety and more memory. Lower it if the game stutters.</p>
+      </template>
 
       <BngCardHeading>Drawn now</BngCardHeading>
       <table class="hw-table">
@@ -115,7 +122,7 @@
 <script setup>
 import { computed, ref } from "vue"
 import { BngButton, BngCard, BngCardHeading, BngSlider } from "@/common/components/base"
-import { useTraffic, KIND_LABEL } from "./useTraffic.js"
+import { useTraffic } from "./useTraffic.js"
 
 const { state, set } = useTraffic()
 const confirmReset = ref(false)
@@ -123,21 +130,30 @@ const confirmReset = ref(false)
 const last = {}
 const num = (x, k) => (typeof x === "number" ? x : last[k])
 const v = computed(() => (state.value && state.value.values) || {})
-const label = n => KIND_LABEL[n] || n
 const km = m => ((m || 0) / 1000).toFixed(1) + " km"
 const fps = computed(() => Math.round(1000 / (v.value.autoTargetFrame_ms || 16.7)))
 const nowFps = computed(() => (state.value && state.value.frameMs > 0 ? Math.round(1000 / state.value.frameMs) : "-"))
+const more = ref(false)
 const REGIONS = [["NA", "North America"], ["EU", "Europe"], ["JP", "Japan"], ["OC", "Australia / NZ"]]
 const REGION_NAME = { NA: "North America", EU: "Europe", JP: "Japan", OC: "Australia / NZ", KR: "Korea", CN: "China",
   LA: "Latin America", ME: "Middle East", RU: "Russia", IN: "India", SEA: "Southeast Asia", AF: "Africa" }
 const MIX = [["poolMixCars", "Cars"], ["poolMixSuvs", "SUVs"], ["poolMixPickups", "Pickups"], ["poolMixVans", "Vans"]]
 const src = computed(() => (state.value && state.value.pool && state.value.pool.source) || {})
 const packs = computed(() => src.value.groups || [])
+// what "Car models" is now: 'auto' (the default) = the pack when one is installed
+const cars = computed(() => (v.value.poolCars === "auto" ? (packs.value.length ? "pack" : "game") : v.value.poolCars))
+const packLabel = computed(() => (packs.value.length === 1 ? packs.value[0].name : "Traffic pack"))
+const amount = x => ({ 0: "Fewest", 0.5: "Fewer", 1: "Normal", 1.5: "More", 2: "Many more", 2.5: "Lots", 3: "Most" }[x ?? 1] || "Normal")
 const regionLine = computed(() => {
   const r = v.value.poolRegion
-  if (r === "auto") return `where you're driving (${REGION_NAME[src.value.here] || "not known yet"})`
-  if (!r || r === "any") return "any"
-  return REGION_NAME[r] || r
+  const fb = src.value.fallback || 0
+  const other = fb ? ` ${fb} of them have no local version, so they come from other regions.` : ""
+  if (r === "auto") {
+    if (!src.value.here) return "Works on BeamNG.Earth maps; changes about 30 s after you drive into another part of the world."
+    return `Now: ${REGION_NAME[src.value.here] || src.value.here}.${other}`
+  }
+  if (!r || r === "any") return "Cars from every region."
+  return `Always ${REGION_NAME[r] || r}.${other}`
 })
 const poolLine = computed(() => {
   const p = state.value && state.value.pool
@@ -145,7 +161,7 @@ const poolLine = computed(() => {
   if (p.state === "spawning") return `Spawning: ${p.spawned} so far...`
   if (p.state === "idle") return "Spawns when you reach a highway."
   if (p.state === "released") return "Deleted. Press Respawn pool to bring it back."
-  return `${p.total} cars ready${p.failed ? `, ${p.failed} failed to spawn` : ""}.`
+  return `${p.total} cars ready.` + (p.failed ? ` ${p.failed} failed to load (see the Debug page).` : "")
 })
 </script>
 

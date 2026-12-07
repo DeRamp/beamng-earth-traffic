@@ -393,11 +393,13 @@ M.t = {
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
   -- the pool's cars (poolsource.lua, 2026-12-07, Aidan: regional traffic packs, optionally by world location):
   --   poolCars   'game' = the game's simplified traffic configs; 'pack' = cars from installed traffic packs (BeamNG
-  --              vehicle groups, e.g. Agent's Simplified Realistic Traffic), the game's configs for any kind they lack
-  --   poolRegion 'any' = no filter; 'auto' = the region the player is in (BeamNG.Earth); or a region code (regions.lua)
+  --              vehicle groups, e.g. Agent's Simplified Realistic Traffic), the game's configs for any kind they lack;
+  --              'auto' (default, Aidan 2026-12-07 "make defaults that make sense") = 'pack' when one is installed
+  --   poolRegion 'any' = no filter; 'auto' (default) = the region the player is in (BeamNG.Earth; no filter
+  --              elsewhere, nothing known); or a region code (regions.lua)
   --   poolGroup  one vehicle group's name, '' = every group found
-  poolCars = 'game',
-  poolRegion = 'any',
+  poolCars = 'auto',
+  poolRegion = 'auto',
   poolGroup = '',
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
