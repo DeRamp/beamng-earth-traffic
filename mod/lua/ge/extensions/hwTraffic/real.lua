@@ -185,6 +185,7 @@ function M.adopt(id, opts)
     e.len = world.vehLength(veh)
   end
   classify(e, veh, { variant = opts.variant, semi = opts.trailer ~= nil, config = opts.config })
+  e.from = opts.from   -- 'game' | 'pack' (2026-12-07 car pool: a traffic pack's car gets its LOD 0 from its own meshes)
   M.pool[#M.pool + 1] = e
   M.byVid[id] = e
   ensureVE(veh)

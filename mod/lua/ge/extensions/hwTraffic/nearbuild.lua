@@ -347,7 +347,7 @@ local function fail(cfg, why)
   diag.log('W', 'near', 'no LOD 0 model for %s: %s (those cars stay %s)', tostring(cfg), why, config.LOD.puppet)
 end
 
-local function buildJob(cfg, vid)
+local function buildJob(cfg, vid, model)
   local t0 = hptimer and hptimer()
   local vdata, err = vehicleData(vid)
   if not vdata then
@@ -371,7 +371,8 @@ local function buildJob(cfg, vid)
     diag.log('I', 'near', 'LOD 0 model for %s: %s (built earlier)', cfg, path)
     return
   end
-  local dir = '/vehicles/' .. config.SIMPLE_MODEL .. '/'
+  -- the model's own folder: simple_traffic's traffic_<body>.dae, or a traffic pack model's meshes (poolsource.lua)
+  local dir = '/vehicles/' .. (model or config.SIMPLE_MODEL) .. '/'
   local files = {}
   pcall(function() files = FS:findFiles(dir, '*.dae', 0, false, false) or {} end)
   if #files == 0 then return fail(cfg, 'no .dae files in ' .. dir) end
@@ -506,11 +507,11 @@ function M.update(pool)
     end
   end
   for _, e in ipairs(pool or {}) do
-    if e.model == config.SIMPLE_MODEL and e.config and e.vid then
+    if M.simplified(e) and e.vid then
       local d = M.done[e.config]
       if d then e.nearShape = d
       elseif d == nil and not job then
-        job = { cfg = e.config, co = coroutine.create(function() buildJob(e.config, e.vid) end) }
+        job = { cfg = e.config, co = coroutine.create(function() buildJob(e.config, e.vid, e.model) end) }
       end
     end
   end
@@ -525,13 +526,20 @@ function M.update(pool)
   end
 end
 
+-- A pool car that gets a LOD 0 model: a config of the game's simplified traffic model or of a traffic pack's car
+-- (2026-12-07, poolsource.lua: fleet spawns those with a config; a full-model fallback has none). A pack model's
+-- meshes must be in its own vehicles/<model>/ folder, else it fails and stays LOD 1.
+function M.simplified(e)
+  return e.config ~= nil and e.model ~= nil and (e.model == config.SIMPLE_MODEL or e.from == 'pack')
+end
+
 function M.busy() return job ~= nil end
 
 -- Work left for the pool's configs: a LOD 0 model not yet built or found, or (lod1FromNear) a LOD 1 model.
 function M.pending(pool)
   if job then return true end
   for _, e in ipairs(pool or {}) do
-    if e.model == config.SIMPLE_MODEL and e.config and e.vid and M.done[e.config] == nil then return true end
+    if M.simplified(e) and e.vid and M.done[e.config] == nil then return true end
   end
   if config.t.lod1FromNear then
     for cfg, d in pairs(M.done) do if d and M.lod1[cfg] == nil then return true end end

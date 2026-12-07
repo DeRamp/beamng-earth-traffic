@@ -240,6 +240,10 @@ function M.start()
   -- the factory paints of every pool model: model cars born from now on wear one of them (paints.lua)
   local names = { 'simple_traffic' }   -- the game's traffic models: the widest factory set
   for _, k in ipairs(config.POOL) do for _, m in ipairs(k.models or {}) do names[#names + 1] = m end end
+  local seen = {}
+  for _, it in ipairs(M.queue) do   -- traffic pack models (poolsource.lua)
+    if it.pack and not seen[it.model] then seen[it.model] = true; names[#names + 1] = it.model end
+  end
   local n = paints.loadFromGame(names)
   diag.log('I', 'fleet', 'paints: %d factory paints from %d models (%d of %d colour families from the game)', n,
     paints.stats.models, paints.stats.familiesFromGame, #paints.FAMILIES)
@@ -306,7 +310,8 @@ local function spawnOne(it)
     pcall(function() be:enterVehicle(0, player) end)
     diag.log('W', 'fleet', 'spawn of %s switched the player car; switched back', rec.model)
   end
-  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config })
+  rec.from = (rec.model ~= config.SIMPLE_MODEL and it.pack and rec.model == it.model) and 'pack' or 'game'
+  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config, from = rec.from })
   if e then e.planned = it.variant end
   M.stats.spawned = M.stats.spawned + 1
   diag.event('fleetSpawn', { variant = it.variant, model = rec.model, config = rec.config, vid = rec.vid,
