@@ -984,37 +984,13 @@ function SB.logMark()
   return { ok = true, mark = m }
 end
 
+-- The scan itself runs after the launch, on the run's copy of beamng.log (proto_report.py: the lines after this mark,
+-- up to the next mark). Reading the game's own open log from game Lua hung the game for 60 s+ (run
+-- 20261207_134016_semiprotoassetsquick, step 21, no reply): never again in game.
 function SB.logScan(a)
   a = a or {}
-  local txt
-  for _, p in ipairs({ '/beamng.log', 'beamng.log' }) do
-    local ok, t = pcall(readFile, p)
-    if ok and type(t) == 'string' and #t > 0 then txt = t; break end
-  end
-  if not txt then return { ok = false, err = 'cannot read beamng.log' } end
-  local from = 1
-  if SB.mark then
-    local i = 1
-    while true do
-      local j = txt:find(SB.mark, i, true)
-      if not j then break end
-      from, i = j, j + 1
-    end
-  end
-  local hits, n = {}, 0
-  local pats = {}
-  for x in (a.pat or 'hwt_dryvan_'):gmatch('[^,]+') do pats[#pats + 1] = x end
-  for line in txt:sub(from):gmatch('[^\n]+') do
-    for _, pt in ipairs(pats) do
-      if line:find(pt, 1, true) then
-        n = n + 1
-        if #hits < 12 then hits[#hits + 1] = line:sub(1, 240) end
-        break
-      end
-    end
-  end
-  local rec = SB.out({ k = 'logscan', mark = SB.mark, pat = a.pat, tag = a.tag, n = n, hits = hits, markFound = from > 1 })
-  return { ok = true, n = n, hits = hits, markFound = rec.markFound, tag = a.tag }
+  SB.out({ k = 'logscan', mark = SB.mark, pat = a.pat, tag = a.tag, deferred = true })
+  return { ok = true, deferred = true, mark = SB.mark, tag = a.tag }
 end
 
 -- ------------------------------------------------------------------ render CPU split (semi-proto-render)

@@ -241,7 +241,28 @@ def render_table(recs):
     return out
 
 
-def assets_table(recs):
+def scan_log(run, mark, pat):
+    """Lines of runs/<run>/beamng.log after `mark` up to the next HWT_SEMI_MARK_ that contain any of pat's
+    comma-separated strings (SB.logScan only records the mark: reading the open log in game hung the game)."""
+    path = os.path.join(run, 'beamng.log')
+    if not mark or not os.path.isfile(path):
+        return None, []
+    with open(path, encoding='utf-8', errors='replace') as f:
+        lines = f.read().splitlines()
+    start = next((i for i, ln in enumerate(lines) if mark in ln), None)
+    if start is None:
+        return None, []
+    pats = [p for p in (pat or 'hwt_dryvan_').split(',') if p]
+    hits = []
+    for ln in lines[start + 1:]:
+        if 'HWT_SEMI_MARK_' in ln:
+            break
+        if any(p in ln for p in pats):
+            hits.append(ln[:240])
+    return len(hits), hits
+
+
+def assets_table(recs, run=None):
     out = []
     for r in recs:
         if r.get('k') == 'assets':
@@ -249,6 +270,11 @@ def assets_table(recs):
             out.append(f"- assets {r.get('op')}: ok {res.get('ok')}, copied {res.get('copied')}, reason {res.get('reason')}, "
                        f"err {res.get('err')}, bytes {res.get('bytes')}, files {res.get('files')}")
         elif r.get('k') == 'logscan':
+            if r.get('deferred') and run:
+                r = dict(r)
+                r['n'], r['hits'] = scan_log(run, r.get('mark'), r.get('pat'))
+                if r['n'] is None:
+                    r['n'] = 'mark not found in beamng.log:'
             out.append(f"- log after {r.get('mark')} ({r.get('tag')}): {r.get('n')} lines with {r.get('pat')!r}"
                        + (': ' + ' / '.join((r.get('hits') or [])[:3]) if r.get('n') else ''))
     return out
