@@ -347,6 +347,25 @@ local function fail(cfg, why)
   diag.log('W', 'near', 'no LOD 0 model for %s: %s (those cars stay %s)', tostring(cfg), why, config.LOD.puppet)
 end
 
+-- Pack cars whose LOD 0 file came out over the cap (config.v.packNearMaxKB), kept across starts so they are not read
+-- and assembled again every session: /settings/hwTraffic/near_toobig.json { [file name] = KB }. The cap is part of
+-- the file's meaning: a new cap reads again (PACK_V).
+M.PACK_V = 1
+M.TOOBIG_PATH = '/settings/hwTraffic/near_toobig.json'
+local tooBigCache
+function M.tooBig()
+  if tooBigCache then return tooBigCache end
+  local t = world.readJson(M.TOOBIG_PATH)
+  tooBigCache = (type(t) == 'table' and t.cap == (config.v.packNearMaxKB or 12000) and type(t.files) == 'table')
+    and t.files or {}
+  return tooBigCache
+end
+function M.rememberTooBig(name, kb)
+  local t = M.tooBig()
+  t[name] = kb
+  pcall(world.writeJson, M.TOOBIG_PATH, { cap = config.v.packNearMaxKB or 12000, files = t })
+end
+
 local function buildJob(cfg, vid, model)
   local t0 = hptimer and hptimer()
   local vdata, err = vehicleData(vid)
@@ -364,7 +383,13 @@ local function buildJob(cfg, vid, model)
   M.lamps[cfg] = M.lampsOf(vdata)
   if #parts == 0 then return fail(cfg, 'the vehicle data lists no meshes') end
   local name = M.key(cfg, parts)
+  local pack = model ~= nil and model ~= config.SIMPLE_MODEL
+  -- a pack car's files carry a 'pk' mark: files built before the size cap (2026-12-07) are not reused unchecked
+  if pack then name = 'pk' .. M.PACK_V .. '_' .. name end
   local path = M.DIR .. name .. '.dae'
+  -- a pack car found too detailed on an earlier start: not read or built again
+  local big = pack and M.tooBig()[name]
+  if big then return fail(cfg, string.format('pack model too detailed for LOD 0 (%d KB, found earlier)', big)) end
   if exists(path) then
     M.done[cfg] = path
     M.stats.cached = M.stats.cached + 1
@@ -414,7 +439,8 @@ local function buildJob(cfg, vid, model)
   -- 30-35 ms per MB on the frame it is first drawn (Station68 run F: a 21 MB file, a 741 ms frame); the game's own
   -- traffic models trim to 7-13 MB
   local capKB = config.v.packNearMaxKB or 12000
-  if model and model ~= config.SIMPLE_MODEL and #text > capKB * 1024 then
+  if pack and #text > capKB * 1024 then
+    M.rememberTooBig(name, math.floor(#text / 1024))
     return fail(cfg, string.format('pack model too detailed for LOD 0 (%d KB > %d KB)', math.floor(#text / 1024), capKB))
   end
   local nRen
