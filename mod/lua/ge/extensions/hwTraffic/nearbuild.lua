@@ -536,6 +536,7 @@ function M.update(pool)
       if job.lod1 then lod1Fail(job.cfg, 'error: ' .. tostring(err)) else fail(job.cfg, 'error: ' .. tostring(err)) end
       job = nil
     elseif coroutine.status(job.co) == 'dead' then
+      M.dropPackIndexes()
       if job.lod1 then
         if M.lod1[job.cfg] == nil then M.lod1[job.cfg] = false end
       elseif M.done[job.cfg] == nil then M.done[job.cfg] = false end
@@ -567,6 +568,16 @@ end
 -- meshes must be in its own vehicles/<model>/ folder, else it fails and stays LOD 1.
 function M.simplified(e)
   return e.config ~= nil and e.model ~= nil and (e.model == config.SIMPLE_MODEL or e.from == 'pack')
+end
+
+-- A traffic pack's mesh files are not shared the way simple_traffic's body files are, and are large (Agent's EU cars:
+-- up to ~25 MB each): their indexes are dropped once a build is done, not kept for the session (Station68 run E,
+-- 2026-12-07: Lua memory went from 0.66 to 1.5 GB and stayed there).
+function M.dropPackIndexes()
+  local keep = 'vehicles/' .. config.SIMPLE_MODEL .. '/'
+  for k in pairs(indexCache) do
+    if not k:find(keep, 1, true) then indexCache[k] = nil end
+  end
 end
 
 function M.busy() return job ~= nil end
