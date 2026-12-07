@@ -1678,3 +1678,164 @@ SUITES['release-smoke'] = {
         {'do': 'lua', 'code': _SET_DRIVE % 'traffic', 'timeout': 10},
     ],
 }
+
+
+# ------------------------------------------------------------------ stock semi bench + trailer spike (vanilla game)
+# Light traffic semi plan, steps 1-2 (Documents/Claude/semi-companion/contrarian-semi-plan.md): measure stock us_semi
+# t82_base + dryvan 53ft before building anything. West Coast USA, hwTraffic NOT loaded (no_mod: run.py installs the
+# mod without its modScript; the harness still runs), fixed route on the level's fastest road, fixed cameras, seed 4242.
+# Game side: tools/harness/semi_bench.lua (installs __semiBench); results runs/<run>/semi*.jsonl; tables:
+# python tools/harness/semi_report.py runs/<run>
+_SEMI = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'semi_bench.lua'), encoding='utf-8').read()
+SEMI_PHASE_S = 30 if QUICK else 90
+SEMI_SETTLE_S = 8
+SEMI_KINDS = ('pair', 'bobtail', 'van', 'car')
+SEMI_NS = (2, 4, 6)
+
+
+def _lua_val(v):
+    if isinstance(v, bool):
+        return 'true' if v else 'false'
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if v is None:
+        return 'nil'
+    return '"' + str(v).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def _sb(fn, save=None, timeout=60, check=False, **kw):
+    """A call into __semiBench. check: the step fails when the result's ok is false (harness 'lua' errors)."""
+    args = '{' + ', '.join(f'{k} = {_lua_val(v)}' for k, v in kw.items()) + '}'
+    code = f'local r = __semiBench.{fn}({args})\n'
+    if check:
+        code += "if type(r) == 'table' and r.ok == false then error(tostring(r.err or 'failed')) end\n"
+    step = {'do': 'lua', 'code': code + 'return r', 'timeout': timeout}
+    if save:
+        step['save'] = save
+    return step
+
+
+def _sb_poll(fn, every=1, max_s=60, save=None, **kw):
+    args = '{' + ', '.join(f'{k} = {_lua_val(v)}' for k, v in kw.items()) + '}'
+    step = {'poll': f'return __semiBench.{fn}({args})', 'every': every, 'max_s': max_s}
+    if save:
+        step['save'] = save
+    return step
+
+
+SEMI_START = [
+    # the unfocused-window 30 fps cap off (TEST folder settings.json only; COMMON_SETUP needs the mod, so not used)
+    # vsync and the fps limiter off too (a 16.7 ms floor would hide every delta); TEST folder settings only
+    {'do': 'lua', 'code': "settings.setValue('fpsLimitBackgroundEnabled', false); settings.setValue('vsync', false); "
+                          "settings.setValue('fpsLimitEnabled', false); "
+                          "return { bg = settings.getValue('fpsLimitBackgroundEnabled'), vsync = settings.getValue('vsync'), "
+                          "limit = settings.getValue('fpsLimitEnabled') }"},
+    {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_WCUSA, 'timeout': 60},
+    # ('wait player' reads the mod's world module: not loaded here)
+    {'poll': "local v = be:getPlayerVehicle(0); local l = getMissionFilename and getMissionFilename() or ''; "
+             "return { done = v ~= nil and l:find('west_coast_usa', 1, true) ~= nil, level = l }",
+     'every': 1, 'max_s': 300, 'save': 'level'},
+    {'sleep': 5},
+    {'do': 'setTime', 'hour': 12, 'play': False},
+    {'do': 'lua', 'code': _SEMI + '\n', 'timeout': 30, 'save': 'sb_install'},
+    # a vanilla run: hwTraffic_main must not be loaded (else the numbers include the mod)
+    {'do': 'lua', 'code': "if rawget(_G, 'hwTraffic_main') then error('hwTraffic_main is loaded: not a vanilla run') "
+                          "end return true"},
+    _sb('setup', save='sb_setup', check=True, seed=4242, minLen=3200),
+]
+
+
+def semi_bench_phase(kind, n, phase_s=SEMI_PHASE_S, name=None):
+    name = name or f'{kind}_{n}'
+    steps = [_sb('benchSpawn', timeout=120, save=f'spawn_{name}', kind=kind, n=n),
+             _sb_poll('ready', max_s=40, save=f'ready_{name}')]
+    if n > 0:
+        steps.append(_sb('drive', speed=22.2))
+    return steps + [{'sleep': SEMI_SETTLE_S},
+                    _sb('phaseStart', name=name, kind=kind, n=n),
+                    {'sleep': phase_s},
+                    _sb('phaseEnd', save=f'phase_{name}')]
+
+
+# (1 a-d) frame cost with N = 0 / 2 / 4 / 6 driving under AI along the same route at 80 km/h max. N rises in the outer
+# loop and the kinds interleave, so slow drift (heat, streaming) spreads over every kind; N = 0 at the start and the end.
+def _bench_steps():
+    steps = SEMI_START + semi_bench_phase('car', 0, name='empty_a')
+    for n in SEMI_NS:
+        for kind in SEMI_KINDS:
+            steps += semi_bench_phase(kind, n)
+    return steps + semi_bench_phase('car', 0, name='empty_b') + [_sb('clearAll')]
+
+
+SUITES['semi-bench'] = {'no_mod': True, 'steps': _bench_steps()}
+
+# (1 e) stability: a simple_traffic pessima at 100 km/h into a parked stock pair, rear (into the trailer) and front
+# (into the tractor). Broken beams, node speeds, stretch, NaN, coupler held.
+def _crash(mode):
+    return [_sb('crashSetup', timeout=120, save=f'crash_setup_{mode}', mode=mode),
+            _sb_poll('ready', max_s=40, save=f'crash_ready_{mode}'),
+            {'sleep': 4},
+            _sb('crashLaunch', kmh=100),
+            {'sleep': 10},
+            _sb('crashEnd', save=f'crash_{mode}')]
+
+
+SUITES['semi-crash'] = {'no_mod': True, 'steps': SEMI_START + _crash('rear') + _crash('front') + [_sb('clearAll')]}
+
+
+# (1 f) 5 static vehicles in view of one camera: physics running (parked), then paused (meshes only). Empty view first
+# and last; triangles per pair = (poly with pairs - empty) / 5.
+def _static(kind, tag=None):
+    tag = tag or kind
+    return [_sb('staticSpawn', timeout=120, save=f'static_{tag}', kind=kind, n=5),
+            _sb_poll('ready', max_s=40, save=f'static_ready_{tag}'),
+            _sb('parkAll'),
+            {'sleep': 6},
+            _sb('phaseStart', name=f'static_{tag}_run', kind=kind, n=5),
+            {'sleep': max(20, SEMI_PHASE_S * 2 // 3)},
+            _sb('phaseEnd', save=f'static_{tag}_run'),
+            _sb('pause', on=True),
+            {'sleep': 2},
+            _sb('phaseStart', name=f'static_{tag}_paused', kind=kind, n=5),
+            {'sleep': max(20, SEMI_PHASE_S * 2 // 3)},
+            _sb('phaseEnd', save=f'static_{tag}_paused'),
+            _sb('pause', on=False)]
+
+
+SUITES['semi-static'] = {'no_mod': True, 'steps': SEMI_START + _static('none') + _static('pair') + _static('van')
+                         + _static('none', 'none_b') + [_sb('clearAll')]}
+
+# (2) trailer spike: pair A drives the route then an off-ramp under AI (wheel margins past the route's own edge,
+# off-tracking, articulation, hitch); then pair B is placed on the sharpest bend (spawn clearance), teleported 150 m
+# and reset (does the trailer follow?); then traffic: T1 coupled before joining gameplay_traffic (hasTrailer), T2
+# joining first (held still until coupled), T3 a bobtail control; the camera goes far so the game's own respawn moves
+# them (speed boost, trailer kept?; pairs still not respawned at half the wait get ignoreInnerRadius, marked forced);
+# then traffic's deleteVehicles (trailers left behind?).
+SUITES['semi-spike'] = {'no_mod': True, 'steps': SEMI_START + [
+    _sb('spikeSetup', timeout=120, save='spike_setup'),
+    _sb_poll('ready', max_s=40, save='spike_ready'),
+    {'sleep': 3},
+    _sb('clearanceOf', save='spike_clearance_A', which='A'),
+    _sb('spikeDrive', speed=25),
+    _sb_poll('spikeStatus', every=2, max_s=300, save='spike_status', max_s_lua=260),
+    _sb('spikeSummary', save='spike_drive'),
+    _sb('spikeBend', timeout=120, save='spike_bend'),
+    _sb_poll('ready', max_s=40, save='spike_bend_ready'),
+    {'sleep': 3},
+    _sb('clearanceOf', save='spike_clearance_B', which='B'),
+    _sb('resetStart', mode='teleport'),
+    {'sleep': 5},
+    _sb('resetCheck', save='spike_teleport'),
+    _sb('resetStart', mode='reset'),
+    {'sleep': 5},
+    _sb('resetCheck', save='spike_reset'),
+    _sb('trafficSetup', timeout=120, save='traffic_setup', spawnValue=3),
+    _sb_poll('ready', max_s=40, save='traffic_ready'),
+    _sb('trafficJoin', save='traffic_join'),
+    {'sleep': 3},
+    _sb('camAt', which='far', s=2800),
+    _sb_poll('respawnStatus', every=2, max_s=200, save='respawns', want=1, max_s_lua=150),
+    _sb('orphanDelete'),
+    {'sleep': 2},
+    _sb('orphanCheck', save='orphans'),
+]}

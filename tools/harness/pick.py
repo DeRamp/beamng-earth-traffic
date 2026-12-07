@@ -185,6 +185,8 @@ AREA_SUITES = {
 }
 # never picked by a change, and left out of --release: setup-only suites to look round by hand
 MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trace, no pass/fail
+# semi-*: vanilla-game benches for the light semi plan (no_mod: they never load hwTraffic, so no mod change needs them)
+MANUAL |= {'semi-bench', 'semi-crash', 'semi-static', 'semi-spike'}
 
 
 def git(*args):

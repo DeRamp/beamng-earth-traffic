@@ -1,0 +1,1423 @@
+-- semi_bench.lua: stock semi benchmark and trailer spike for the light traffic semi plan (semi-companion,
+-- contrarian-semi-plan.md "What I'd do instead" steps 1 and 2). Harness only, on the VANILLA game: the suites run with
+-- 'no_mod' (hwTraffic_main never loads). Nothing here touches files outside the run folder.
+--
+-- Sent once per suite as a harness `lua` chunk; it installs the global __semiBench (SB) and the suites then call
+-- `return __semiBench.<fn>(args)`. Output in the run folder (copied to runs/<run>/ by run.py):
+--   semi.jsonl         one JSON object per event / phase summary (k = 'setup' | 'phase' | 'spawn' | 'crash' | ...)
+--   semi_frames.jsonl  every frame of every measured phase (ph, t, ms and the engine's own phase split)
+-- tools/harness/semi_report.py turns both into tables.
+--
+-- Engine read-backs used (all from the game's own Lua, BeamNG.drive 0.40.x; none invented):
+--   Engine.Debug.getLastPerformanceMetrics(t)  frame phases in ms (ge/extensions/telemetry/performanceSpatialSnapshot
+--     .lua:15-37 lists them: Physics* incl. PhysicsAndVLUA = physics + vehicle Lua, LuaPre/Lua = GE Lua, Render*,
+--     FramePresent = GPU wait (editor/mainMenu.lua:690 "GpuWait"))
+--   VariableRegistry '$fps::gpuTime' / '$fps::cpuTime' (telemetry/trackers/performance.lua:48-49, core/metrics.lua:32)
+--   VariableRegistry '$GFXDeviceStatistics::polyCount' / '::drawCalls', '$ShadowStats::polyCount' (performanceSpatial
+--     Snapshot.lua:127-130)
+--   spawn.spawnVehicle, spawn.placeTrailer + core_vehicles.vehsCouplerOffset (ge/spawn.lua:821, 1088;
+--     core/vehicles.lua:2604-2622); core_trailerRespawn.getTrailerData (registered on onCouplerAttached)
+--   gameplay_traffic.activate / getTrafficData / setFocus / setTrafficVars / deleteVehicles (gameplay/traffic.lua)
+local SB_VERSION = 1
+local old = rawget(_G, '__semiBench')
+if type(old) == 'table' and old.clearAll then pcall(old.clearAll) end
+
+local SB = { version = SB_VERSION, veh = {}, trailers = {}, mon = {}, track = {}, watch = {}, events = 0 }
+rawset(_G, '__semiBench', SB)
+
+local H = package.loaded['hwTrafficDev/harness']
+local clock = os.clockhp or os.clock
+local up = vec3(0, 0, 1)
+
+SB.MODELS = {
+  pair = { model = 'us_semi', config = 'vehicles/us_semi/t82_base.pc',
+           trailer = { model = 'dryvan', config = 'vehicles/dryvan/53ft.pc' } },
+  bobtail = { model = 'us_semi', config = 'vehicles/us_semi/t82_base.pc' },
+  van = { model = 'simple_traffic', config = 'vehicles/simple_traffic/van_cargobox.pc' },
+  car = { model = 'simple_traffic', config = 'vehicles/simple_traffic/pessima_standard.pc' },
+}
+
+-- ------------------------------------------------------------------ output
+local function runPath(name)
+  local key = H and H.st and H.st.key or 'nokey'
+  return H.path('runs/' .. key .. '/' .. name)
+end
+
+local function clean(v, depth)
+  depth = depth or 0
+  local t = type(v)
+  if t == 'number' then
+    if v ~= v or v == math.huge or v == -math.huge then return nil end
+    return math.floor(v * 1000 + 0.5) / 1000
+  elseif t == 'table' and depth < 6 then
+    local o = {}
+    for k, x in pairs(v) do o[k] = clean(x, depth + 1) end
+    return o
+  elseif t == 'string' or t == 'boolean' then
+    return v
+  end
+  return nil
+end
+SB.clean = clean
+
+function SB.out(rec)
+  SB.events = SB.events + 1
+  rec.wall = os.time()
+  rec.t = clock()
+  local f = H.openAny(runPath('semi.jsonl'), 'a')
+  if f then f:write(jsonEncode(clean(rec)), '\n'); f:close() end
+  return rec
+end
+
+local frameBuf, frameN = {}, 0
+local function flushFrames()
+  if frameN == 0 then return end
+  local f = H.openAny(runPath('semi_frames.jsonl'), 'a')
+  if f then f:write(table.concat(frameBuf, '\n', 1, frameN), '\n'); f:close() end
+  frameBuf, frameN = {}, 0
+end
+
+-- ------------------------------------------------------------------ engine metrics
+local PHASES = {
+  phys = { 'PhysicsOther', 'PhysicsState', 'PhysicsAndVLUA', 'PhysicsNodes', 'PhysicsBeams', 'PhysicsLights' },
+  lua = { 'LuaPre', 'Lua' },
+  render = { 'PreRender', 'Render', 'RenderShadows', 'RenderReflections', 'RenderMisc', 'FramePresent',
+             'FrameSecondary', 'PostRender', 'OtherRender' },
+  ui = { 'UImsgLoop', 'UIpixelsToGPU', 'UIframeJSmain', 'UIframeJSvehicles', 'UImenuCompositor', 'UIimgui' },
+}
+local pm = {}
+local vr
+-- a render counter as performanceSpatialSnapshot.lua:111-122 reads it: the registry, else Engine.Render's getter
+-- (the registry can read 0 / -1 without the stats overlay)
+function SB.renderStat(name, getter)
+  local v = vr(name)
+  if (not v or v <= 0) and Engine and Engine.Render and Engine.Render[getter] then
+    local ok, x = pcall(Engine.Render[getter])
+    if ok and type(x) == 'number' and x >= 0 then return x end
+  end
+  return v
+end
+vr = function(name)
+  local ok, v = pcall(function() return tonumber(VariableRegistry.get(name, -1)) end)
+  return ok and v or -1
+end
+local function sum(names)
+  local s, found = 0, false
+  for _, n in ipairs(names) do
+    local v = pm[n]
+    if type(v) == 'number' and v >= 0 and v == v then s = s + v; found = true end
+  end
+  return found and s or -1
+end
+local function readMetrics()
+  for k in pairs(pm) do pm[k] = nil end
+  if Engine and Engine.Debug and Engine.Debug.getLastPerformanceMetrics then
+    pcall(Engine.Debug.getLastPerformanceMetrics, pm)
+  end
+  return {
+    phys = sum(PHASES.phys), pvl = type(pm.PhysicsAndVLUA) == 'number' and pm.PhysicsAndVLUA or -1,
+    lua = sum(PHASES.lua), gc = type(pm.LuaGC) == 'number' and pm.LuaGC or -1, rend = sum(PHASES.render),
+    ui = sum(PHASES.ui), gpuW = type(pm.FramePresent) == 'number' and pm.FramePresent or -1,
+    gpu = vr('$fps::gpuTime'), cpu = vr('$fps::cpuTime'),
+    poly = SB.renderStat('$GFXDeviceStatistics::polyCount', 'getTriangleCount'),
+    dc = SB.renderStat('$GFXDeviceStatistics::drawCalls', 'getDrawCallCount'),
+    spoly = vr('$ShadowStats::polyCount'),
+  }
+end
+
+-- the engine's metric names as this build reports them (the next agent reads which split exists)
+function SB.metricKeys()
+  for k in pairs(pm) do pm[k] = nil end
+  local ok = Engine and Engine.Debug and Engine.Debug.getLastPerformanceMetrics
+    and pcall(Engine.Debug.getLastPerformanceMetrics, pm)
+  local keys = {}
+  for k, v in pairs(pm) do keys[#keys + 1] = k .. '=' .. tostring(v) end
+  table.sort(keys)
+  return { ok = ok and true or false, keys = keys, gpuTime = vr('$fps::gpuTime'), cpuTime = vr('$fps::cpuTime'),
+    poly = SB.renderStat('$GFXDeviceStatistics::polyCount', 'getTriangleCount'),
+    draws = SB.renderStat('$GFXDeviceStatistics::drawCalls', 'getDrawCallCount'),
+    hasPhysics = pm.PhysicsAndVLUA ~= nil or pm.PhysicsBeams ~= nil }
+end
+
+-- ------------------------------------------------------------------ stats
+local function pct(sorted, p)
+  local n = #sorted
+  if n == 0 then return nil end
+  local i = math.max(1, math.min(n, math.ceil(p * n)))
+  return sorted[i]
+end
+function SB.stats(xs)
+  local s, n, ys = 0, 0, {}
+  for _, x in ipairs(xs) do
+    if type(x) == 'number' and x >= 0 and x == x then s = s + x; n = n + 1; ys[n] = x end
+  end
+  if n == 0 then return { n = 0 } end
+  table.sort(ys)
+  return { n = n, mean = s / n, p50 = pct(ys, 0.5), p95 = pct(ys, 0.95), p99 = pct(ys, 0.99), max = ys[n] }
+end
+
+-- ------------------------------------------------------------------ the road: a fixed route on the level's fastest road
+local function linkOut(nodes, from, to)
+  local l = nodes[from] and nodes[from].links and nodes[from].links[to]
+  if l and l.oneWay and l.inNode == from then return l end
+  return nil
+end
+
+-- outgoing one-way links of node `name` (a one-way link runs inNode -> outNode: suites.FREEWAY note)
+local function outgoing(nodes, name)
+  local res = {}
+  local n = nodes[name]
+  if not n or not n.links then return res end
+  for other, l in pairs(n.links) do
+    if l.oneWay and l.inNode == name and nodes[other] then res[#res + 1] = { to = other, l = l } end
+  end
+  table.sort(res, function(a, b) return a.to < b.to end)   -- deterministic order
+  return res
+end
+
+local function turnCos(nodes, a, b, c)
+  local d1 = (nodes[b].pos - nodes[a].pos):normalized()
+  local d2 = (nodes[c].pos - nodes[b].pos):normalized()
+  return d1:dot(d2)
+end
+
+-- Greedy walk ahead from link a -> b: at each node the outgoing link with the highest speed limit, then the straightest.
+-- Every lower-speed branch that turns off is kept as a ramp candidate.
+local function walk(nodes, a, b, minLen, maxNodes)
+  local names, len, ramps = { a, b }, nodes[a].pos:distance(nodes[b].pos), {}
+  local seen = { [a] = true, [b] = true }
+  while len < minLen and #names < (maxNodes or 2000) do
+    local prev, cur = names[#names - 1], names[#names]
+    local outs = outgoing(nodes, cur)
+    local best, bestKey
+    for _, o in ipairs(outs) do
+      if o.to ~= prev and not seen[o.to] then
+        local key = (o.l.speedLimit or 0) * 10 + turnCos(nodes, prev, cur, o.to)
+        if not bestKey or key > bestKey then best, bestKey = o, key end
+      end
+    end
+    if not best then break end
+    for _, o in ipairs(outs) do
+      if o ~= best and o.to ~= prev and (o.l.speedLimit or 0) < (best.l.speedLimit or 0) then
+        ramps[#ramps + 1] = { i = #names, from = cur, to = o.to, speed = o.l.speedLimit }
+      end
+    end
+    names[#names + 1] = best.to
+    seen[best.to] = true
+    len = len + nodes[cur].pos:distance(nodes[best.to].pos)
+  end
+  return names, len, ramps
+end
+
+local function polyline(nodes, names)
+  local r = { names = names, pos = {}, s = {}, radius = {} }
+  local s = 0
+  for i, nm in ipairs(names) do
+    if i > 1 then s = s + nodes[names[i - 1]].pos:distance(nodes[nm].pos) end
+    r.pos[i] = vec3(nodes[nm].pos)
+    r.s[i] = s
+    r.radius[i] = nodes[nm].radius or 4
+  end
+  r.len = s
+  return r
+end
+
+-- start: the one-way link with the highest speed limit (then longest, then name: no tie left to pairs() order)
+-- whose walk ahead reaches minLen
+function SB.buildRoute(minLen)
+  minLen = minLen or 3000
+  local m = map.getMap()
+  local nodes = m.nodes
+  local cands = {}
+  for name, n in pairs(nodes) do
+    for other, l in pairs(n.links or {}) do
+      if l.oneWay and l.inNode == name and nodes[other] then
+        local d = n.pos:distance(nodes[other].pos)
+        if d > 40 then cands[#cands + 1] = { a = name, b = other, v = l.speedLimit or 0, d = d } end
+      end
+    end
+  end
+  table.sort(cands, function(x, y)
+    if x.v ~= y.v then return x.v > y.v end
+    if math.abs(x.d - y.d) > 1e-3 then return x.d > y.d end
+    return x.a < y.a
+  end)
+  for k = 1, math.min(#cands, 40) do
+    local c = cands[k]
+    local names, len, ramps = walk(nodes, c.a, c.b, minLen)
+    if len >= minLen then
+      local r = polyline(nodes, names)
+      r.ramps, r.speedLimit, r.tried = ramps, c.v, k
+      SB.route = r
+      return r
+    end
+  end
+  return nil
+end
+
+-- pose on the route at arc length s, `lat` m to the right of the centre line
+function SB.pose(s, lat, r)
+  r = r or SB.route
+  local i = 1
+  while i < #r.s - 1 and r.s[i + 1] < s do i = i + 1 end
+  local a, b = r.pos[i], r.pos[i + 1]
+  local seg = math.max(1e-3, r.s[i + 1] - r.s[i])
+  local f = math.max(0, math.min(1, (s - r.s[i]) / seg))
+  local p = a + (b - a) * f
+  local dir = (b - a)
+  dir.z = 0
+  dir = dir:normalized()
+  local right = vec3(dir.y, -dir.x, 0)
+  p = p + right * (lat or 0)
+  local rad = r.radius[i] + (r.radius[i + 1] - r.radius[i]) * f
+  return p, dir, i, rad
+end
+
+-- projection of p onto the route polyline: arc length s, signed lateral offset (right +), half width there
+function SB.project(p, r)
+  r = r or SB.route
+  local best, bs, blat, brad
+  for i = 1, #r.pos - 1 do
+    local a, b = r.pos[i], r.pos[i + 1]
+    local ab = vec3(b.x - a.x, b.y - a.y, 0)
+    local L2 = math.max(1e-6, ab.x * ab.x + ab.y * ab.y)
+    local f = math.max(0, math.min(1, ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / L2))
+    local qx, qy = a.x + ab.x * f, a.y + ab.y * f
+    local d2 = (p.x - qx) ^ 2 + (p.y - qy) ^ 2
+    if not best or d2 < best then
+      local L = math.sqrt(L2)
+      local rx, ry = ab.y / L, -ab.x / L       -- right of the direction of travel
+      best, bs = d2, r.s[i] + f * L
+      blat = (p.x - qx) * rx + (p.y - qy) * ry
+      brad = r.radius[i] + (r.radius[i + 1] - r.radius[i]) * f
+    end
+  end
+  return bs, blat, brad
+end
+
+-- centre of a lane: lane 1 = rightmost, on a carriageway of half width rad (3.5 m lanes)
+function SB.laneLat(rad, lane)
+  rad = rad or 4
+  local n = math.max(1, math.floor(2 * rad / 3.5 + 0.5))
+  local w = 2 * rad / n
+  lane = math.min(n, lane or (n >= 3 and 2 or 1))
+  return rad - (lane - 0.5) * w
+end
+
+local function groundZ(x, y, zGuess)
+  local ok, hit = pcall(castRayStatic, vec3(x, y, zGuess + 4), vec3(0, 0, -1), 12)
+  if ok and type(hit) == 'number' and hit < 12 then return zGuess + 4 - hit end
+  return nil
+end
+SB.groundZ = groundZ
+
+-- the route index nearest to s
+local function idxAt(s, r)
+  r = r or SB.route
+  local i = 1
+  while i < #r.s and r.s[i] < s do i = i + 1 end
+  return i
+end
+
+local function pathFrom(i, r, maxN)
+  r = r or SB.route
+  local out = {}
+  for k = i, math.min(#r.names, i + (maxN or 400)) do out[#out + 1] = string.format('%q', r.names[k]) end
+  return '{' .. table.concat(out, ',') .. '}'
+end
+
+-- ------------------------------------------------------------------ setup: level state, camera, player out of the way
+function SB.setup(a)
+  a = a or {}
+  math.randomseed(a.seed or 4242)
+  local r = SB.buildRoute(a.minLen or 3200)
+  if not r then return { ok = false, err = 'no one-way road long enough on this level' } end
+  -- the freeroam player car: kept, but inactive (no physics, not drawn) so N = 0 is the empty road
+  local pv = be:getPlayerVehicle(0)
+  SB.playerId = pv and pv:getId() or nil
+  if pv then pcall(function() pv:setActive(0) end) end
+  -- anything else on the level (freeroam traffic or parked cars) would be in every phase: counted, and removed
+  local others = {}
+  for _, v in ipairs(getAllVehicles and getAllVehicles() or {}) do
+    if v:getId() ~= SB.playerId then others[#others + 1] = v:getId() end
+  end
+  pcall(function() if gameplay_traffic then gameplay_traffic.deleteVehicles() end end)
+  pcall(function() if gameplay_parking and gameplay_parking.deleteVehicles then gameplay_parking.deleteVehicles() end end)
+  pcall(function() if not ui_visibility then extensions.load('ui_visibility') end; ui_visibility.set(false) end)
+  local lim = {}
+  pcall(function() lim.vsync = settings.getValue('vsync'); lim.fpsLimitEnabled = settings.getValue('fpsLimitEnabled')
+    lim.fpsLimitBackgroundEnabled = settings.getValue('fpsLimitBackgroundEnabled') end)
+  pcall(function() lim.reason = Engine.getCurrentFpsLimitReason and Engine.getCurrentFpsLimitReason() end)
+  local mods = {}
+  pcall(function()
+    for name, m in pairs(core_modmanager.getMods and core_modmanager.getMods() or {}) do
+      if m.active then mods[#mods + 1] = name end
+    end
+    table.sort(mods)
+  end)
+  SB.s0 = a.s0 or 150
+  local rec = SB.out({ k = 'setup', level = getMissionFilename and getMissionFilename() or nil,
+    route = { len = r.len, nodes = #r.names, speedLimit = r.speedLimit, ramps = #r.ramps, startNode = r.names[1],
+      tried = r.tried },
+    player = SB.playerId, othersAtStart = #others, limits = lim, mods = mods,
+    hwTrafficMain = rawget(_G, 'hwTraffic_main') ~= nil, metrics = SB.metricKeys(),
+    game = beamng_versiond or beamng_version })
+  SB.camAt('bench')
+  return { ok = true, route = rec.route, hwTrafficMain = rec.hwTrafficMain, others = #others, limits = lim }
+end
+
+-- fixed cameras: 'bench' looks along the road at the spawn slots; 'static' looks across at the static row
+function SB.camAt(which, a)
+  if type(which) == 'table' then a, which = which, which.which end
+  a = a or {}
+  local camPos, tgt, fov
+  if which == 'static' then
+    local mid = (SB.staticS or (SB.s0 + 600)) + 52
+    local p, dir = SB.pose(mid, 0)
+    local right = vec3(dir.y, -dir.x, 0)
+    camPos = p + right * 70 + up * 30
+    tgt = p
+    fov = 80
+  elseif which == 'far' then
+    -- far from the bench slots and looking away (the traffic respawn tests need the focus away from the trucks)
+    local p, dir = SB.pose(math.min(SB.route.len - 50, (a.s or 2800)), 0)
+    camPos = p + up * 6
+    tgt = p + dir * 50 + up * 4
+    fov = 65
+  else
+    local p, dir = SB.pose(SB.s0 - 40, 0)
+    local right = vec3(dir.y, -dir.x, 0)
+    camPos = p + right * 10 + up * 8
+    local p2 = SB.pose(SB.s0 + 150, 0)
+    tgt = p2 + up * 1
+    fov = 65
+  end
+  local q = quatFromDir((tgt - camPos):normalized(), up)
+  pcall(function() commands.setFreeCamera() end)
+  pcall(function() core_camera.setByName(0, 'free') end)
+  core_camera.setPosRot(0, camPos.x, camPos.y, camPos.z, q.x, q.y, q.z, q.w)
+  pcall(function() core_camera.setFOV(0, fov) end)
+  pcall(function() core_camera.setSpeed(0) end)
+  SB.cam = { pos = camPos, fwd = (tgt - camPos):normalized(), fov = fov, which = which }
+  return { ok = true, cam = { camPos.x, camPos.y, camPos.z }, which = which }
+end
+
+-- in the camera's view: the engine's own frustum test on the object's world box (as dof.lua / photoSafari.lua do),
+-- else a cone round the camera's forward
+local function inView(o)
+  local okF, outside = pcall(function() return Engine.sceneGetCameraFrustum():isBoxOutside(o:getWorldBox()) end)
+  if okF and type(outside) == 'boolean' then return not outside end
+  local c = SB.cam
+  if not c then return false end
+  local d = vec3(o:getPosition()) - c.pos
+  local dist = d:length()
+  if dist < 1 then return true end
+  return d:normalized():dot(c.fwd) > math.cos(math.rad(c.fov * 0.5 * 0.9)), dist
+end
+
+-- ------------------------------------------------------------------ spawning
+local function spawnVeh(model, config, pos, dir, safe)
+  local veh = spawn.spawnVehicle(model, config, pos, quatFromDir(dir, up),
+    { autoEnterVehicle = false, safeSpawn = safe and true or false, vehicleName = 'semibench' })
+  return veh and veh:getId() or nil
+end
+
+local function nodeName(vid, cid)
+  local ok, nm = pcall(function() return core_vehicle_manager.getVehicleData(vid).vdata.nodes[cid].name end)
+  return ok and nm or nil
+end
+
+local function couplerCid(vid, wantName, tagName)
+  local cache = core_vehicles.vehsCouplerCache and core_vehicles.vehsCouplerCache[vid] or {}
+  local best
+  for cid, c in pairs(cache) do
+    if nodeName(vid, cid) == wantName then return cid end
+    if not best and (c.couplerTag == tagName or c.tag == tagName) then best = cid end
+  end
+  return best
+end
+
+local function nodePos(vid, cid)
+  local o = getObjectByID(vid)
+  if not (o and cid) then return nil end
+  local ok, p = pcall(function() return vec3(o:getNodeAbsPosition(cid)) end)
+  return ok and p or nil
+end
+
+function SB.hitchDist(e)
+  local a, b = nodePos(e.id, e.fw), nodePos(e.trailer, e.kp)
+  return a and b and a:distance(b) or -1
+end
+
+-- coupled = the engine's coupler link (core_vehicles.vehsCouplings, cleared on any detach: core/vehicles.lua:2717)
+-- AND the kingpin within 0.15 m of the fifth wheel. trailerRespawn's registry (SB.registered) is kept apart: it is
+-- not cleared when a coupler breaks with force (core/trailerRespawn.lua:148).
+function SB.coupled(e)
+  local ok, c = pcall(function() return core_vehicles.vehsCouplings[e.id][e.trailer] end)
+  if not (ok and c) then return false end
+  local d = SB.hitchDist(e)
+  return d >= 0 and d < 0.15
+end
+
+function SB.registered(e)
+  local ok, d = pcall(function() return core_trailerRespawn.getTrailerData()[e.id] end)
+  return ok and type(d) == 'table' and d.trailerId == e.trailer or false
+end
+
+function SB.place(e)
+  local offT = core_vehicles.vehsCouplerOffset[e.id]
+  local offR = core_vehicles.vehsCouplerOffset[e.trailer]
+  if not (offT and offR and e.fw and e.kp and offT[e.fw] and offR[e.kp]) then return false end
+  spawn.placeTrailer(e.id, offT[e.fw], e.trailer, offR[e.kp], 'fifthwheel_v2')
+  e.placedT = clock()
+  e.places = (e.places or 0) + 1
+  return true
+end
+
+-- one vehicle (and, for a pair, its trailer placed on the fifth wheel) at route arc length s, lane offset lat
+function SB.spawnOne(kind, s, lat, a)
+  a = a or {}
+  local M = SB.MODELS[kind]
+  local p, dir = SB.pose(s, lat or 0)
+  if a.reverse then dir = dir * -1 end
+  local z = groundZ(p.x, p.y, p.z) or p.z
+  local t0 = clock()
+  local id = spawnVeh(M.model, M.config, vec3(p.x, p.y, z + 0.3), dir, true)
+  local e = { kind = kind, id = id, s = s, lat = lat or 0, spawnMs = (clock() - t0) * 1000, tag = a.tag }
+  if not id then e.err = 'spawn failed'; return e end
+  SB.veh[#SB.veh + 1] = e
+  if M.trailer then
+    local back = p - dir * 14
+    local t1 = clock()
+    e.trailer = spawnVeh(M.trailer.model, M.trailer.config, vec3(back.x, back.y, z + 0.5), dir, false)
+    e.trailerSpawnMs = (clock() - t1) * 1000
+    if not e.trailer then e.err = 'trailer spawn failed'; return e end
+    SB.trailers[e.trailer] = e
+    e.fw = couplerCid(id, 'fwk2', 'fifthwheel_v2')
+    e.kp = couplerCid(e.trailer, 'kingp3', 'fifthwheel_v2')
+    e.fwName, e.kpName = nodeName(id, e.fw), nodeName(e.trailer, e.kp)
+    if a.beforeCouple then a.beforeCouple(e) end
+    if not SB.place(e) then e.err = 'no coupler offsets (fw ' .. tostring(e.fw) .. ', kp ' .. tostring(e.kp) .. ')' end
+  end
+  if a.beforeCouple and not M.trailer then a.beforeCouple(e) end
+  return e
+end
+
+local function park(e)
+  local cmd = "ai.setMode('disabled'); input.event('parkingbrake', 1, 2); input.event('throttle', 0, 2)"
+  pcall(function() getObjectByID(e.id):queueLuaCommand(cmd) end)
+end
+
+local function del(id)
+  if not id then return end
+  local o = getObjectByID(id)
+  if o then pcall(function() o:delete() end) end
+end
+
+function SB.clearAll()
+  SB.readyLogged = false
+  SB.chase = nil
+  SB.track, SB.mon, SB.watch = {}, {}, {}
+  for _, e in ipairs(SB.veh) do del(e.trailer); del(e.id) end
+  for tid in pairs(SB.trailers) do del(tid) end
+  SB.veh, SB.trailers = {}, {}
+  if be and be.setPhysicsRunning then pcall(function() be:setPhysicsRunning(true) end) end
+  return { ok = true }
+end
+
+-- N vehicles of one kind in the bench slots: every SLOT m along the road from s0, alternate lanes where the road is
+-- wide enough. Same slots for every kind, so the kinds see the same road.
+SB.SLOT = 55
+function SB.benchSpawn(a)
+  SB.clearAll()
+  local out = { kind = a.kind, n = a.n, ids = {} }
+  for k = 1, a.n or 0 do
+    local s = SB.s0 + (k - 1) * SB.SLOT
+    local _, _, _, rad = SB.pose(s, 0)
+    local e = SB.spawnOne(a.kind, s, SB.laneLat(rad))
+    out.ids[#out.ids + 1] = { id = e.id, trailer = e.trailer, err = e.err, ms = e.spawnMs, trMs = e.trailerSpawnMs,
+      fw = e.fwName, kp = e.kpName }
+    if e.err then out.err = e.err end
+  end
+  SB.spawnedT = clock()
+  SB.out({ k = 'spawn', kind = a.kind, n = a.n, ids = out.ids, err = out.err })
+  return out
+end
+
+-- poll target: every pair coupled (trailerRespawn registered it AND the kingpin is on the fifth wheel), or 10 s.
+-- A pair not coupled after 3 s is placed once more. Never fails the poll itself: done with allCoupled false instead.
+function SB.ready()
+  local all, n, info = true, 0, {}
+  for _, e in ipairs(SB.veh) do
+    if e.trailer then
+      n = n + 1
+      local c, d = SB.coupled(e), SB.hitchDist(e)
+      e.isCoupled, e.hitch = c, d
+      if not c then
+        all = false
+        if (e.places or 0) < 2 and clock() - (e.placedT or 0) > 3 then SB.place(e) end
+      end
+      info[#info + 1] = { id = e.id, coupled = c, registered = SB.registered(e), hitch = d, places = e.places }
+    end
+  end
+  local waited = clock() - (SB.spawnedT or clock())
+  local done = all or waited > 10
+  if done and not SB.readyLogged then
+    SB.readyLogged = true
+    SB.out({ k = 'coupled', pairs = n, allCoupled = all, waited = waited, info = info })
+  end
+  if not done then SB.readyLogged = false end
+  return { done = done, allCoupled = all, pairs = n, waited = waited, info = info }
+end
+
+-- AI drives every bench vehicle along the fixed route (same path, same speed cap for every kind)
+function SB.drive(a)
+  a = a or {}
+  local v = a.speed or 22.2
+  -- the camera follows the convoy at a fixed offset (behind, right, up), so every kind stays in view the same way;
+  -- with no vehicles a virtual convoy moves along the route at the speed cap (same scenery for the empty phases)
+  SB.chase = { t0 = clock(), v = v, s = SB.s0 + 2 * SB.SLOT }
+  for _, e in ipairs(SB.veh) do
+    local i = idxAt(e.s)
+    local cmd = string.format("ai.driveUsingPath({path = %s, avoidCars = 'on', driveInLane = 'on', routeSpeed = %f, "
+      .. "routeSpeedMode = 'limit', aggression = 0.3})", pathFrom(i), v)
+    pcall(function() getObjectByID(e.id):queueLuaCommand(cmd) end)
+  end
+  return { ok = true, n = #SB.veh, speed = v }
+end
+
+function SB.parkAll()
+  for _, e in ipairs(SB.veh) do park(e) end
+  return { ok = true }
+end
+
+function SB.pause(on)
+  if type(on) == 'table' then on = on.on end
+  pcall(function() be:setPhysicsRunning(not on) end)
+  return { ok = true, running = be:getPhysicsRunning() }
+end
+
+-- ------------------------------------------------------------------ measured phases
+local function chaseUpdate()
+  local c = SB.chase
+  if not c then return end
+  local ss, n = 0, 0
+  for _, e in ipairs(SB.veh) do
+    local o = getObjectByID(e.id)
+    if o then ss = ss + SB.project(vec3(o:getPosition())); n = n + 1 end
+  end
+  local s = n > 0 and ss / n or (SB.s0 + 2 * SB.SLOT + c.v * (clock() - c.t0))
+  s = math.min(s, SB.route.len - 60)
+  local p, dir = SB.pose(s, 0)
+  local right = vec3(dir.y, -dir.x, 0)
+  local camPos = SB.pose(math.max(0, s - 45), 0) + right * 12 + up * 14
+  local q = quatFromDir((p - camPos):normalized(), up)
+  core_camera.setPosRot(0, camPos.x, camPos.y, camPos.z, q.x, q.y, q.z, q.w)
+  SB.cam = { pos = camPos, fwd = (p - camPos):normalized(), fov = 65, which = 'chase' }
+end
+
+local ph
+-- trailer wheels: rolling speed (angular velocity x radius) against ground speed, and brake / parking brake inputs
+-- (the stock dryvan's air brakes are fed by the tractor over fwk2: a trailer without air drags locked wheels)
+local TRAILER_STATE = [[
+local sum, n = 0, 0
+for _, wd in pairs(wheels.wheelRotators or {}) do
+  if wd.radius and wd.angularVelocity then sum = sum + math.abs(wd.angularVelocity * wd.radius); n = n + 1 end
+end
+local gs = obj:getVelocity():length()
+local roll = n > 0 and sum / n or -1
+local e = electrics.values or {}
+obj:queueGameEngineLua(string.format('if __semiBench then __semiBench.onTrailer(%d,%.3f,%.3f,%.3f,%.3f) end',
+  objectId, gs, roll, tonumber(e.parkingbrake) or -1, tonumber(e.brake) or -1))
+]]
+
+function SB.onTrailer(id, gs, roll, pbrake, brake)
+  if not ph then return end
+  ph.trl = ph.trl or { n = 0, locked = 0, pbrake = 0, brake = 0 }
+  local t = ph.trl
+  if gs > 3 then
+    t.n = t.n + 1
+    if roll >= 0 and roll < 0.8 * gs then t.locked = t.locked + 1 end
+    if pbrake > 0.5 then t.pbrake = t.pbrake + 1 end
+    if brake > 0.3 then t.brake = t.brake + 1 end
+  end
+end
+
+function SB.phaseStart(a)
+  flushFrames()
+  -- an earlier phase's sampling must not carry over
+  ph = { name = a.name, meta = a, t0 = clock(), rows = {}, speeds = {}, view = {}, lastV = 0,
+    physRunning = be:getPhysicsRunning() }
+  return { ok = true, name = a.name }
+end
+
+local function phaseFrame(dt, dtSim)
+  local m = readMetrics()
+  m.ms = dt * 1000
+  -- BeamNG slows the simulation (dtSim < dtReal) when physics cannot keep up, instead of dropping frames
+  m.sim = (dt > 0 and dtSim) and dtSim / dt or -1
+  local row = ph.rows
+  row[#row + 1] = m
+  frameN = frameN + 1
+  frameBuf[frameN] = jsonEncode(clean({ ph = ph.name, t = clock() - ph.t0, ms = m.ms, sim = m.sim, phys = m.phys, pvl = m.pvl,
+    lua = m.lua, gc = m.gc, rend = m.rend, gpuW = m.gpuW, gpu = m.gpu, cpu = m.cpu, poly = m.poly, dc = m.dc }))
+  if frameN >= 300 then flushFrames() end
+  -- once a second: speeds of the bench vehicles, how many are in view of the fixed camera
+  if clock() - ph.lastV >= 1 then
+    ph.lastV = clock()
+    local nv, nAct = 0, 0
+    for _, e in ipairs(SB.veh) do
+      local o = getObjectByID(e.id)
+      if o then
+        local vel = vec3(o:getVelocity())
+        ph.speeds[#ph.speeds + 1] = vel:length()
+        if o:getActive() then nAct = nAct + 1 end
+        if inView(o) then nv = nv + 1 end
+      end
+    end
+    ph.view[#ph.view + 1] = nv
+    ph.nActive = nAct
+    for _, e in ipairs(SB.veh) do
+      local ot = e.trailer and getObjectByID(e.trailer)
+      if ot then pcall(function() ot:queueLuaCommand(TRAILER_STATE) end) end
+    end
+  end
+end
+
+function SB.phaseEnd()
+  if not ph then return { ok = false, err = 'no phase' } end
+  local p = ph
+  ph = nil
+  flushFrames()
+  local cols = {}
+  for _, k in ipairs({ 'ms', 'sim', 'phys', 'pvl', 'lua', 'gc', 'rend', 'gpuW', 'gpu', 'cpu', 'poly', 'dc', 'spoly', 'ui' }) do
+    local xs = {}
+    for i, r in ipairs(p.rows) do xs[i] = r[k] end
+    cols[k] = SB.stats(xs)
+  end
+  local coupledNow, hitchMax, regNow = 0, 0, 0
+  for _, e in ipairs(SB.veh) do
+    if e.trailer then
+      if SB.coupled(e) then coupledNow = coupledNow + 1 end
+      if SB.registered(e) then regNow = regNow + 1 end
+      hitchMax = math.max(hitchMax, SB.hitchDist(e))
+    end
+  end
+  local nPairs = 0
+  for _, e in ipairs(SB.veh) do if e.trailer then nPairs = nPairs + 1 end end
+  local rec = SB.out({ k = 'phase', name = p.name, meta = p.meta, dur = clock() - p.t0, frames = #p.rows,
+    physRunning = p.physRunning, nVeh = #SB.veh, nPairs = nPairs, coupledAtEnd = coupledNow, registeredAtEnd = regNow,
+    hitchMax = hitchMax,
+    speed = SB.stats(p.speeds), inView = SB.stats(p.view), nActive = p.nActive, cols = cols, trailerWheels = p.trl,
+    cam = SB.cam and SB.cam.which })
+  return { ok = true, name = rec.name, frames = rec.frames, ms = cols.ms, phys = cols.phys, coupledAtEnd = coupledNow,
+    nPairs = nPairs }
+end
+
+-- ------------------------------------------------------------------ (f) static row in view
+function SB.staticSpawn(a)
+  SB.clearAll()
+  SB.staticS = SB.staticS or (SB.s0 + 600)
+  local _, _, _, rad = SB.pose(SB.staticS, 0)
+  local lat = math.min(1.8, (rad or 4) * 0.45)
+  local out = { kind = a.kind, n = a.n or 5, ids = {} }
+  for k = 1, (a.kind == 'none') and 0 or (a.n or 5) do
+    local e = SB.spawnOne(a.kind, SB.staticS + (k - 1) * 26, (k % 2 == 0) and lat or -lat)
+    out.ids[#out.ids + 1] = { id = e.id, trailer = e.trailer, err = e.err }
+    if e.err then out.err = e.err end
+  end
+  SB.spawnedT = clock()
+  SB.camAt('static')
+  SB.out({ k = 'static_spawn', kind = a.kind, n = out.n, ids = out.ids, err = out.err })
+  return out
+end
+
+-- ------------------------------------------------------------------ (e) crash: a car at 100 km/h into a parked pair
+-- Vehicle-side monitor (queued to each vehicle every MON_S): broken beams, node speed relative to the body, how far
+-- the farthest node is from the origin against its first reading (a stretched / exploded vehicle), NaN.
+SB.MON_S = 0.25
+-- %s = whether to count broken beams this time (a beam pass is slow: every MON_S only)
+local MON = [[
+local doBeams = %s
+local b, nb = -1, -1
+if doBeams then
+  b, nb = 0, 0
+  for _, bm in pairs(v.data.beams) do nb = nb + 1; if obj:beamIsBroken(bm.cid) then b = b + 1 end end
+end
+local vel = obj:getVelocity()
+local maxRel, nan, rs = 0, false, {}
+for _, nd in pairs(v.data.nodes) do
+  local p = obj:getNodePosition(nd.cid)
+  if p.x ~= p.x or p.z ~= p.z then nan = true else rs[#rs + 1] = p:length() end
+  local rel = (obj:getNodeVelocityVector(nd.cid) - vel):length()
+  if rel ~= rel then nan = true elseif rel > maxRel then maxRel = rel end
+end
+table.sort(rs)
+local r90 = rs[math.max(1, math.floor(#rs * 0.9))] or 0
+local r0 = rawget(_G, '__sbR0')
+if not r0 or r0 <= 0 then r0 = r90; rawset(_G, '__sbR0', r0) end
+local dmg = beamstate and beamstate.damage or 0
+if dmg ~= dmg then dmg = -1 end
+obj:queueGameEngineLua(string.format('if __semiBench then __semiBench.onMon(%%d,%%d,%%d,%%.3f,%%.4f,%%s,%%.1f) end',
+  objectId, b, nb, maxRel, r90 / math.max(0.01, r0), tostring(nan), dmg))
+]]
+
+function SB.onMon(id, broken, nBeams, maxRel, stretch, nan, dmg)
+  local m = SB.mon[id]
+  if not m then return end
+  m.n = m.n + 1
+  if broken >= 0 then
+    if not m.broken0 then m.broken0 = broken end
+    m.broken = broken
+    m.nBeams = nBeams
+  end
+  m.maxRel = math.max(m.maxRel, maxRel)
+  m.stretch = math.max(m.stretch, stretch)
+  m.nan = m.nan or nan
+  m.dmg = dmg
+end
+
+local function monUpdate()
+  if not SB.monOn then return end
+  -- every frame in the 3 s after the launch (short node-speed spikes), else every MON_S
+  local fast = SB.crash and SB.crash.t0 and clock() - SB.crash.t0 < 3
+  local beams = clock() - (SB.monT or 0) >= SB.MON_S
+  if not (fast or beams) then return end
+  if beams then SB.monT = clock() end
+  local code = string.format(MON, beams and 'true' or 'false')
+  for id in pairs(SB.mon) do
+    local o = getObjectByID(id)
+    if o then pcall(function() o:queueLuaCommand(code) end) end
+  end
+end
+
+-- the pair parked mid-route (s0 + 1200), the car 60 m behind the trailer's kingpin (rear) or 45 m ahead of the
+-- tractor facing it (front), all on the centre line
+-- the first straight (heading change < 2 deg over +-100 m) from s0 + 800 on
+function SB.straightAt(from)
+  local r = SB.route
+  for s = from, r.len - 150, 10 do
+    local _, d1 = SB.pose(s - 100, 0)
+    local _, d2 = SB.pose(s + 100, 0)
+    local _, d3 = SB.pose(s, 0)
+    if d1:dot(d2) > math.cos(math.rad(2)) and d1:dot(d3) > math.cos(math.rad(2)) then return s end
+  end
+  return nil
+end
+
+function SB.crashSetup(a)
+  SB.clearAll()
+  local s = SB.straightAt(SB.s0 + (a.sOff or 800)) or (SB.s0 + 1200)
+  local e = SB.spawnOne('pair', s, 0)
+  SB.crash = { mode = a.mode, pair = e, s = s, straight = SB.straightAt(SB.s0 + (a.sOff or 800)) ~= nil }
+  -- the car on the line of what it will hit: behind the trailer along the trailer's heading ('rear'), or ahead of the
+  -- tractor facing it ('front'); spawned only now that the pair stands where placeTrailer put it
+  local tgt = getObjectByID(a.mode == 'front' and e.id or e.trailer)
+  local c = { kind = 'car', s = s, lat = 0 }
+  if tgt then
+    local tp, td = vec3(tgt:getPosition()), vec3(tgt:getDirectionVector())
+    td.z = 0
+    td = td:normalized()
+    local cp = a.mode == 'front' and (tp + td * 45) or (tp - td * 60)
+    local cd = a.mode == 'front' and (td * -1) or td
+    local z = groundZ(cp.x, cp.y, tp.z) or tp.z
+    c.id = spawnVeh(SB.MODELS.car.model, SB.MODELS.car.config, vec3(cp.x, cp.y, z + 0.3), cd, true)
+    if c.id then SB.veh[#SB.veh + 1] = c else c.err = 'car spawn failed' end
+  else
+    c.err = 'no target'
+  end
+  SB.crash.car = c
+  SB.spawnedT = clock()
+  park(e)
+  park(c)
+  SB.mon = {}
+  for _, id in ipairs({ e.id, e.trailer, c.id }) do
+    if id then SB.mon[id] = { n = 0, maxRel = 0, stretch = 0, nan = false } end
+  end
+  SB.monOn = true
+  SB.camAt('crash')
+  -- the crash camera: beside the pair
+  local p, dir = SB.pose(s - 10, 0)
+  local right = vec3(dir.y, -dir.x, 0)
+  local camPos = p + right * 25 + up * 6
+  local q = quatFromDir((p - camPos):normalized(), up)
+  core_camera.setPosRot(0, camPos.x, camPos.y, camPos.z, q.x, q.y, q.z, q.w)
+  SB.cam = { pos = camPos, fwd = (p - camPos):normalized(), fov = 65, which = 'crash' }
+  return { ok = true, pair = e.id, trailer = e.trailer, car = c.id, err = e.err or c.err }
+end
+
+-- the car is launched at 100 km/h (thrusters, as traffic's respawn boost does: gameplay/traffic/vehicle.lua:686);
+-- the pair stays parked. Frame times of the window are recorded as phase 'crash_<mode>'.
+function SB.crashLaunch(a)
+  local cr = SB.crash
+  if not cr then return { ok = false, err = 'no crash setup' } end
+  cr.before = {}
+  for id, m in pairs(SB.mon) do cr.before[id] = { broken = m.broken, maxRel = m.maxRel, stretch = m.stretch } end
+  for _, m in pairs(SB.mon) do m.maxRel, m.stretch = 0, 0 end
+  cr.coupledBefore = SB.coupled(cr.pair)
+  cr.hitchBefore = SB.hitchDist(cr.pair)
+  local v = (a and a.kmh or 100) / 3.6
+  -- aim error: the car's heading against the line to the middle of what it should hit (recorded, not corrected)
+  local car = getObjectByID(cr.car.id)
+  local tgt = getObjectByID(cr.mode == 'front' and cr.pair.id or cr.pair.trailer)
+  if car and tgt then
+    local cp, tp = vec3(car:getPosition()), vec3(tgt:getPosition())
+    local d = vec3(tp.x - cp.x, tp.y - cp.y, 0):normalized()
+    cr.aimErr = math.deg(math.acos(math.max(-1, math.min(1, d:dot(vec3(car:getDirectionVector()):normalized())))))
+  end
+  local cmd = string.format("ai.setMode('disabled'); input.event('parkingbrake', 0, 2); input.event('throttle', 0, 2); "
+    .. "thrusters.applyVelocity(obj:getDirectionVector() * %f, 0.25)", v)
+  getObjectByID(cr.car.id):queueLuaCommand(cmd)
+  cr.t0 = clock()
+  cr.carSpeeds, cr.hitch, cr.coupledSeen = {}, 0, true
+  SB.phaseStart({ name = 'crash_' .. cr.mode, kind = 'crash' })
+  return { ok = true, kmh = v * 3.6 }
+end
+
+local function crashUpdate()
+  local cr = SB.crash
+  if not (cr and cr.t0 and not cr.done) then return end
+  local o = getObjectByID(cr.car.id)
+  if o then cr.carSpeeds[#cr.carSpeeds + 1] = { clock() - cr.t0, vec3(o:getVelocity()):length() } end
+  cr.hitch = math.max(cr.hitch, SB.hitchDist(cr.pair))
+  if not SB.coupled(cr.pair) then cr.coupledSeen = false end
+end
+
+-- after the window: impact speed = highest car speed before its first drop of > 5 m/s within 0.2 s
+function SB.crashEnd()
+  local cr = SB.crash
+  if not cr then return { ok = false, err = 'no crash' } end
+  cr.done = true
+  local frames = SB.phaseEnd()
+  local impact, tImpact
+  local sp = cr.carSpeeds
+  for i = 2, #sp do
+    local j = i
+    while j <= #sp and sp[j][1] - sp[i - 1][1] < 0.2 do j = j + 1 end
+    if j <= #sp and sp[i - 1][2] - sp[math.min(j, #sp)][2] > 5 then impact, tImpact = sp[i - 1][2], sp[i - 1][1]; break end
+  end
+  local vs = {}
+  local function name(id)
+    if id == cr.pair.id then return 'tractor' elseif id == cr.pair.trailer then return 'trailer' else return 'car' end
+  end
+  local exploded = false
+  for id, m in pairs(SB.mon) do
+    local b0 = cr.before[id] and cr.before[id].broken or m.broken0 or 0
+    local x = { samples = m.n, brokenNew = (m.broken or 0) - b0, beams = m.nBeams, maxNodeRelSpeed = m.maxRel,
+      stretchMax = m.stretch, nan = m.nan, damage = m.dmg }
+    -- explosion: any NaN, a node faster than 150 m/s relative to its body, or the 90th-percentile node distance from
+    -- the origin 1.5x its value at rest (a torn-off part alone does not move the 90th percentile)
+    x.exploded = m.nan or m.maxRel > 150 or m.stretch > 1.5
+    exploded = exploded or x.exploded
+    vs[name(id)] = x
+  end
+  SB.monOn = false
+  -- valid: the car hit at 85 km/h or more on a straight (else the numbers say nothing about a 100 km/h hit)
+  local valid = impact ~= nil and impact * 3.6 >= 85 and cr.straight
+  local rec = SB.out({ k = 'crash', mode = cr.mode, impactKmh = impact and impact * 3.6, tImpact = tImpact,
+    valid = valid, straight = cr.straight, aimErrDeg = cr.aimErr, registeredAfter = SB.registered(cr.pair),
+    vehicles = vs, exploded = exploded, coupledBefore = cr.coupledBefore, coupledAfter = SB.coupled(cr.pair),
+    coupledThroughout = cr.coupledSeen, hitchBefore = cr.hitchBefore, hitchMax = cr.hitch,
+    frameMs = frames and frames.ms })
+  return { ok = true, valid = valid, impactKmh = rec.impactKmh, exploded = exploded, coupledAfter = rec.coupledAfter,
+    vehicles = vs }
+end
+
+-- ------------------------------------------------------------------ (2) trailer spike
+-- wheel hubs of a vehicle (cid pairs from the jbeam wheels); world points of both hub nodes
+local function wheelNodes(id)
+  local ok, ws = pcall(function() return core_vehicle_manager.getVehicleData(id).vdata.wheels end)
+  local out = {}
+  if ok and type(ws) == 'table' then
+    for _, w in pairs(ws) do
+      if type(w) == 'table' and w.node1 and w.node2 then out[#out + 1] = { w.node1, w.node2, name = w.name } end
+    end
+  end
+  return out
+end
+
+-- how far outside the road edge a point is (m; negative = on the road): distance to the nearest graph edge minus
+-- that edge's half width (radius) at the closest point
+local function roadMargin(p)
+  local ok, n1, n2, dist = pcall(map.findClosestRoad, p, 60)
+  if not (ok and n1 and n2) then return 99 end
+  local nodes = map.getMap().nodes
+  local a, b = nodes[n1], nodes[n2]
+  local ab = b.pos - a.pos
+  local f = math.max(0, math.min(1, (p - a.pos):dot(ab) / math.max(1e-6, ab:squaredLength())))
+  local r = (a.radius or 4) + ((b.radius or 4) - (a.radius or 4)) * f
+  return dist - r
+end
+SB.roadMargin = roadMargin
+
+-- per vehicle: each wheel's margin past the edge of a route (r given: the route's own carriageway, |lateral| minus its
+-- half width; else the nearest graph edge, findClosestRoad), worst of its two hub nodes; and the mean lateral offset
+-- of all its hubs (off-tracking = trailer's minus tractor's)
+local function wheelMargins(id, wn, r)
+  local worst, ms, latSum, latN = -99, {}, 0, 0
+  for _, w in ipairs(wn) do
+    local m = -99
+    for _, cid in ipairs({ w[1], w[2] }) do
+      local p = nodePos(id, cid)
+      if p then
+        if r then
+          local _, lat, rad = SB.project(p, r)
+          m = math.max(m, math.abs(lat) - rad)
+          latSum, latN = latSum + lat, latN + 1
+        else
+          m = math.max(m, roadMargin(p))
+        end
+      end
+    end
+    ms[#ms + 1] = m
+    if m > worst then worst = m end
+  end
+  return worst, ms, latN > 0 and latSum / latN or nil
+end
+
+local function groundGaps(id, wn)
+  local gaps = {}
+  for _, w in ipairs(wn) do
+    local a = nodePos(id, w[1])
+    if a then
+      local g = groundZ(a.x, a.y, a.z)
+      gaps[#gaps + 1] = g and (a.z - g) or 99
+    end
+  end
+  return SB.stats(gaps), gaps
+end
+
+-- other vehicles whose world box holds one of the trailer's wheel hubs (crude overlap test)
+local function overlaps(e, wn)
+  local hits = {}
+  for _, v in ipairs(getAllVehicles()) do
+    local vid = v:getId()
+    if vid ~= e.id and vid ~= e.trailer and v:getActive() then
+      local ok, box = pcall(function() return v:getWorldBox() end)
+      if ok and box then
+        for _, w in ipairs(wn) do
+          local p = nodePos(e.trailer, w[1])
+          if p and p.x > box.minExtents.x and p.x < box.maxExtents.x and p.y > box.minExtents.y
+              and p.y < box.maxExtents.y and p.z > box.minExtents.z and p.z < box.maxExtents.z then
+            hits[#hits + 1] = vid
+            break
+          end
+        end
+      end
+    end
+  end
+  return hits
+end
+
+-- clearance of a placed trailer (called once coupled): wheel road margins, wheel ground gaps, overlaps, and how far
+-- its rear axle is from the tractor (traffic clears 15 m round the tractor only: trafficUtils.lua:428, 495)
+function SB.clearance(e, label)
+  e.twn = e.twn or wheelNodes(e.trailer)
+  local worst, ms = wheelMargins(e.trailer, e.twn, SB.route)
+  local gap = groundGaps(e.trailer, e.twn)
+  local o = getObjectByID(e.id)
+  local far = 0
+  if o then
+    local tp = vec3(o:getPosition())
+    for _, w in ipairs(e.twn) do
+      local p = nodePos(e.trailer, w[1])
+      if p then far = math.max(far, p:distance(tp)) end
+    end
+  end
+  local _, dir, _, rad = SB.pose(e.s, 0)
+  return SB.out({ k = 'clearance', label = label, id = e.id, trailer = e.trailer, s = e.s, roadRadius = rad,
+    wheels = #e.twn, worstWheelMargin = worst, wheelMargins = ms, groundGap = gap, laneLat = e.lat,
+    overlaps = overlaps(e, e.twn), rearAxleFromTractor = far, coupled = SB.coupled(e), hitch = SB.hitchDist(e),
+    dir = { dir.x, dir.y } })
+end
+
+function SB.clearanceOf(a)
+  local e = a.which == 'B' and SB.B or SB.A
+  local c = SB.clearance(e, a.which == 'B' and 'B_bend' or 'A_start')
+  return { worst = c.worstWheelMargin, gap = c.groundGap, overlaps = #c.overlaps, coupled = c.coupled,
+    bendDeg = e.bendDeg }
+end
+
+-- the route's sharpest bend: largest heading change over ~60 m
+local function sharpestBend(r, from, to)
+  local best, bestS = -1, nil
+  for i = 2, #r.names - 1 do
+    if r.s[i] > from and r.s[i] < to then
+      local j = i
+      while j < #r.names and r.s[j] - r.s[i] < 60 do j = j + 1 end
+      local d1 = r.pos[math.min(#r.pos, i + 1)] - r.pos[i]
+      local d2 = r.pos[j] - r.pos[math.max(1, j - 1)]
+      d1.z, d2.z = 0, 0
+      local ang = math.acos(math.max(-1, math.min(1, d1:normalized():dot(d2:normalized()))))
+      if ang > best then best, bestS = ang, r.s[i] end
+    end
+  end
+  return bestS, best
+end
+
+-- spike route: the bench route up to the first ramp at least 700 m on, then the ramp for 600 m
+function SB.spikeRoute()
+  local r = SB.route
+  local m = map.getMap().nodes
+  for _, rp in ipairs(r.ramps) do
+    if r.s[rp.i] >= SB.s0 + 700 then
+      local names = {}
+      for k = 1, rp.i do names[k] = r.names[k] end
+      local rest = walk(m, rp.from, rp.to, 600, 400)
+      for k = 2, #rest do names[#names + 1] = rest[k] end
+      local pr = polyline(m, names)
+      pr.rampAt = r.s[rp.i]
+      pr.rampSpeed = rp.speed
+      SB.spike = { route = pr, rampAt = pr.rampAt }
+      return { ok = true, len = pr.len, rampAt = pr.rampAt, rampSpeed = rp.speed, nodes = #names }
+    end
+  end
+  SB.spike = { route = r, rampAt = nil }
+  return { ok = true, noRamp = true, len = r.len }
+end
+
+-- pair A at the start, in a lane centre (drives the spike route). Pair B comes later (spikeBend), after A's drive.
+function SB.spikeSetup()
+  SB.clearAll()
+  local sr = SB.spikeRoute()
+  local _, _, _, rad = SB.pose(SB.s0, 0)
+  local A = SB.spawnOne('pair', SB.s0, SB.laneLat(rad), { tag = 'A' })
+  SB.spawnedT = clock()
+  SB.A = A
+  SB.camAt('bench')
+  SB.out({ k = 'spike_setup', route = sr, A = { id = A.id, trailer = A.trailer, err = A.err } })
+  return { ok = true, route = sr, A = A.id, err = A.err }
+end
+
+-- pair B placed on the route's sharpest bend, rightmost lane centre (placeTrailer puts the trailer straight behind)
+function SB.spikeBend()
+  if SB.A then del(SB.A.trailer); del(SB.A.id) end
+  SB.veh, SB.trailers, SB.readyLogged = {}, {}, false
+  local bendS, bendAng = sharpestBend(SB.route, SB.s0 + 300, SB.route.len - 200)
+  local s = bendS or (SB.s0 + 900)
+  local _, _, _, rad = SB.pose(s, 0)
+  local B = SB.spawnOne('pair', s, SB.laneLat(rad, 1), { tag = 'B' })
+  B.bendDeg = bendAng and math.deg(bendAng)
+  SB.spawnedT = clock()
+  SB.B = B
+  park(B)
+  SB.out({ k = 'spike_bend', B = { id = B.id, trailer = B.trailer, s = B.s, bendDeg = B.bendDeg, err = B.err } })
+  return { ok = true, B = B.id, bendDeg = B.bendDeg, err = B.err }
+end
+
+-- AI drive of pair A along the spike route; tracked at 10 Hz until the end of the route or max_s
+function SB.spikeDrive(a)
+  local A = SB.A
+  local pr = SB.spike.route
+  local cmd = string.format("ai.driveUsingPath({path = %s, avoidCars = 'on', driveInLane = 'on', routeSpeed = %f, "
+    .. "routeSpeedMode = 'limit', aggression = 0.3})", pathFrom(idxAt(A.s, pr) + 1, pr, 2000), (a and a.speed) or 25)
+  getObjectByID(A.id):queueLuaCommand(cmd)
+  A.wn = wheelNodes(A.id)
+  A.twn = A.twn or wheelNodes(A.trailer)
+  SB.track = { { e = A, t0 = clock(), lastT = 0, rows = {} } }
+  return { ok = true, wheels = #A.wn, trailerWheels = #A.twn }
+end
+
+local function nearestS(r, p)
+  local best, bs = nil, 0
+  for i = 1, #r.pos do
+    local d = (r.pos[i] - p):squaredLength()
+    if not best or d < best then best, bs = d, r.s[i] end
+  end
+  return bs, math.sqrt(best or 0)
+end
+
+local function trackUpdate()
+  for _, tr in ipairs(SB.track) do
+    if clock() - tr.lastT >= 0.1 then
+      tr.lastT = clock()
+      local e = tr.e
+      local o, ot = getObjectByID(e.id), getObjectByID(e.trailer)
+      if o and ot then
+        local p = vec3(o:getPosition())
+        local s, off = SB.project(p, SB.spike.route)
+        off = math.abs(off)
+        local dT = vec3(o:getDirectionVector()); dT.z = 0
+        local dR = vec3(ot:getDirectionVector()); dR.z = 0
+        local art = math.deg(math.acos(math.max(-1, math.min(1, dT:normalized():dot(dR:normalized())))))
+        local tw, _, tlat = wheelMargins(e.id, e.wn, SB.spike.route)
+        local rw, _, rlat = wheelMargins(e.trailer, e.twn, SB.spike.route)
+        tr.rows[#tr.rows + 1] = { t = clock() - tr.t0, s = s, off = off, v = vec3(o:getVelocity()):length(),
+          offTrack = (tlat and rlat) and (rlat - tlat) or nil,
+          vr = vec3(ot:getVelocity()):length(), hitch = SB.hitchDist(e), coupled = SB.coupled(e), art = art,
+          tw = tw, rw = rw, ramp = SB.spike.rampAt and s > SB.spike.rampAt or false }
+        tr.endS = s
+      end
+    end
+  end
+end
+
+-- poll target: done when A is within 40 m of the route end, or stopped for 15 s after 20 s, or a.max_s
+function SB.spikeStatus(a)
+  local tr = SB.track[1]
+  if not tr then return { done = true, err = 'not tracking' } end
+  local rows = tr.rows
+  local last = rows[#rows]
+  local t = clock() - tr.t0
+  local stopped = 0
+  for i = #rows, 1, -1 do
+    if rows[i].v < 0.5 then stopped = stopped + 0.1 else break end
+  end
+  local atEnd = last and last.s > SB.spike.route.len - 40
+  local done = atEnd or (t > 20 and stopped > 15) or t > ((a and (a.max_s_lua or a.max_s)) or 240)
+  return { done = done, t = t, s = last and last.s, v = last and last.v, atEnd = atEnd, stopped = stopped }
+end
+
+function SB.spikeSummary()
+  local tr = SB.track[1]
+  if not tr then return { ok = false } end
+  SB.track = {}
+  local out = { k = 'spike_drive', samples = #tr.rows, rampAt = SB.spike.rampAt, routeLen = SB.spike.route.len,
+    endS = tr.endS, sections = {} }
+  local secs = { freeway = {}, ramp = {} }
+  for _, r in ipairs(tr.rows) do
+    if r.t > 3 then local sec = r.ramp and secs.ramp or secs.freeway; sec[#sec + 1] = r end
+  end
+  for name, rows in pairs(secs) do
+    local tOff, tOff1, rOff, rOff1, decoupled = 0, 0, 0, 0, 0
+    local tws, rws, arts, vs, hitches, offs, ots = {}, {}, {}, {}, {}, {}, {}
+    for _, r in ipairs(rows) do
+      if r.tw > 0 then tOff = tOff + 1 end
+      if r.tw > 1 then tOff1 = tOff1 + 1 end
+      if r.rw > 0 then rOff = rOff + 1 end
+      if r.rw > 1 then rOff1 = rOff1 + 1 end
+      if not r.coupled then decoupled = decoupled + 1 end
+      tws[#tws + 1] = r.tw + 100; rws[#rws + 1] = r.rw + 100   -- (stats skips negatives: shifted by 100)
+      arts[#arts + 1] = r.art; vs[#vs + 1] = r.v; hitches[#hitches + 1] = r.hitch; offs[#offs + 1] = r.off
+      if r.offTrack then ots[#ots + 1] = math.abs(r.offTrack) end
+    end
+    local function unshift(st)
+      for _, k in ipairs({ 'mean', 'p50', 'p95', 'p99', 'max' }) do if st[k] then st[k] = st[k] - 100 end end
+      return st
+    end
+    out.sections[name] = { samples = #rows, tractorWheelOff = tOff, tractorWheelOff1m = tOff1, trailerWheelOff = rOff,
+      trailerWheelOff1m = rOff1, decoupledSamples = decoupled, tractorWorst = unshift(SB.stats(tws)),
+      trailerWorst = unshift(SB.stats(rws)), articulationDeg = SB.stats(arts), speed = SB.stats(vs),
+      hitch = SB.stats(hitches), offRoute = SB.stats(offs), offTrackAbs = SB.stats(ots) }
+  end
+  SB.out(out)
+  -- the 10 Hz trace for the report (one line)
+  local f = H.openAny(runPath('semi_track.jsonl'), 'a')
+  if f then
+    for _, r in ipairs(tr.rows) do f:write(jsonEncode(clean(r)), '\n') end
+    f:close()
+  end
+  return { ok = true, sections = out.sections, endS = out.endS }
+end
+
+-- reset / teleport of a coupled pair: does the trailer come back onto the fifth wheel? (trailerRespawn re-places it on
+-- onVehicleResetted, core/trailerRespawn.lua:202-210, marked "TODO: Remove this when trailer respawn is disabled")
+function SB.resetStart(a)
+  local e = SB.B
+  if not e then return { ok = false, err = 'no pair B' } end
+  local o = getObjectByID(e.id)
+  e.resetMode = a.mode
+  e.resetT = clock()
+  e.trBefore = vec3(getObjectByID(e.trailer):getPosition())
+  e.tBefore = vec3(o:getPosition())
+  if a.mode == 'reset' then
+    o:queueLuaCommand('obj:requestReset(RESET_PHYSICS)')
+  else
+    -- teleport 150 m on along the route, the way traffic's non-strict respawn moves a car (spawn.safeTeleport)
+    local p, dir = SB.pose(math.min(SB.route.len - 60, e.s + 150), 0)
+    local z = groundZ(p.x, p.y, p.z) or p.z
+    spawn.safeTeleport(o, vec3(p.x, p.y, z + 0.3), quatFromDir(dir, up), true, nil, false)
+    e.s = math.min(SB.route.len - 60, e.s + 150)
+  end
+  return { ok = true, mode = a.mode }
+end
+
+function SB.resetCheck()
+  local e = SB.B
+  local tr = getObjectByID(e.trailer)
+  local moved = tr and vec3(tr:getPosition()):distance(e.trBefore) or -1
+  local o = getObjectByID(e.id)
+  local tMoved = o and vec3(o:getPosition()):distance(e.tBefore) or -1
+  local sep = (o and tr) and vec3(o:getPosition()):distance(vec3(tr:getPosition())) or -1
+  local upz = tr and vec3(tr:getDirectionVectorUp()).z or -1
+  e.twn = e.twn or wheelNodes(e.trailer)
+  local gap = groundGaps(e.trailer, e.twn)
+  return SB.out({ k = 'reset', mode = e.resetMode, after = clock() - e.resetT, coupled = SB.coupled(e),
+    hitch = SB.hitchDist(e), trailerMoved = moved, tractorMoved = tMoved, tractorTrailerDist = sep,
+    registered = SB.registered(e), trailerUpZ = upz, groundGap = gap,
+    trailerActive = tr and tr:getActive() or false })
+end
+
+-- traffic: T1 coupled before it joins traffic (hasTrailer expected true), T2 joins traffic first and is coupled
+-- after (hasTrailer expected false: gameplay/traffic/vehicle.lua:66-68). Respawn is the game's own: the camera (the
+-- traffic focus) goes far away, traffic respawns them near it.
+function SB.trafficSetup(a)
+  SB.clearAll()
+  extensions.load('gameplay_traffic')
+  pcall(function() gameplay_traffic.setTrafficVars({ aiMode = 'traffic', enableRespawn = true, spawnValue = a.spawnValue or 3 }) end)
+  pcall(function() gameplay_traffic.setActiveAmount(10) end)
+  local T1 = SB.spawnOne('pair', SB.s0, 0, { tag = 'T1' })
+  local T2 = SB.spawnOne('pair', SB.s0 + 2 * SB.SLOT, 0, { tag = 'T2', beforeCouple = function(e)
+    gameplay_traffic.activate({ e.id })
+    e.activatedBeforeCouple = true
+    -- held still until its trailer latches (traffic AI would drive off before the 0.08 m catch)
+    park(e)
+  end })
+  -- control: a bobtail in traffic (respawns with no trailer of its own blocking it)
+  local T3 = SB.spawnOne('bobtail', SB.s0 + 4 * SB.SLOT, 0, { tag = 'T3' })
+  SB.T1, SB.T2, SB.T3 = T1, T2, T3
+  SB.spawnedT = clock()
+  return { ok = true, T1 = T1.id, T2 = T2.id, err = T1.err or T2.err }
+end
+
+function SB.trafficJoin()
+  gameplay_traffic.activate({ SB.T1.id, SB.T3.id })
+  local td = gameplay_traffic.getTrafficData()
+  pcall(function() td[SB.T2.id]:setAiMode('traffic') end)   -- T2 released (it was parked until coupled)
+  local rec = { k = 'traffic_join' }
+  for _, e in ipairs({ SB.T1, SB.T2, SB.T3 }) do
+    local t = td[e.id]
+    rec[e.tag] = { id = e.id, inTraffic = t ~= nil, hasTrailer = t and t.hasTrailer or false,
+      coupled = e.trailer and SB.coupled(e) or nil, registered = e.trailer and SB.registered(e) or nil,
+      activatedBeforeCouple = e.activatedBeforeCouple or false, respawnCount = t and t.respawnCount }
+    e.lastRespawn = t and t.respawnCount or 0
+  end
+  rec.state = gameplay_traffic.getState and gameplay_traffic.getState()
+  -- each pair's trailer as the game sees it: is it in traffic too? (it should not be)
+  rec.trailersInTraffic = (td[SB.T1.trailer] ~= nil) or (td[SB.T2.trailer] ~= nil)
+  SB.out(rec)
+  SB.watch = { SB.T1, SB.T2, SB.T3 }
+  pcall(function() gameplay_traffic.setFocus('camera') end)
+  return rec
+end
+
+-- every frame: a respawn (respawnCount changes) starts a 6 s follow of tractor + trailer
+local function watchUpdate()
+  if not gameplay_traffic or #SB.watch == 0 then return end
+  local td = gameplay_traffic.getTrafficData()
+  for _, e in ipairs(SB.watch) do
+    local t = td[e.id]
+    local o, ot = getObjectByID(e.id), e.trailer and getObjectByID(e.trailer)
+    if t and o and (t.respawnCount or 0) ~= e.lastRespawn and not e.follow then
+      e.lastRespawn = t.respawnCount
+      e.follow = { t0 = clock(), rows = {}, hasTrailer = t.hasTrailer, pos0 = vec3(o:getPosition()) }
+    end
+    local f = e.follow
+    if f and o then
+      local dt = clock() - f.t0
+      local fwd = vec3(o:getDirectionVector())
+      f.rows[#f.rows + 1] = { t = dt, v = vec3(o:getVelocity()):dot(fwd),
+        vr = ot and vec3(ot:getVelocity()):length() or -1, hitch = e.trailer and SB.hitchDist(e) or -1,
+        coupled = e.trailer and SB.coupled(e) or false, trActive = ot and ot:getActive() or false }
+      if dt > 6 then
+        local vmax, vmin, hitchMax, h05, h2, h6 = -99, 99, 0, nil, nil, nil
+        for _, r in ipairs(f.rows) do
+          if r.t <= 1.5 then vmax = math.max(vmax, r.v); vmin = math.min(vmin, r.v) end
+          hitchMax = math.max(hitchMax, r.hitch)
+          if not h05 and r.t >= 0.5 then h05 = r.hitch end
+          if not h2 and r.t >= 2 then h2 = r.hitch end
+          h6 = r.hitch
+        end
+        local worst, gap, ovl = nil, nil, nil
+        if e.trailer then
+          e.twn = e.twn or wheelNodes(e.trailer)
+          worst = wheelMargins(e.trailer, e.twn)
+          gap = groundGaps(e.trailer, e.twn)
+          ovl = overlaps(e, e.twn)
+        end
+        SB.out({ k = 'respawn', tag = e.tag, id = e.id, n = e.lastRespawn, hasTrailer = f.hasTrailer,
+          forced = e.forced or false,
+          speedMax1s = vmax, speedMin1s = vmin, hitchAt05 = h05, hitchAt2 = h2, hitchAt6 = h6, hitchMax = hitchMax,
+          coupledAt6 = e.trailer and SB.coupled(e) or nil, registeredAt6 = e.trailer and SB.registered(e) or nil,
+          trailerActive = ot and ot:getActive() or false,
+          trailerWheelMargin = worst, trailerGroundGap = gap, overlaps = ovl,
+          movedFrom = f.pos0:distance(vec3(o:getPosition())) })
+        e.respawns = (e.respawns or 0) + 1
+        e.follow = nil
+      end
+    end
+  end
+end
+
+function SB.respawnStatus(a)
+  SB.respawnT0 = SB.respawnT0 or clock()
+  local n = 0
+  for _, e in ipairs(SB.watch) do n = n + ((e.respawns or 0) >= (a and a.want or 1) and 1 or 0) end
+  local td = gameplay_traffic.getTrafficData()
+  local st = {}
+  for _, e in ipairs(SB.watch) do
+    local t = td[e.id]
+    -- why a vehicle does not respawn: traffic/vehicle.lua:448-460 (finalRadius < focusDist, then no non-traffic
+    -- vehicle's ahead point within innerRadius: the pair's own trailer is such a vehicle)
+    local blocker
+    if t and t.pos then
+      for _, v in ipairs(getAllVehicles()) do
+        local vid = v:getId()
+        local mo = map.objects[vid]
+        if not v.isTraffic and not v.isParked and mo and vid ~= e.id then
+          local radius = tonumber(v:getDynDataFieldbyName('trafficClearRadius', 0)) or (t.respawn and t.respawn.innerRadius) or 50
+          local ok, ap = pcall(gameplay_traffic_trafficUtils.getAheadPos, mo.pos, mo.dirVec, radius * 0.5, true)
+          if ok and ap and t.pos:squaredDistance(ap) < radius * radius then blocker = vid; break end
+        end
+      end
+    end
+    st[#st + 1] = { tag = e.tag, respawns = e.respawns or 0, state = t and t.state, focusDist = t and t.focusDist,
+      activeRadius = t and t.respawn and t.respawn.activeRadius, finalRadius = t and t.respawn and t.respawn.finalRadius,
+      innerRadius = t and t.respawn and t.respawn.innerRadius, blockedBy = blocker,
+      blockedByOwnTrailer = blocker ~= nil and blocker == e.trailer, forced = e.forced or false,
+      active = getObjectByID(e.id) and getObjectByID(e.id):getActive() or false }
+  end
+  SB.lastRespawnSt = st
+  -- never fails the poll: gives up after a.max_s (the record then shows which pair never respawned)
+  local waited = clock() - SB.respawnT0
+  local limit = (a and (a.max_s_lua or a.max_s)) or 150
+  -- stage 2: past half the wait, pairs that have not respawned get ignoreInnerRadius (traffic/vehicle.lua:463), so
+  -- the respawn itself (speed boost, trailer kept?) is still measured; their records say forced = true
+  if waited > limit / 2 and not SB.forcedStage then
+    SB.forcedStage = true
+    SB.out({ k = 'respawn_unforced', waited = waited, st = st })
+    for _, e in ipairs(SB.watch) do
+      if (e.respawns or 0) == 0 and td[e.id] then td[e.id].ignoreInnerRadius = true; e.forced = true end
+    end
+  end
+  local done = n == #SB.watch or waited > limit
+  if done then SB.out({ k = 'respawn_wait', waited = waited, allRespawned = n == #SB.watch, st = st }) end
+  return { done = done, n = n, waited = waited, st = st }
+end
+
+-- deleting traffic deletes only traffic vehicles (gameplay/traffic.lua:956-963): are the trailers left behind?
+function SB.orphanDelete()
+  local ids = {}
+  for _, e in ipairs({ SB.T1, SB.T2, SB.T3 }) do ids[#ids + 1] = { tag = e.tag, id = e.id, trailer = e.trailer } end
+  gameplay_traffic.deleteVehicles()
+  SB.watch = {}
+  SB.orphanIds = ids
+  return { ok = true }
+end
+
+function SB.orphanCheck()
+  local res = {}
+  for _, x in ipairs(SB.orphanIds or {}) do
+    res[#res + 1] = { tag = x.tag, tractorExists = getObjectByID(x.id) ~= nil,
+      trailerExists = x.trailer and getObjectByID(x.trailer) ~= nil or nil }
+  end
+  SB.out({ k = 'orphans', pairs = res })
+  pcall(function() gameplay_traffic.setTrafficVars({}, true) end)
+  pcall(function() gameplay_traffic.setFocus() end)
+  SB.clearAll()
+  return { ok = true, pairs = res }
+end
+
+-- ------------------------------------------------------------------ the frame hook
+function SB.frame(dtReal, dtSim)
+  if SB.chase then chaseUpdate() end
+  if ph then phaseFrame(dtReal or 0, dtSim) end
+  monUpdate()
+  crashUpdate()
+  if #SB.track > 0 then trackUpdate() end
+  watchUpdate()
+end
+if H and H.hooks then H.hooks.semi = SB.frame end
+
+return { installed = true, version = SB_VERSION, hook = H and H.hooks and H.hooks.semi ~= nil or false,
+  hwTrafficMain = rawget(_G, 'hwTraffic_main') ~= nil }
