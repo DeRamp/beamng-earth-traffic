@@ -30,6 +30,7 @@ local ground = require('hwTraffic/ground')
 local capture = require('hwTraffic/capture')
 local motion = require('hwTraffic/motion')
 local fleet = require('hwTraffic/fleet')
+local poolsource = require('hwTraffic/poolsource')
 local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
@@ -1421,6 +1422,14 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   diag.run('usdata', followUS, t)
   diag.run('mapfallback', followMap, t)
   diag.run('farcorridor', followFar, t)
+  -- the region under the player, for a pool that follows it (poolsource.lua, 2026-12-07)
+  if t - (S.regionT or -1e9) >= 5 then
+    S.regionT = t
+    diag.run('poolregion', function()
+      local p = world.pose()
+      if poolsource.observe(t, p and p.lat, p and p.lon) and config.t.ownPool then fleet.retarget('region') end
+    end)
+  end
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
     if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
@@ -1628,6 +1637,15 @@ local UI_SETTINGS = {
   realSlots = { 'v', 'realSlots', 'int', config.MIN_SLOTS, 10, preset = true },   -- below 5 lets the player reach a model
   standby = { 'v', 'standby', 'int', 0, 4, preset = true },
   poolSize = { 'v', 'poolSize', 'int', 11, 40 },
+  -- where the pool's cars come from (poolsource.lua, 2026-12-07)
+  poolCars = { 't', 'poolCars', 'choice', { game = true, pack = true } },
+  poolRegion = { 't', 'poolRegion', 'choice', { any = true, auto = true, NA = true, EU = true, JP = true, OC = true,
+    KR = true, CN = true, LA = true, ME = true, RU = true, IN = true, SEA = true, AF = true } },
+  poolGroup = { 't', 'poolGroup', 'text', 120 },
+  poolMixCars = { 'v', 'poolMixCars', 'num', 0, 3 },
+  poolMixSuvs = { 'v', 'poolMixSuvs', 'num', 0, 3 },
+  poolMixPickups = { 'v', 'poolMixPickups', 'num', 0, 3 },
+  poolMixVans = { 'v', 'poolMixVans', 'num', 0, 3 },
   puppetRange_m = { 'v', 'puppetRange_m', 'num', 150, 600 },
   puppetCap = { 'v', 'puppetCap', 'int', 10, 300, preset = true },
   impostorCap = { 'v', 'impostorCap', 'int', 0, 5000, preset = true },
@@ -1693,7 +1711,7 @@ function M.uiState()
     lod1 = { on = config.t.lod1FromNear and true or false, built = nearbuild.lod1Stats.built + nearbuild.lod1Stats.cached,
       failed = nearbuild.lod1Stats.failed, shown = nearmodels.stats.farShown or 0 },
     pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
-      failed = fleet.stats.failed, missing = missing },
+      failed = fleet.stats.failed, missing = missing, source = M.poolSourceState() },
     preset = config.preset, presets = config.PRESET_ORDER, values = vals,
     frameMs = S.frameMs or 0, autoScale = config.auto.scale,
     match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
@@ -1704,6 +1722,18 @@ function M.uiState()
     earthRoutes = earthroads.routesSummary(),
     privacy = M.privacyState(),
   }
+end
+
+-- The Advanced card's "Cars from" part: the traffic packs found, the region the player is in and the one in use,
+-- how many pool cars come from a pack.
+function M.poolSourceState()
+  local ok, groups = pcall(poolsource.names)
+  local fromPack = 0
+  for _, e in ipairs(real.pool) do
+    if e.own and e.model and e.model ~= config.SIMPLE_MODEL and not e.trailer then fromPack = fromPack + 1 end
+  end
+  return { groups = ok and groups or {}, here = poolsource.here.region, hereIso = poolsource.here.iso,
+    active = poolsource.activeRegion(), fromPack = fromPack }
 end
 
 -- The Traffic card's "Bug reports and stats" part.
@@ -1731,6 +1761,8 @@ function M.uiSet(key, value)
   if d[3] == 'bool' then value = value and true or false
   elseif d[3] == 'choice' then
     if not d[4][value] then return M.uiState() end
+  elseif d[3] == 'text' then
+    value = tostring(value or ''):sub(1, d[4])
   else
     value = tonumber(value)
     if not value then return M.uiState() end
@@ -1740,7 +1772,8 @@ function M.uiSet(key, value)
   config[d[1]][d[2]] = value
   if d.preset then config.preset = 'Custom' end      -- a preset value changed by hand
   M.saveConfig(true)
-  if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
+  if key == 'poolSize' or key:sub(1, 7) == 'poolMix' then fleet.resize() end    -- grow or shrink the pool now
+  if key == 'poolCars' or key == 'poolRegion' or key == 'poolGroup' then fleet.retarget(key) end   -- other cars now
   if key == 'realDrive' then real.driveModeChanged() end   -- cars already driving switch now
   return M.uiState()
 end

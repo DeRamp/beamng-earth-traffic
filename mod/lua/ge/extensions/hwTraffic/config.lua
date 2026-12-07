@@ -134,6 +134,12 @@ M.v = {
                                   -- (17: 58 %, 32: 92 %; offline, parked player, 10 min). Parked cars cost no physics
   matchSemiMismatch = 20,         -- cost of a semi for a car or a car for a semi: only ever taken when forced
   poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
+  -- where the pool's cars come from (poolsource.lua, 2026-12-07): the player's mix per body (0..3, 1 = as built; ESC >
+  -- Traffic > Advanced > Car pool), how long a new region must hold before an 'auto' pool changes, and the gap between
+  -- spawns when the pool changes cars while driving (each spawn stalls the game a little; a region change is no hurry)
+  poolMixCars = 1, poolMixSuvs = 1, poolMixPickups = 1, poolMixVans = 1,
+  poolRegionHold_s = 30,
+  poolRetargetGap_s = 4,
   coverBuildMs = 40,              -- LOD 1 model building per frame while the pool's loading screen is up (main.lua)
   newObjectsPerFrame = 4,         -- new LOD 0 / LOD 1 static objects made a frame (each module); the first corridor wanted ~60 at once
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
@@ -384,6 +390,14 @@ M.t = {
   semis = false,                 -- semi trucks in the traffic and the pool (owner 2026-12-04: none for now, they broke
                                  -- apart, swapped in late and were driven through); true = as 0.9.2
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
+  -- the pool's cars (poolsource.lua, 2026-12-07, Aidan: regional traffic packs, optionally by world location):
+  --   poolCars   'game' = the game's simplified traffic configs; 'pack' = cars from installed traffic packs (BeamNG
+  --              vehicle groups, e.g. Agent's Simplified Realistic Traffic), the game's configs for any kind they lack
+  --   poolRegion 'any' = no filter; 'auto' = the region the player is in (BeamNG.Earth); or a region code (regions.lua)
+  --   poolGroup  one vehicle group's name, '' = every group found
+  poolCars = 'game',
+  poolRegion = 'any',
+  poolGroup = '',
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
                                   -- the first time mid-drive); false: behind the loading screen or at a calm moment
