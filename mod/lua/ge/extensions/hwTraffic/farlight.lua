@@ -9,13 +9,16 @@
 -- The sun: the level's ScatterSky azimuth / elevation (degrees; Torque's angles: azimuth from +Y towards +X), else
 -- the time of day (BeamNG: time 0 = noon, 0.5 = midnight). Read every READ_S seconds, not every frame.
 -- Light levels: SKY / SUN by sun elevation, fitted to that shot at sunset (top 0.27, shade side 0.046 of a white
--- paint in linear light) and estimated for noon; diag-farlook (tools/harness/farlook_probe.lua) measures them in game.
+-- paint in linear light) and to diag-farlook's real cars by day (tools/harness/farlook_probe.lua, West Coast USA).
+-- The sun reading was checked in game: azimuth 71 at 07:12, 276 at 17:36 (compass, +X east).
 -- Pure Lua apart from readSun.
 local M = {}
 
 M.READ_S = 0.5
 M.GAMMA = 2.2
-M.SIDE = 0.22                         -- share of the sky light a vertical face gets (a roof gets all of it)
+M.SIDE_LOW, M.SIDE_HIGH = 0.20, 0.65  -- share of the sky light a wall gets (a roof all of it): a low sun ahead (Aidan's
+                                      -- sunset shot) leaves the walls dark; by day the real cars' walls are nearly as
+                                      -- bright as their roofs (diag-farlook 20261207_141303, West Coast)
 M.SKY_COL = { 0.88, 0.95, 1.10 }      -- sky light is a little blue (the shade side of a white car in the shot)
 M.SUN_LOW = { 1.00, 0.62, 0.38 }      -- sun colour at the horizon ...
 M.SUN_HIGH = { 1.00, 0.97, 0.92 }     -- ... and high in the sky
@@ -30,7 +33,7 @@ local function smooth(x) x = clamp01(x); return x * x * (3 - 2 * x) end
 local pow = math.pow or function(a, b) return a ^ b end
 
 -- the light state: sun direction (towards the sun), sky and sun light per channel (linear), haze (screen colour)
-M.state = { lx = 0, ly = 0, lz = 1, el = 45, az = 180, source = 'none', sky = { 0.4, 0.4, 0.4 }, sun = { 0.5, 0.5, 0.5 },
+M.state = { lx = 0, ly = 0, lz = 1, el = 45, az = 180, source = 'none', side = 0.65, sky = { 0.4, 0.4, 0.4 }, sun = { 0.5, 0.5, 0.5 },
   haze = { 0.66, 0.71, 0.78 }, at = nil }
 
 -- Light levels for a sun elevation (degrees). Twilight: the sun light goes at -1 deg, the sky dims to night.
@@ -38,9 +41,11 @@ function M.levels(el)
   local day = smooth((el + 4) / 8)        -- 0 below -4 deg, 1 above +4 deg
   local hi = smooth(el / 35)              -- low sun -> high sun
   local up = smooth((el + 1) / 4)         -- the sun itself above the horizon
-  local sky = 0.06 + 0.19 * day + 0.20 * hi
-  local sun = (0.35 * day + 0.30 * hi) * up
-  return sky, sun
+  -- day levels from diag-farlook 20261207_141303 (a white car's walls 220-230 of 255 at 32 deg, ~145-190 at 14 deg)
+  local sky = 0.06 + 0.19 * day + 0.75 * hi
+  local sun = (0.35 * day + 0.45 * hi) * up
+  local side = M.SIDE_LOW + (M.SIDE_HIGH - M.SIDE_LOW) * smooth((el - 3) / 12)
+  return sky, sun, side
 end
 
 -- Sets the state from a sun azimuth and elevation (degrees) and the haze colour (screen colour, 0..1).
@@ -49,7 +54,8 @@ function M.set(az, el, hazeRgb, source)
   local a, e = math.rad(az or 180), math.rad(el or 45)
   s.lx, s.ly, s.lz = math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e)
   s.az, s.el, s.source = az, el, source or s.source
-  local sky, sun = M.levels(el or 45)
+  local sky, sun, side = M.levels(el or 45)
+  s.side = side
   local w = smooth((el or 45) / 20)
   for i = 1, 3 do
     s.sky[i] = sky * M.SKY_COL[i]
@@ -103,7 +109,8 @@ end
 function M.face(dst, rgb, dark, nx, ny, nz, h)
   local s = M.state
   local up = nz > 0 and nz or 0
-  local amb = M.SIDE + (1 - M.SIDE) * up
+  local sd = s.side or M.SIDE_HIGH
+  local amb = sd + (1 - sd) * up
   local dl = nx * s.lx + ny * s.ly + nz * s.lz
   if dl < 0 then dl = 0 end
   for i = 1, 3 do

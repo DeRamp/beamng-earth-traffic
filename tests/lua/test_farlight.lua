@@ -27,9 +27,20 @@ function S.noon_is_brighter_and_black_stays_dark()
   local roof = fl.face({}, { 0.92, 0.92, 0.91 }, 1, 0, 0, 1, 0)
   T.ok(roof[1] > 0.85, string.format('noon white roof is near white: %.2f', roof[1]))
   local blk = fl.face({}, { 0.03, 0.03, 0.03 }, 1, 0, 0, 1, 0)
-  T.ok(blk[1] < 0.2 and blk[1] < roof[1] * 0.25, string.format('black paint stays dark (clearcoat sky only): %.3f', blk[1]))
+  T.ok(blk[1] < 0.25 and blk[1] < roof[1] * 0.25, string.format('black paint stays dark (clearcoat sky only): %.3f', blk[1]))
   local sh = fl.face({}, { 0.92, 0.92, 0.91 }, 1, 0, 1, 0, 0)   -- side away from a south sun
-  T.ok(sh[1] < roof[1] * 0.7, 'the shade side is clearly darker than the roof')
+  T.ok(sh[1] < roof[1] - 0.08, string.format('the shade side is darker than the roof (%.2f vs %.2f)', sh[1], roof[1]))
+end
+
+-- diag-farlook 20261207_141303 (West Coast, 17:36, sun 32 deg up behind the camera): a real white car's walls were
+-- 220-230 of 255; the first lit boxes had them at ~90
+function S.day_walls_bright_like_real_cars()
+  local fl = require('hwTraffic/farlight')
+  fl.set(276, 32.5, { 0.66, 0.71, 0.78 }, 'test')
+  local wall = fl.face({}, { 0.92, 0.92, 0.91 }, 1, 0, 1, 0, 0)   -- a wall facing north, the sun in the west
+  local v = srgb255(wall[2])
+  print('      day white wall (no direct sun): ' .. v .. ' (real car 220-230)')
+  T.ok(v >= 195 and v <= 245, 'day wall near the real car: ' .. v)
 end
 
 function S.haze_is_lit_too()
