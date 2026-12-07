@@ -136,6 +136,7 @@ M.v = {
   poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
   coverBuildMs = 40,              -- LOD 1 model building per frame while the pool's loading screen is up (main.lua)
   newObjectsPerFrame = 4,         -- new LOD 0 / LOD 1 static objects made a frame (each module); the first corridor wanted ~60 at once
+  semiLead_s = 1.5,               -- a semi counts as reached this much sooner: a 21 m box needs room and time to swap in
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
   -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
   motionMinSpeed_ms = 1.5,        -- below this the body heading stands in for the direction of travel
@@ -315,7 +316,10 @@ M.POOL = {
   { variant = 'pickup_crew', n = 1, models = { 'pickup' }, bodies = { 'pickup_crew' } },
   { variant = 'van', n = 1, models = { 'van' }, bodies = { 'van' } },
   { variant = 'van_mini', n = 1, models = { 'lansdale' }, bodies = { 'lansdale' } },
-  { variant = 'truck', n = 1, models = { 'us_semi' }, trailer = { 'dryvan' } },
+  -- the semi: our light one-vehicle semi (tractor + 53 ft box hinged at the kingpin, mod/vehicles/us_semi/hwt_articulated,
+  -- drawn with the game's own semi meshes; 0.35 ms a frame against 0.70 for the stock tractor + dryvan pair, no coupler
+  -- to fail, no trailer left behind: semi prototype 2026-12-07, PR 135). Only with config.t.semis on.
+  { variant = 'truck', n = 2, models = { 'us_semi' }, config = 'hwt_articulated', semi = true },
 }
 -- simplified configs never used for highway traffic (emergency and special vehicles), by name
 M.SIMPLE_SKIP = { '_parked', 'police', 'ambulance', 'fire', 'interceptor', 'sheriff', 'patrol', 'boxtruck', 'robotvan',

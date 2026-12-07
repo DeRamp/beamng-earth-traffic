@@ -123,7 +123,7 @@ function M.counts(total)
   local P = config.POOL
   -- owner 2026-12-04: no semis for now (config.t.semis): the one tractor + trailer in the pool was yanked between
   -- model semis 110 m apart, and players drove through semis swapped in too late
-  local function off(k) return k.trailer and not config.t.semis end
+  local function off(k) return (k.trailer or k.semi) and not config.t.semis end
   local nOn = 0
   for _, k in ipairs(P) do if not off(k) then nOn = nOn + 1 end end
   total = math.max(nOn, math.floor(total or config.v.poolSize or 24))
@@ -161,7 +161,8 @@ function M.plan()
   local n = M.counts(config.v.poolSize)
   for i, k in ipairs(config.POOL) do
     for j = 1, n[i] do
-      out[#out + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = j }
+      out[#out + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = j,
+        config = k.config, semi = k.semi }
     end
   end
   return out
@@ -200,11 +201,24 @@ local function spawn(name, pos, cfg)
   return veh
 end
 
+-- does the game know config `cfg` of model `name` (our light semi ships in mod/vehicles; another mod or an old zip
+-- may lack it)
+function M.hasConfig(name, cfg)
+  local c = cv()
+  local ok, md = pcall(function() return c and c.getModel and c.getModel(name) end)
+  return ok and md and md.configs and md.configs[cfg] ~= nil or false
+end
+
 local function spawnOne(it)
   local rec = { variant = it.variant }
   M.items[#M.items + 1] = rec
   rec.config = M.pickSimple(it.bodies, it.k)
   if rec.config then rec.model = config.SIMPLE_MODEL else rec.model = pickModel(it.models) end
+  -- a kind with its own config (the light semi): only that config of its model, never the model's default (a stock
+  -- semi without its trailer would be no semi)
+  if not rec.config and it.config and rec.model then
+    if M.hasConfig(rec.model, it.config) then rec.config = it.config else rec.model = nil end
+  end
   if not rec.model then
     rec.err = 'none of these models is installed: ' .. table.concat(it.models or {}, ', ')
     M.stats.missingModels = M.stats.missingModels + 1
@@ -235,7 +249,7 @@ local function spawnOne(it)
     pcall(function() be:enterVehicle(0, player) end)
     diag.log('W', 'fleet', 'spawn of %s switched the player car; switched back', rec.model)
   end
-  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config })
+  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config, semi = it.semi })
   if e then e.planned = it.variant end
   M.stats.spawned = M.stats.spawned + 1
   diag.event('fleetSpawn', { variant = it.variant, model = rec.model, config = rec.config, vid = rec.vid,
@@ -279,7 +293,8 @@ function M.resize()
   local added, removed = 0, 0
   for i, k in ipairs(config.POOL) do
     for _ = have[i] + 1, want[i] do
-      M.queue[#M.queue + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = have[i] + 1 }
+      M.queue[#M.queue + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = have[i] + 1,
+        config = k.config, semi = k.semi }
       added = added + 1
     end
     local extra = have[i] - want[i]

@@ -183,8 +183,10 @@ function M.adopt(id, opts)
     M.askCouplers(e, veh, tr)
   else
     e.len = world.vehLength(veh)
+    -- our light one-vehicle semi: model semis are as long as it
+    if opts.semi and e.len and e.len > 8 then require('hwTraffic/cars').truckLen = e.len end
   end
-  classify(e, veh, { variant = opts.variant, semi = opts.trailer ~= nil, config = opts.config })
+  classify(e, veh, { variant = opts.variant, semi = opts.trailer ~= nil or opts.semi, config = opts.config })
   M.pool[#M.pool + 1] = e
   M.byVid[id] = e
   ensureVE(veh)
