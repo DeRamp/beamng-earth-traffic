@@ -2021,6 +2021,18 @@ SUITES['semi-proto-assets'] = {'no_mod': True, 'steps': SEMI_PROTO_START + [
     _sbp('assets', save='assets_install2', op='install', want='uptodate', timeout=60)]
     + _assets_spawn('after') + [_sb('clearAll'), _sbp('uiShow')]}
 
+# Daytime trim (coordinator 2026-12-07 13:30, probes <= 5 min): the same checks on one path only. Clean start, us_semi
+# prewarmed (art), the copy (must copy; step fails otherwise), artdv spawned: meshes loaded (verify flexLoaded /
+# hwtMeshNotLoaded) and no flexmesh / Collada error naming our files after the log mark, one shot. Dropped from the
+# reviewed suite: the before-copy negative control and the second install (both stay in semi-proto-assets, tonight).
+# The files stay in the TEST folder (install_test.py --remove deletes them).
+SUITES['semi-proto-assets-quick'] = {'no_mod': True, 'steps': SEMI_PROTO_START + [
+    _assets_chunk(),
+    _sbp('assets', save='assets_clean0', op='cleanup')]
+    + ASSETS_PREWARM + [
+    _sb('assets', save='assets_install1', op='install', want='copied', timeout=60, check=True)]
+    + _assets_spawn('after') + [_sb('clearAll'), _sbp('uiShow')]}
+
 SUITES['semi-proto-assets-end'] = {'no_mod': True, 'steps': SEMI_PROTO_START + [_assets_chunk()] + ASSETS_END}
 
 # (2) the dry van and box-truck articulated units (with the rear lamps moved and the underride bar) driven, crashed
