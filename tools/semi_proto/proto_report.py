@@ -5,7 +5,12 @@ the crashes, and frame cost per N against the stock pair of the same launch.
 """
 import json, os, sys
 
-NAMES = {'pair': 'stock t82+dryvan', 'lpair': 'hwt_light+hwt_light53', 'art': 'hwt_articulated'}
+NAMES = {'pair': 'stock t82+dryvan', 'lpair': 'hwt_light+hwt_light53', 'art': 'hwt_articulated',
+         'lpairN': 'hwt_light+hwt_light53, no ABS', 'artN': 'hwt_articulated, no ABS',
+         'artv': 'hwt_articulated, box body', 'b1': 'sweep b1', 'b2': 'sweep b2', 'b3': 'sweep b3', 'b4': 'sweep b4',
+         'lpairF': 'hwt_light pair, all meshes', 'artF': 'hwt_articulated, all meshes',
+         'lpairB': 'hwt_light pair, shell only', 'artB': 'hwt_articulated, shell only',
+         'j1': 'light pair, front damper 15000', 'j2': 'light pair, front damper 22000'}
 
 
 def load(run):
@@ -70,7 +75,7 @@ def dyn_table(recs):
             res = (f"apex cab {f(mx.get('h'), 2)} m / box {f(mx.get('hBox'), 2)} m, pitch {f(mx.get('pitch'))}/"
                    f"{f(mx.get('boxPitch'))} deg, v after {f((ev.get('vEnd') or 0) * 3.6, 0)} km/h, up end {f(ev.get('upEnd'), 2)}")
         nan, rel, st, br = mon_worst(r)
-        hitch = (f"{f(r.get('hitchMax'), 3)} / {f(r.get('linkLost'))}" if r.get('kind') != 'art'
+        hitch = (f"{f(r.get('hitchMax'), 3)} / {f(r.get('linkLost'))}" if r.get('kind') not in ('art', 'artN', 'artv')
                  else f"hinge {f(r.get('hingeMax'), 3)}")
         out.append(f"| {NAMES.get(r.get('kind'), r.get('kind'))} | {t} | {r.get('invalid') or 'ok'} | {f(r.get('vmaxKmh'))} "
                    f"| {f(r.get('t97'))} | {f((ev.get('v') or 0) * 3.6)} | {res} | {f(mx.get('roll'))}/{f(mx.get('boxRoll'))} "
@@ -102,7 +107,7 @@ def crash_table(recs):
         if r.get('k') != 'crash':
             continue
         nan, rel, st, br = mon_worst(r)
-        c = f"{f(r.get('coupledAfter'))}" if r.get('kind') != 'art' else f"hinge {f(r.get('hingeStretchMax'), 3)}"
+        c = f"{f(r.get('coupledAfter'))}" if r.get('kind') not in ('art', 'artN', 'artv') else f"hinge {f(r.get('hingeStretchMax'), 3)}"
         out.append(f"| {NAMES.get(r.get('kind') or 'pair')} | {r.get('mode')} | {f(r.get('valid'))} | {f(r.get('impactKmh'))} "
                    f"| {f(r.get('exploded'))} | {f(nan)} / {f(rel, 0)} / {f(st, 2)} / {br} | {c} | {f(g(r, 'frameMs', 'p95'), 2)} |")
     return out
@@ -118,7 +123,7 @@ def bench_table(recs):
             out.append(f"| 0 | {name} | {f(g(r, 'cols', 'ms', 'mean'), 2)} / {f(g(r, 'cols', 'ms', 'p95'), 2)} | "
                        f"{f(g(r, 'cols', 'phys', 'mean'), 2)} | {f(g(r, 'cols', 'sim', 'mean'), 3)} | - | - | - |")
     for n in (2, 4, 6):
-        for k in ('pair', 'lpair', 'art'):
+        for k in ('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB'):
             r = ph.get(f'{k}_{n}')
             if not r:
                 continue
@@ -135,7 +140,7 @@ def bench_table(recs):
         out.append('')
         out.append('Marginal cost per rig (slope over N = 0/2/4/6, ms): frame / physics / render CPU / GPU / GE Lua')
         out.append('')
-        for k in ('pair', 'lpair', 'art'):
+        for k in ('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB'):
             res = []
             for c in ('ms', 'phys', 'rend', 'gpu', 'lua'):
                 pts = [(0, sum(col(x, c) for x in e0) / len(e0))] if all(col(x, c) is not None for x in e0) else []

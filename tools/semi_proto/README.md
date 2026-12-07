@@ -14,6 +14,7 @@ Mod folder (unzipped layout): `hwt_semi_proto/`
 | `vehicles/dryvan/hwt_light53.pc`, `info_hwt_light53.json` | config `hwt_light53` (Type Trailer, Population 500) |
 | `vehicles/us_semi/hwt_articulated.jbeam` | part `hwt_art_body`: tractor and box as one vehicle |
 | `vehicles/us_semi/hwt_articulated.pc`, `info_hwt_articulated.json` | config `hwt_articulated` (Type Truck, Population 500) |
+| `vehicles/us_semi/hwt_articulated_vbox.jbeam`, `.pc`, `info_...json` | look test: `hwt_articulated` with the common box-truck body (van_cargobox) stretched to 53 ft instead of the container (Population 0) |
 
 Build tools (not part of the mod): `build/gen.py` writes every file above; `build/validate.py` checks them. Edit `gen.py` and re-run it; do not hand-edit the generated files.
 
@@ -47,18 +48,18 @@ Tractor (`hwt_light`, t82_base look, conventional day cab, 4x2):
 - Front: solid beam axle with kingpins, knuckles that turn about the kingpin pair, a rigid tie rod and one steering hydro from an anchor on the axle to the left arm (factor 0.08, about 30 degrees). Located by 2 lower links, 2 upper links and a panhard rod. Spring 300 kN/m per side with preload from the computed static load, damper 9 kNs/m, bump stops.
 - Rear: solid drive axle, triangulated 4-link (2 lower links, V upper link), spring 700 kN/m per side preloaded for a coupled empty van (2700 kg on the kingpin), damper 15 kNs/m.
 - Wheels: hub-as-tyre pressure wheels, no tyre nodes. Front 10 rays, radius 0.52, width 0.255. Rear duals merged into one 0.585 m wide wheel per side, 12 rays.
-- Powertrain: us_semi I6 torque curve times a turbo_260 boost ramp (x1.1 at 750 rpm to x1.45 from 1250 rpm; first build x1.22 flat topped out at 91 km/h), no turbo simulation, thermals off, torque converter, 5-speed automatic (stock ratios), open rear diff 4.17. Brakes: fixed torque, front 7500 Nm (10000 locked the light nose and shook the cab), rear 7500 Nm per wheel, no thermals, no ABS. Controllers: `vehicleController` and `couplings/fifthwheel` only.
+- Powertrain: us_semi I6 torque curve times a turbo_260 boost ramp (x1.1 at 750 rpm to x1.45 from 1250 rpm; first build x1.22 flat topped out at 91 km/h), no turbo simulation, thermals off, torque converter, 5-speed automatic (stock ratios), open rear diff 4.17. Brakes: fixed torque per wheel from config variables `$hwt_bf` 10000 (front), `$hwt_br` 6500 (drive axle), no thermals; ABS available as `$hwt_abs` (off by default: on these hub-only wheels it released far too much). The brake reaction goes to the kingpin nodes `fa4`/`fa5` (until 2026-12-07 step 4 it went to the steering-arm end `fa6`). Controllers: `vehicleController` and `couplings/fifthwheel` only.
 - Fifth wheel: the stock node set (stand `fws1..5`, plate `fw1..3`, `fw13`, guide `ifwk1/2`, pin `fwk1/fwk2`, `fwRig1`, tilt-lock jaws `fwL1/fwL3`), stock beam values, the stock plate triangles, the `fw_axis` rail with `fwk2` as slide node. `fwk2`: `couplerTag fifthwheel_v2`, lock on, strength 1e7, radius 0.1. Coupler nodes are heavy (fwk1 50 kg, fwk2 60 kg).
-- Meshes: stock us_semi long-nose day cab, hood, grille, headlights, signals, doors, glass, mirrors, wipers, exhaust stack, frame, engine block, gearbox, radiator, fuel and air tanks, axles, leaf springs, wheels, fifth wheel, tail lights, plates. Left out: interior, dash, seats, occupants, beacons, steps, mudflaps, engine pipes. Lights glow through the stock glowMap materials; there are no light-emitter bulbs.
+- Meshes: stock us_semi long-nose day cab, hood, grille, headlights, signals, doors, glass, mirrors, wipers, exhaust stack, frame, fuel and air tanks, axles, leaf springs, wheels, fifth wheel, tail lights, plates. Left out: interior, dash, seats, occupants, beacons, steps, mudflaps, engine pipes; since step 4 also everything hidden from a car (engine, gearbox, radiator, mounts, cab supports, crossmembers, brakes and drums, knuckles, inner rims, shocks, hangers, U-bolts, differential): 132 -> 87 flexbodies, 127k -> 75k triangles. Lights glow through the stock glowMap materials; there are no light-emitter bulbs.
 
 Trailer (`hwt_light53`, stock dryvan 53 ft look):
 - Box cage on the 9 stock floor stations: floor 5 nodes per station, walls 4, roof 1 (90 nodes), plus kingpin 3, kingpin plate 7, bogie 20, landing gear 4. All structure `FLT_MAX`.
 - Kingpin and kingpin plate copied from stock positions: `kingp3` has tag `fifthwheel_v2`, `importElectrics` for the lights and `importInputs` brake and parkingbrake; `kingp3` slides on the `kingp1-kingp2` rail and the plate nodes on their rail, as in stock. Kingpin node 60 kg.
 - Tandem bogie: two solid axles at the stock positions, each on a trailing arm (lower link + V upper link to two link mounts), spring 400 kN/m per side preloaded for the empty van, damper 8 kNs/m, bump stops.
-- Wheels: one 0.6 m wide hub wheel per side per axle (stock duals merged), 12 rays, radius 0.525. Brakes: fixed 4500 Nm per wheel, parking 4000 Nm, no air brakes, no ABS.
+- Wheels: one 0.6 m wide hub wheel per side per axle (stock duals merged), 12 rays, radius 0.525. Brakes: fixed `$hwt_bt` 8000 Nm per wheel, parking 4000 Nm, no air brakes, ABS `$hwt_abs` off.
 - Cargo: config variable `$hwt_cargo` (kg, 0 to 20000) spread over the 27 floor top nodes.
 - Landing gear legs are fixed in a raised position (no actuator). Coupled clearance about 0.25 m.
-- Meshes: stock dryvan floor, walls, roof, front, rear frame, doors, guard, bogie rail; common bogie, wheel, tyre and landing-gear meshes; stock tail, marker and side lamps with the stock glowMap overrides.
+- Meshes: stock dryvan floor, walls, roof, front, rear frame, doors, guard, bogie rail; common bogie, wheel, tyre and landing-gear meshes (step 4: without brakes, drums, inner rims, centre block, middle leaf mount, landing-gear control box: 90 -> 79 flexbodies, 72k -> 52k triangles); stock tail, marker and side lamps with the stock glowMap overrides.
 
 Articulated (`hwt_articulated`):
 - The tractor above plus the trailer cage in ONE jbeam. The box is beamed straight to the fifth-wheel pin nodes `fwk1` and `fwk2`, the way the stock trailer kingpin nodes are beamed to its floor. Two shared nodes on a vertical line make a hinge: yaw is free, roll is held. Pitch comes from the fifth-wheel plate, which still rocks on the `fws4` axis; its rocking limiters are set wider than stock (0.30 / 0.75 instead of 0.57 / 0.95) so the box can pitch over ramps. No coupler, no fifthwheel controller.
@@ -68,7 +69,8 @@ Articulated (`hwt_articulated`):
 ## In-game fixes (2026-12-07)
 
 - Trailer: kingpin plate underside triangles (`hwt_dv_kingpin_plate`, kp1l-kp1r-kp3r-kp3l, facing down). Without them nothing held the trailer's nose up: the kingpin sank 0.30 m below the fifth wheel and never latched.
-- Tractor: torque boost ramp (above), front brake 7500 Nm (above).
+- Tractor: torque boost ramp (above).
+- Step 4 (2026-12-07 03:25-06:45): brake reaction on the kingpin nodes; torques 10000 / 6500 / 8000 Nm, no ABS (sweep recorded in `gen.py`, `BRAKE_SWEEP`); `bogie_axle` flexbodies also bound to `hwt_dv_bogie` (fixes `FLEXBODY ERROR ... VY node not found` on the light trailer); meshes that cannot be seen from a car are no longer referenced (`HIDDEN_MESHES` in `gen.py`; `HWT_FULL_MESHES=1` builds the full set).
 
 ## Running the in-game suites
 

@@ -40,6 +40,16 @@ SB.MODELS = {
             trailer = { model = 'dryvan', config = 'vehicles/dryvan/hwt_light53.pc' } },
   lbob = { model = 'us_semi', config = 'vehicles/us_semi/hwt_light.pc' },
   art = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated.pc' },
+  -- render A/B (semi-proto-bench-ab): the same rigs with every mesh (gen.py HIDDEN_MESHES not dropped)
+  lpairF = { model = 'us_semi', config = 'vehicles/us_semi/hwt_light_full.pc',
+             trailer = { model = 'dryvan', config = 'vehicles/dryvan/hwt_light53_full.pc' } },
+  artF = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_full.pc' },
+  -- render floor (semi-proto-bench-ab): body shell, glass, lights, wheels only (gen.py BARE_MESHES); not a shippable look
+  lpairB = { model = 'us_semi', config = 'vehicles/us_semi/hwt_light_bare.pc',
+             trailer = { model = 'dryvan', config = 'vehicles/dryvan/hwt_light53_bare.pc' } },
+  artB = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_bare.pc' },
+  -- look test only (semi-proto-shots): the articulated unit with the common box-truck body instead of the container
+  artv = { model = 'us_semi', config = 'vehicles/us_semi/hwt_articulated_vbox.pc' },
 }
 
 -- ------------------------------------------------------------------ output
@@ -496,10 +506,10 @@ end
 
 function SB.verifyRig(e)
   local v = { tractor = bodyInfo(e.id), trailer = bodyInfo(e.trailer) }
-  if e.kind == 'lpair' or e.kind == 'lbob' or e.kind == 'art' then
+  if e.kind == 'lpair' or e.kind == 'lbob' or e.kind == 'art' or e.kind == 'artv' or e.kind == 'lpairF' or e.kind == 'artF' or e.kind == 'lpairB' or e.kind == 'artB' then
     local nt = v.tractor and v.tractor.nodes or 0
     local nr = v.trailer and v.trailer.nodes or 0
-    if nt == 0 or nt >= 500 or (e.kind == 'lpair' and (nr == 0 or nr >= 500)) then
+    if nt == 0 or nt >= 500 or ((e.kind == 'lpair' or e.kind == 'lpairF' or e.kind == 'lpairB') and (nr == 0 or nr >= 500)) then
       v.mismatch = true
       e.err = e.err or ('not the prototype (nodes ' .. nt .. '/' .. nr .. ')')
     end
@@ -855,6 +865,54 @@ function SB.staticSpawn(a)
   SB.camAt('static')
   SB.out({ k = 'static_spawn', kind = a.kind, n = out.n, ids = out.ids, err = out.err })
   return out
+end
+
+-- ------------------------------------------------------------------ look screenshots (semi-proto-shots)
+-- One parked rig of `kind` (staticSpawn, n = 1) and a free camera about 15 m away at a car driver's eye height
+-- (1.3 m): view 'rear' (behind, off to the left lane side), 'front' (ahead, 3/4), 'side' (abeam, whole rig). The
+-- game UI is hidden by setup. Saves <user folder>/screenshots/hwt_semi/<name>.png (createScreenshotTracked).
+function SB.shotCam(a)
+  local p, dir = SB.pose(SB.staticS or (SB.s0 + 600), 0)
+  local e = SB.veh[1]
+  local o = e and getObjectByID(e.id)
+  if o then p = vec3(o:getPosition()) end
+  local right = vec3(dir.y, -dir.x, 0)
+  local len = (a.len or 21)
+  local front, back = p + dir * 2.5, p - dir * (len - 2.5)
+  local camPos, tgt, fov
+  if a.view == 'front' then
+    camPos = front + dir * 12 + right * 8 + up * 1.3
+    tgt = p - dir * 5 + up * 1.6
+    fov = 60
+  elseif a.view == 'side' then
+    local mid = (front + back) * 0.5
+    camPos = mid + right * 16 + up * 1.3
+    tgt = mid + up * 1.8
+    fov = 75
+  else
+    camPos = back - dir * 13 + right * 7 + up * 1.3
+    tgt = back + dir * 6 + up * 1.8
+    fov = 60
+  end
+  local q = quatFromDir((tgt - camPos):normalized(), up)
+  pcall(function() commands.setFreeCamera() end)
+  core_camera.setPosRot(0, camPos.x, camPos.y, camPos.z, q.x, q.y, q.z, q.w)
+  pcall(function() core_camera.setFOV(0, fov) end)
+  pcall(function() core_camera.setSpeed(0) end)
+  pcall(function() if not ui_visibility then extensions.load('ui_visibility') end; ui_visibility.set(false) end)
+  return { ok = true, view = a.view, dist = (camPos - (a.view == 'front' and front or back)):length() }
+end
+
+function SB.shot(a)
+  local rel = 'screenshots/hwt_semi/' .. (a.name or 'shot')
+  pcall(function() if not FS:directoryExists('screenshots/hwt_semi') then FS:directoryCreate('screenshots/hwt_semi', true) end end)
+  local okM, sm = pcall(require, 'screenshot')
+  if okM and type(sm) == 'table' and sm.createScreenshotTracked then
+    local ok, id = pcall(sm.createScreenshotTracked, { filename = rel, writeJPG = false, superSampling = 1 })
+    return { ok = ok and id ~= nil and id ~= 0, file = rel .. '.png', id = tostring(id) }
+  end
+  local ok, err = pcall(function() createScreenshot(rel, 'png') end)
+  return { ok = ok, file = rel .. '.png', err = not ok and tostring(err) or 'legacy' }
 end
 
 -- ------------------------------------------------------------------ (e) crash: a car at 100 km/h into a parked pair
@@ -1714,7 +1772,7 @@ function SB.dynSetup(a)
   SB.out({ k = 'dyn_spawn', kind = a.kind, test = a.test, id = e.id, trailer = e.trailer, err = e.err,
     spawnMs = e.spawnMs, trailerSpawnMs = e.trailerSpawnMs, fw = e.fwName, kp = e.kpName, lat = lat,
     box = SB.dyn.boxCids ~= nil, verify = e.verify })
-  if a.kind == 'art' and not SB.dyn.boxCids then SB.dyn.invalid = 'box nodes not found' end
+  if (a.kind == 'art' or a.kind == 'artv') and not SB.dyn.boxCids then SB.dyn.invalid = 'box nodes not found' end
   return { ok = e.err == nil, verify = e.verify, invalid = SB.dyn.invalid, err = e.err, id = e.id, trailer = e.trailer, box = SB.dyn.boxCids ~= nil }
 end
 

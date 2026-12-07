@@ -11,6 +11,50 @@ for the stock look were measured from the stock us_semi t82_base and dryvan
 import json, os, math, copy
 from jbgen import Part, dumps_jbeam
 
+# Render cut (2026-12-07 step 4): stock meshes that cannot be seen from a car (under the hood, inside the frame,
+# behind the wheels) are not referenced. Triangle counts are the stock .dae counts. Render CPU was ~0.22-0.25 ms
+# per rig, the main cost left. HWT_FULL_MESHES=1 builds with every mesh (for comparison).
+HIDDEN_MESHES = {
+    # tractor: engine bay
+    'us_semi_engine', 'us_semi_transmission', 'us_semi_radiator', 'us_semi_radiator_shroud',
+    'us_semi_radiator_mount_a', 'us_semi_radiator_mount_b', 'us_semi_engine_mount_R', 'us_semi_engine_mount_braket',
+    'us_semi_hoodhinge', 'longnose_hoodlatch', 'us_semi_steeringbox',
+    # tractor: frame and suspension internals
+    'us_semi_cabsupport_F', 'us_semi_cabsupport_R', 'us_semi_framehorn_crossmember', 'us_semi_frame_crossmember_1',
+    'us_semi_fueltank_M_straps_R', 'us_semi_bumper_F_support', 'us_semi_leaf_ubolt_single', 'us_semi_leaf_ubolt_F',
+    'us_semi_axlediff_R_2', 'us_semi_hanger_single_1', 'us_semi_hanger_single_2', 'us_semi_hanger_F',
+    'us_semi_shackle_F', 'us_semi_shockmount_b_F', 'us_semi_shock_a_F', 'us_semi_shock_b_F', 'us_semi_bumpstop_F',
+    'us_semi_bumpstop_R_2', 'us_semi_tierod', 'us_semi_steeringarm_c', 'us_semi_fifthwheel_handle',
+    'us_semi_fifthwheel_aircylinder',
+    # tractor: behind the wheels
+    'us_semi_axle_brakes_R_2', 'us_semi_axle_brakes_F', 'us_semi_brakedrum_F', 'us_semi_brakedrum_R',
+    'us_semi_knuckle_FR', 'us_semi_knuckle_FL', 'steelwheel_12a_22x10_inner',
+    # trailer: behind the wheels, inside the bogie
+    'steelwheel_12a_22x10_inner_bare', 'bogie_brakes', 'bogie_drum', 'bogie_leaf_mount_M', 'bogie_centerblock',
+    'trailer_lg_V2_electric_control',
+}
+FULL_MESHES = os.environ.get('HWT_FULL_MESHES') == '1'
+# BARE_MESHES (bench floor test only, not a look anyone should ship): body shell, glass, lights, wheels and tyres;
+# no frame, axles, fifth wheel, bogie, landing gear, tanks or mirrors. Tells how much render CPU is left that no
+# mesh cut can remove.
+BARE_MESHES = False
+BARE_KEEP = ('longnose_daycab', 'longnose_hood_regular', 'longnose_door', 'longnose_window', 'longose_window',
+             'longnose_headlight', 'longnose_turnsignal', 'us_semi_bumper_F', 'steelwheel_', 'tire_', 'dryvan_floor',
+             'dryvan_wall', 'dryvan_roof', 'dryvan_front', 'dryvan_rearframe', 'dryvan_reardoor', 'shipping_container',
+             'halogen_', 'us_truck_taillight')
+_part_fb = Part.fb
+
+
+def _fb_visible(self, mesh, *a, **k):
+    if mesh in HIDDEN_MESHES and not FULL_MESHES:
+        return None
+    if BARE_MESHES and (not mesh.startswith(BARE_KEEP) or mesh.endswith('_inner') or mesh.endswith('_inner_bare')):
+        return None
+    return _part_fb(self, mesh, *a, **k)
+
+
+Part.fb = _fb_visible
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.normpath(os.path.join(HERE, '..', 'hwt_semi_proto'))
 FLT = 'FLT_MAX'
@@ -120,6 +164,9 @@ WHEEL_COMMON = [
     {'selfCollision': False}, {'collision': True},
     {'hubNodeMaterial': '|NM_RUBBER'}, {'hubFrictionCoef': 1.0},
     {'enableBrakeThermals': False}, {'brakeInputSplit': 1}, {'brakeSplitCoef': 1},
+    # ABS the cheap way (wheels.lua's own per-wheel slip controller): tried 2026-12-07, off by default, see ABS_VAR.
+    # $hwt_abs (config variable, 1 = on, default) so ABS on / off can be compared in one launch (2026-12-07 step 4)
+    {'enableABS': '$=$hwt_abs > 0'}, {'absSlipRatioTarget': '$hwt_slip'},
     {'treadCoef': 1.0}, {'softnessCoef': 0.6},
 ]
 
@@ -329,7 +376,7 @@ def tractor(P, prm, articulated=False):
 
     # front suspension: springs+dampers, bump stops, 4 links + panhard
     P.bmod(beamDeform=FLT, beamStrength=FLT)
-    P.bmod(beamSpring=K_FRONT, beamDamp=9000)
+    P.bmod(beamSpring=K_FRONT, beamDamp='$hwt_fdamp')   # 9000 (config variable since 2026-12-07 step 4)
     for s in 'rl':
         P.beam('fa7' + s, ftop(1, s), {'precompressionRange': round(prm['dF'], 4)})
     P.bmod(beamType='|BOUNDED', beamLongBound=1, beamShortBound=1)
@@ -568,17 +615,22 @@ def tractor_wheels(extra_rows=None):
     rows = [['name', 'hubGroup', 'group', 'node1:', 'node2:', 'nodeS', 'nodeArm:', 'wheelDir']] + copy.deepcopy(WHEEL_COMMON)
     # steer axle: 10 rays, 0.52 m, single tyre
     rows += hub_settings(0.52, 0.255, -0.03, 10, (2500000, 900), (2100000, 900), (1300000, 2500), (1800000, 1200),
-                         4.0, 7500, 0)   # front 10000 Nm locked the light nose under full brake: the cab yawed
-                                         # +-15 deg/s at 0.2 s period below 35 km/h (in game 2026-12-07 02:08)
+                         4.0, '$hwt_bf', 0)   # front 10000 Nm without ABS locked the light nose under full brake: the cab
+                                         # yawed +-15 deg/s at 0.2 s period below 35 km/h (in game 2026-12-07 02:08);
+                                         # 7500: 10-11 deg/s, stops 5-9 % longer than stock. With the brake reaction
+                                         # moved off the steering arm (below) 10000 is fine: see BF_VAR.
     for s, d in (('R', 1), ('L', -1)):
         l = s.lower()
         rows.append({'axleBeams': ['axle_F' + s]})
-        rows.append(['F' + s, 'hwt_wheel_F' + s, 'hwt_tire_F' + s, 'fwh2' + l, 'fwh1' + l, 9999, 'fa6' + l, d,
-                     {'torqueCoupling:': 'fa4' + l, 'torqueArm:': 'fa6' + l,
+        # brake / drive reaction on the kingpin pair (fa4 lower, fa5 upper), as stock reacts it on the knuckle. Until
+        # 2026-12-07 step 4 nodeArm and torqueArm were fa6, the 10 kg steering-arm end 0.18 m behind the kingpin: the
+        # brake torque pushed the steering arm and the cab shook in yaw (+-7 deg/s, max 11-15 deg/s, stock 3.7).
+        rows.append(['F' + s, 'hwt_wheel_F' + s, 'hwt_tire_F' + s, 'fwh2' + l, 'fwh1' + l, 9999, 'fa4' + l, d,
+                     {'torqueCoupling:': 'fa4' + l, 'torqueArm:': 'fa5' + l,
                       'steerAxisUp:': 'fa5' + l, 'steerAxisDown:': 'fa4' + l}])
     # drive axle: duals merged into one wide wheel per side, 12 rays
     rows += hub_settings(0.52, 0.585, 0.0, 12, (3500000, 1200), (3000000, 1200), (2000000, 3500), (2500000, 1500),
-                         6.0, 7500, 15000)
+                         6.0, '$hwt_br', 15000)   # see BR_VAR (6500; 7500 before 2026-12-07 step 4)
     for s, d in (('R', 1), ('L', -1)):
         l = s.lower()
         rows.append({'axleBeams': ['axle_R' + s]})
@@ -590,8 +642,24 @@ def tractor_wheels(extra_rows=None):
     return rows
 
 
+# Brakes (2026-12-07 step 4, runs _033413_semiprotobrake, _034148 / _034818_semiprotobrakesweep): the game's own
+# wheel ABS (enableABS) on these hub-only wheels released far too much (65-115 m from 100 km/h instead of 59) and
+# shook the cab more, so it is off by default ($hwt_abs = 1 turns it on). Torques picked by the sweep: front 10000,
+# drive 6500, trailer 8000 Nm per wheel: 59.2 m at 100 km/h (stock 58.6), cab yaw rate sd 2.2 deg/s (stock 2.1).
+# Drive axle 10000 locked and fishtailed (sd 16, art 11 deg on the articulated unit); trailer 9000 was longer again.
+ABS_VAR = ['$hwt_abs', 'range', '', 'Brakes', 0, 0, 1, 'ABS', 'ABS on (1) or off (0)', {'stepDis': 1}]
+SLIP_VAR = ['$hwt_slip', 'range', '', 'Brakes', 0.15, 0.03, 0.3, 'ABS slip target', 'absSlipRatioTarget', {'stepDis': 0.01}]
+BF_VAR = ['$hwt_bf', 'range', 'Nm', 'Brakes', 10000, 2000, 20000, 'Front brake', 'per wheel', {'stepDis': 500}]
+BR_VAR = ['$hwt_br', 'range', 'Nm', 'Brakes', 6500, 2000, 20000, 'Drive axle brake', 'per wheel', {'stepDis': 500}]
+FD_VAR = ['$hwt_fdamp', 'range', 'Ns/m', 'Suspension', 9000, 3000, 40000, 'Front damper', 'per side', {'stepDis': 500}]
+BT_VAR = ['$hwt_bt', 'range', 'Nm', 'Brakes', 8000, 2000, 20000, 'Trailer brake', 'per wheel', {'stepDis': 500}]
+
+
 def tractor_sections(P, articulated):
     """Powertrain, controllers, steering hydro and other non-structure sections."""
+    P.extra.setdefault('variables', [['name', 'type', 'unit', 'category', 'default', 'min', 'max', 'title',
+                                      'description']]).extend([ABS_VAR, SLIP_VAR, BF_VAR, BR_VAR, FD_VAR] +
+                                                              ([BT_VAR] if articulated else []))
     torque = [[0, 0], [250, 420], [500, 591], [750, 680], [1000, 732], [1250, 759], [1500, 771], [1750, 760],
               [2000, 726], [2250, 679], [2500, 615], [2750, 516], [3000, 394], [3250, 240], [3500, 86]]
     # stock I6 curve times the boost of the stock turbo_260 part (wastegate 6-7 psi, about x1.45 once spooled),
@@ -870,7 +938,7 @@ def trailer(P, prm, pre='', dy=0.0, dz=0.0, W=1.29, zmid=2.49, ztop=3.75, zroof=
 
 def trailer_wheel_rows(pre='', names=('R1', 'R2')):
     rows = hub_settings(0.525, 0.60, 0.0, 12, (3000000, 1000), (2600000, 1000), (1800000, 3000), (2200000, 1300),
-                        5.0, 4500, 4000)
+                        5.0, '$hwt_bt', 4000)   # see BT_VAR (8000; 4500 before 2026-12-07 step 4)
     for (k, _), nm in zip(AXLES, names):
         for s, d in (('R', 1), ('L', -1)):
             l = s.lower()
@@ -888,8 +956,10 @@ def bogie_flex(P, names, dy=0.0, dz=0.0, wheels=True):
         P.fb(m, ['hwt_dv_bogie'], (0, B, dz))
     for (k, ya), nm, off in zip(AXLES, names, (0.0, -1.24)):
         ga = ['hwt_dv_axle%d' % k]
-        P.fb('bogie_axle', ga, (0, B + off, dz))
-        P.fb('bogie_brakes', ga, (0, B + off, dz))
+        # + hwt_dv_bogie: with the axle group alone the light trailer logged 'FLEXBODY ERROR on mesh bogie_axle:
+        # VY node not found' (2026-12-07; the articulated unit, same rows, did not); bogie_leaf with both never did.
+        P.fb('bogie_axle', ga + ['hwt_dv_bogie'], (0, B + off, dz))
+        P.fb('bogie_brakes', ga + ['hwt_dv_bogie'], (0, B + off, dz))
         P.fb('bogie_leaf', ga + ['hwt_dv_bogie'], (0, B + off, dz))
         if k == 1:
             P.fb('bogie_arm', ga + ['hwt_dv_bogie'], (0, B, dz))
@@ -1075,7 +1145,7 @@ def build_trailer():
                        ['kingp3', 'hwt_kingpin', True, True, 0.0, 20001000, FLT, FLT]]
     e['variables'] = [['name', 'type', 'unit', 'category', 'default', 'min', 'max', 'title', 'description'],
                       ['$hwt_cargo', 'range', 'kg', 'Cargo', 0, 0, 20000, 'Cargo mass',
-                       'Extra mass spread over the 27 floor top nodes', {'stepDis': 100}]]
+                       'Extra mass spread over the 27 floor top nodes', {'stepDis': 100}], ABS_VAR, SLIP_VAR, BT_VAR]
     e['refNodes'] = [['ref:', 'back:', 'left:', 'up:', 'leftCorner:', 'rightCorner:'],
                      ['flb4r', 'flb5r', 'flb4l', 'flo4r', 'flo0l', 'flo0r']]
     e['cameraExternal'] = {'distance': 16, 'distanceMin': 4, 'offset': {'x': 0, 'y': 7.0, 'z': 1.2}, 'fov': 50}
@@ -1093,7 +1163,7 @@ ART_DY, ART_DZ = 3.198 - 0.248, 1.007 - 0.878   # trailer kingpin on the fifth w
 ART_W, ART_ZTOP, ART_ZROOF = 1.22, 3.62, 3.70    # box sized to the scaled container mesh (dryvan coords)
 
 
-def build_articulated(trl_prm):
+def build_articulated(trl_prm, box='container', part_name='hwt_art_body', slot='hwt_art_main'):
     tprm = {'floor_w': trl_prm['floor_w'], 'wall_w': trl_prm['wall_w'], 'dT': trl_prm['dT'], 'cargo': False}
 
     def add_trailer(P):
@@ -1108,17 +1178,32 @@ def build_articulated(trl_prm):
         m, ycg, fT, kp = trailer_loads(P, 't', ART_DY)
         return {'kingpin_kg': kp, 'fT': fT, 'm': m}
 
-    P, prm, info = solve_tractor('hwt_art_body', True, add_trailer)
+    P, prm, info = solve_tractor(part_name, True, add_trailer)
     tprm['dT'] = info['fT'] / K_BOGIE
     # rebuild once more with the trailer spring preload settled
-    P = Part('hwt_art_body')
+    P = Part(part_name)
     tractor(P, prm, True)
     info = add_trailer(P)
     tractor_flex(P)
     # trailer visuals from vehicles/common only (dryvan meshes are not visible to us_semi)
     yc = (-0.72 + 15.43) / 2 + ART_DY
-    P.fb('shipping_container_simple_40ft', ['hwt_dv_floor', 'hwt_dv_wall_L', 'hwt_dv_wall_R', 'hwt_dv_roof'],
-         (0, yc, 1.24), None, (1.0, 1.325, 1.0))
+    if box == 'vanbox':
+        # look test (2026-12-07 step 4): the common box-truck body (vehicles/common/pickup van_cargobox meshes, ~4.4k
+        # triangles against the container's 11k) stretched to the same 53 ft x 2.44 m x 2.59 m box as the container.
+        # Source box (m): x +-1.20, y 0.10..4.50, z 0.75..2.95; scale about the mesh origin, then pos.
+        sx, sy, sz = ART_W / 1.20, 16.19 / 4.40, 2.59 / 2.20
+        y0, z0 = yc - 16.19 / 2, 1.24
+        py, pz = y0 - sy * 0.10, z0 - sz * 0.75
+        for m_, g in (('van_cargobox_floorframe', ['hwt_dv_floor']), ('van_cargobox_front', ['hwt_dv_front']),
+                      ('van_cargobox_roof', ['hwt_dv_roof']), ('van_cargobox_roofcorner', ['hwt_dv_roof', 'hwt_dv_front']),
+                      ('van_cargobox_wall_L', ['hwt_dv_wall_L']), ('van_cargobox_wall_R', ['hwt_dv_wall_R'])):
+            P.fb(m_, g, (0, py, pz), None, (round(sx, 4), round(sy, 4), round(sz, 4)))
+        # rear doors not stretched along y (they are 9 cm thick): moved to the box's rear end instead
+        for m_ in ('van_cargobox_reardoor_L', 'van_cargobox_reardoor_R'):
+            P.fb(m_, ['hwt_dv_rear'], (0, y0 + 16.19 - 4.50, pz), None, (round(sx, 4), 1.0, round(sz, 4)))
+    else:
+        P.fb('shipping_container_simple_40ft', ['hwt_dv_floor', 'hwt_dv_wall_L', 'hwt_dv_wall_R', 'hwt_dv_roof'],
+             (0, yc, 1.24), None, (1.0, 1.325, 1.0))
     bogie_flex(P, ('T1', 'T2'), ART_DY, ART_DZ)
     trailer_lights(P, ART_DY, ART_DZ, X=ART_W, front=False, sides=True, ztl=3.66, zsm=3.56)
     tractor_sections(P, True)
@@ -1132,7 +1217,7 @@ def build_articulated(trl_prm):
     P.extra['components'] = electrics_block(TRACTOR_ELEC)
     head = {
         'information': {'authors': 'hwt prototype', 'name': 'hwt articulated tractor + 53 ft box (prototype)', 'value': 90000},
-        'slotType': 'hwt_art_main',
+        'slotType': slot,
     }
     return P, prm, info, P.to_dict(head)
 
@@ -1171,6 +1256,19 @@ The box is beamed to the fifth-wheel pin nodes fwk1/fwk2 (vertical hinge); the p
 Box look: vehicles/common shipping container mesh scaled to 53 ft (dryvan meshes are not visible here)."""
 
 
+# abs, slip target, front, drive, trailer (Nm per wheel)
+# Record of the brake sweep (configs no longer written). round 1 (run 20261207_034148): b1 ABS 0.08 9000/10000/5500 92.8 m at 100; b2 ABS 0.08 9000/7000/6500 114.5 m;
+# b3 ABS 0.15 9000/7000/6500 74.5 m; b4 no ABS 8000/6000/6000 65.6 m, cab yaw sd 2.0 (stock 2.1). ABS releases far
+# too much on hub-only wheels: dropped. Round 2, no ABS, more on the trailer:
+# round 2 (run 20261207_034818): b1 60.3 m sd 2.3, b2 59.2 m sd 3.2, b3 59.2 m sd 2.2 (chosen), b4 63.6 m sd 2.2.
+BRAKE_SWEEP = {
+    'b1': (0, 0.15, 9000, 7000, 7000),
+    'b2': (0, 0.15, 9000, 7500, 8000),
+    'b3': (0, 0.15, 10000, 6500, 8000),
+    'b4': (0, 0.15, 8000, 7000, 9000),
+}
+
+
 def main():
     PT, prmT, dT = build_light()
     PV, prmV, dV = build_trailer()
@@ -1181,6 +1279,42 @@ def main():
     write('vehicles/us_semi/hwt_light.pc', pc('us_semi', 'hwt_light_body'))
     write('vehicles/dryvan/hwt_light53.pc', pc('dryvan', 'hwt_light53_body', {'$hwt_cargo': 0}))
     write('vehicles/us_semi/hwt_articulated.pc', pc('us_semi', 'hwt_art_body'))
+    # render A/B (2026-12-07 step 4): the same three with every mesh (HIDDEN_MESHES not dropped), own part names,
+    # Population 0, no info files: for semi-proto-bench only. Not for shipping.
+    global FULL_MESHES
+    FULL_MESHES = True
+    _, _, dTf = build_light()
+    _, _, dVf = build_trailer()
+    _, _, _, dAf = build_articulated(prmV, part_name='hwt_art_body_full', slot='hwt_art_main_full')
+    FULL_MESHES = False
+    dTf['slotType'], dVf['slotType'] = 'hwt_main_full', 'hwt_trailer_main_full'
+    write('vehicles/us_semi/hwt_semi_light_full.jbeam', dumps_jbeam({'hwt_light_body_full': dTf}, HEADER_T))
+    write('vehicles/dryvan/hwt_trailer_light_full.jbeam', dumps_jbeam({'hwt_light53_body_full': dVf}, HEADER_V))
+    write('vehicles/us_semi/hwt_articulated_full.jbeam', dumps_jbeam({'hwt_art_body_full': dAf}, HEADER_A))
+    write('vehicles/us_semi/hwt_light_full.pc', pc('us_semi', 'hwt_light_body_full'))
+    write('vehicles/dryvan/hwt_light53_full.pc', pc('dryvan', 'hwt_light53_body_full', {'$hwt_cargo': 0}))
+    write('vehicles/us_semi/hwt_articulated_full.pc', pc('us_semi', 'hwt_art_body_full'))
+    global BARE_MESHES
+    BARE_MESHES = True
+    _, _, dTb = build_light()
+    _, _, dVb = build_trailer()
+    _, _, _, dAb = build_articulated(prmV, part_name='hwt_art_body_bare', slot='hwt_art_main_bare')
+    BARE_MESHES = False
+    dTb['slotType'], dVb['slotType'] = 'hwt_main_bare', 'hwt_trailer_main_bare'
+    write('vehicles/us_semi/hwt_semi_light_bare.jbeam', dumps_jbeam({'hwt_light_body_bare': dTb}, HEADER_T))
+    write('vehicles/dryvan/hwt_trailer_light_bare.jbeam', dumps_jbeam({'hwt_light53_body_bare': dVb}, HEADER_V))
+    write('vehicles/us_semi/hwt_articulated_bare.jbeam', dumps_jbeam({'hwt_art_body_bare': dAb}, HEADER_A))
+    write('vehicles/us_semi/hwt_light_bare.pc', pc('us_semi', 'hwt_light_body_bare'))
+    write('vehicles/dryvan/hwt_light53_bare.pc', pc('dryvan', 'hwt_light53_body_bare', {'$hwt_cargo': 0}))
+    write('vehicles/us_semi/hwt_articulated_bare.pc', pc('us_semi', 'hwt_art_body_bare'))
+    # front damper sweep (2026-12-07 step 4, run 20261207_045254_semiprotodamp): $hwt_fdamp 9000 / 15000 / 22000 left
+    # the light pair's landing pitch at 8.1 deg (stock 4.9) and changed nothing else measurable: kept at 9000, configs
+    # no longer written
+    # look variant: same physics, the common box-truck body instead of the container (Population 0: shots only)
+    PB, _, _, dB = build_articulated(prmV, 'vanbox', 'hwt_artv_body', 'hwt_artv_main')
+    write('vehicles/us_semi/hwt_articulated_vbox.jbeam', dumps_jbeam({'hwt_artv_body': dB}, HEADER_A.replace(
+        'shipping container mesh scaled to 53 ft', 'box-truck body (van_cargobox) meshes stretched to 53 ft')))
+    write('vehicles/us_semi/hwt_articulated_vbox.pc', pc('us_semi', 'hwt_artv_body'))
     paint = {'defaultPaintName1': 'Solar Yellow', 'defaultPaintName2': 'Black', 'defaultPaintName3': 'Black'}
     tmass = sum(PT.weight.values()) + 2 * HUB_F + 2 * HUB_R
     vmass = sum(PV.weight.values()) + 4 * HUB_T
@@ -1196,6 +1330,9 @@ def main():
     write('vehicles/us_semi/info_hwt_articulated.json',
           info('hwt articulated (prototype)', 'Tractor and 53 ft box as one vehicle, for traffic tests.', 'Truck',
                round(amass), 90000, 500, dict(paint, Drivetrain='RWD', Transmission='Automatic')))
+    write('vehicles/us_semi/info_hwt_articulated_vbox.json',
+          info('hwt articulated, box body (prototype)', 'Look test: box-truck body stretched to 53 ft.', 'Truck',
+               round(amass), 90000, 0, dict(paint, Drivetrain='RWD', Transmission='Automatic')))
 
     for nm, P, mass in (('hwt_light', PT, tmass), ('hwt_light53', PV, vmass), ('hwt_articulated', PA, amass)):
         nb = sum(1 for b in P.beams if isinstance(b, list))

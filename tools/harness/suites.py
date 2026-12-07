@@ -1900,16 +1900,20 @@ def _proto_crash(kind, mode):
             _sbp('crashEnd', save=f'crash_{kind}_{mode}')]
 
 
-def _proto_bench_steps():
+def _proto_bench_steps(kinds=SEMI_PROTO_KINDS):
     steps = SEMI_PROTO_START + semi_bench_phase('car', 0, name='empty_a')
     for n in SEMI_NS:
-        for kind in SEMI_PROTO_KINDS:
+        for kind in kinds:
             steps += semi_bench_phase(kind, n)
     return steps + semi_bench_phase('car', 0, name='empty_b') + [_sb('clearAll')]
 
 
 # driving: per rig, AI to 100 km/h, 15 s hold, then a lane change / full brake / jump (+6 m/s vertical) on a straight
 SUITES['semi-proto-dyn'] = {'no_mod': True, 'steps': _proto_dyn_steps()}
+# the full-brake test only (brake fixes, 2026-12-07 step 4)
+# (the ABS on / off kinds and the torque sweep that ran with it on 2026-12-07 are recorded in gen.py, BRAKE_SWEEP)
+SUITES['semi-proto-brake'] = {'no_mod': True, 'steps': _proto_dyn_steps(tests=('brake',))}
+# (a front damper sweep, kinds j1 / j2, ran once on 2026-12-07 and was removed: see gen.py)
 # a pessima at 100 km/h into the parked prototype, rear (box) and front (cab)
 SUITES['semi-proto-crash'] = {'no_mod': True, 'steps': SEMI_PROTO_START + _proto_crash('pair', 'rear')
                               + _proto_crash('pair', 'front') + _proto_crash('lpair', 'rear')
@@ -1917,4 +1921,23 @@ SUITES['semi-proto-crash'] = {'no_mod': True, 'steps': SEMI_PROTO_START + _proto
                               + _proto_crash('art', 'front') + [_sb('clearAll')]}
 # frame cost, N = 2 / 4 / 6 of stock pair, light pair, articulated, as semi-bench (same route, camera, phases)
 SUITES['semi-proto-bench'] = {'no_mod': True, 'steps': _proto_bench_steps()}
+# render A/B: the prototype with the hidden meshes dropped (lpair, art) against the same with every mesh (F) and with
+# the body shell only (B, a floor: how much render cost no mesh cut can remove)
+SUITES['semi-proto-bench-ab'] = {'no_mod': True, 'steps': _proto_bench_steps(('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB'))}
+
+
+# look: one parked light pair and one articulated unit, 3 views each from ~15 m at a car driver's eye height, UI hidden
+# (screenshots in <TEST user folder>/screenshots/hwt_semi/); the stock pair as the reference
+def _proto_shots():
+    steps = list(SEMI_PROTO_START)
+    for kind, ln in (('lpair', 21), ('art', 21), ('artv', 21), ('pair', 21)):
+        steps += [_sbp('staticSpawn', timeout=120, save=f'shot_spawn_{kind}', kind=kind, n=1),
+                  _sb_poll('ready', max_s=40), _sbp('parkAll'), {'sleep': 5}]
+        for view in ('rear', 'front', 'side'):
+            steps += [_sbp('shotCam', save=f'shotcam_{kind}_{view}', view=view, len=ln), {'sleep': 3},
+                      _sbp('shot', save=f'shot_{kind}_{view}', name=f'{kind}_{view}'), {'sleep': 2}]
+    return steps + [_sb('clearAll')]
+
+
+SUITES['semi-proto-shots'] = {'no_mod': True, 'steps': _proto_shots()}
 
