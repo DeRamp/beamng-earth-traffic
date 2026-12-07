@@ -356,6 +356,11 @@ M.FAST_TWO_WAY_MS = 26.4  -- m/s (95 km/h, 59 mph)
 -- is. Minor roads (primary and below) still need FAST_TWO_WAY_MS. 70 km/h keeps trunk roads through towns out.
 M.MAJOR_TWO_WAY_MS = 19.4 -- m/s (70 km/h)
 M.MAJOR_CLASSES = { motorway = true, trunk = true }
+-- A divided road the map calls a motorway or trunk counts below FAST_MS too (Aidan 2026-12-06, Mexico's Highway 2D on
+-- the La Rumorosa grade, posted 60 km/h: "lets do it" to counting them by class): the limit drops on grades, bends and
+-- urban stretches, the road and its traffic do not. Motorways from 50 km/h, trunk roads from 60 (a divided trunk
+-- through town at 50 with lights is a street).
+M.MAJOR_DIVIDED_MS = { motorway = 13.8, trunk = 16.6 }   -- m/s (50, 60 km/h)
 local CLASS_KEYS = { 'roadClass', 'class', 'highway' }
 local KNOWN_CLASSES = { motorway = true, trunk = true, primary = true, secondary = true, tertiary = true,
   unclassified = true, residential = true, service = true, motorway_link = true, trunk_link = true,
@@ -438,9 +443,16 @@ function M.fastRoadHere()
     if lanes < 1 or (back or 0) < 1 then return false, 'a two-way road without a lane each way' end
     return true, string.format('two-way %s, %d+%d lanes at %.0f km/h', cls or 'road', lanes, back, sp * 3.6)
   end
-  if sp < M.FAST_MS then return false, string.format('a slow road (%.0f km/h)', sp * 3.6) end
+  local cls
+  if sp < M.FAST_MS then
+    cls = M.roadClass(m, l, n1, n2)
+    local need = cls and M.MAJOR_DIVIDED_MS[cls]
+    if not need or sp < need then
+      return false, string.format('a slow %s (%.0f km/h)', cls or 'road', sp * 3.6)
+    end
+  end
   if lanes < 2 then return false, 'one lane (a ramp?)' end
-  return true, string.format('%d lanes at %.0f km/h', lanes, sp * 3.6)
+  return true, string.format('%d lanes at %.0f km/h%s', lanes, sp * 3.6, cls and (' (' .. cls .. ')') or '')
 end
 
 -- Build a corridor from the road under the player: `ahead` m forward, `behind` m back, plus the opposite direction

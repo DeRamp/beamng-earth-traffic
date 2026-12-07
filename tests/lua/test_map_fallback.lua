@@ -663,6 +663,30 @@ function S.trunk_two_way_by_class()
   cleanup(main)
 end
 
+-- Aidan 2026-12-06 (Mexico's Highway 2D on the La Rumorosa grade, posted 60 km/h, no traffic; "lets do it"): a divided
+-- motorway counts from 50 km/h and a divided trunk from 60 by class; an unclassified divided road still needs 80.
+function S.divided_major_road_by_class()
+  local E = require('engine_stub')
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  local cases = {
+    { 60, 'motorway', true }, { 50, 'motorway', true }, { 45, 'motorway', false }, { 60, 'trunk', true },
+    { 55, 'trunk', false }, { 60, 'primary', false }, { 60, nil, false }, { 85, nil, true },
+  }
+  for _, c in ipairs(cases) do
+    cleanup(main)
+    setSpeed(c[1] / 3.6)
+    for _, nd in pairs(map.getMap().nodes) do
+      for _, l in pairs(nd.links) do l.roadClass = c[2] end
+    end
+    earth(E, 32.57, -116.04)
+    E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 25)
+    local ok, why = corridorLoad.fastRoadHere()
+    T.eq(ok, c[3], string.format('divided %d km/h %s: %s', c[1], tostring(c[2]), tostring(why)))
+  end
+  cleanup(main)
+end
+
 -- Plan step 3 (Aidan 2026-12-06, "go for step 3"): with Earth's distant routes on, an estimated corridor goes on along
 -- them kilometres past Earth's road graph (here: the graph reaches 1.1 km round a centre near the player; the routes
 -- carry the whole highway, in 1 km pieces whose ids never continue, as Earth sends them).
