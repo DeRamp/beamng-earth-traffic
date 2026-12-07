@@ -1,3 +1,4 @@
+-- luacheck: max line length 260 (synthetic Collada fixture below)
 -- tools/semi_proto/semiassets.lua (prototype, not shipped): the pure part (trim, material copy, idempotence) and the
 -- FS part against a fake file system. No game file is read: the Collada text below is synthetic.
 local S = {}
