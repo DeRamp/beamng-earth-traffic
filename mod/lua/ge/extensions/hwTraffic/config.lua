@@ -137,6 +137,9 @@ M.v = {
   coverBuildMs = 40,              -- LOD 1 model building per frame while the pool's loading screen is up (main.lua)
   newObjectsPerFrame = 4,         -- new LOD 0 / LOD 1 static objects made a frame (each module); the first corridor wanted ~60 at once
   semiLead_s = 1.5,               -- a semi counts as reached this much sooner: a 21 m box needs room and time to swap in
+  semiAssetsSettle_s = 8,         -- after semiassets wrote the dry van files: no semi spawn for this long. The game hot-reloads
+                                  -- the us_semi folder ~2 s after the write and reloads every us_semi there, which put the
+                                  -- player into a parked pool semi 1.5 km away (in-game run 20261207_135840)
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
   -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
   motionMinSpeed_ms = 1.5,        -- below this the body heading stands in for the direction of travel

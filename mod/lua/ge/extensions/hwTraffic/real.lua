@@ -32,7 +32,7 @@ M.onBindFailed = nil -- function(car, err)
 M.onSwapFailed = nil -- function(car, entry): a swapped-in car kept slewing off the road; main demotes it
 M.stats = { binds = 0, slowBinds = 0, releases = 0, failed = 0, routeCalls = 0, speedCalls = 0, lost = 0, blocked = 0,
   reparked = 0, lateTakeovers = 0, poolRemoved = 0, badNodes = 0, noMatch = 0, forcedMismatch = 0, matchCost = 0,
-  matched = 0, sameBody = 0, standbySwaps = 0 }
+  matched = 0, sameBody = 0, standbySwaps = 0, playerRestored = 0 }
 
 local function now() return world.now() end
 
@@ -1467,9 +1467,30 @@ function M.wreckBlocks(msOf)
   M.wreckMs = touched
 end
 
+-- The player must never end up in one of our pool cars: a game-side reload of a vehicle (the us_semi folder hot
+-- reload after semiassets wrote its files, run 20261207_135840) makes the reloaded vehicle the player's, and the
+-- watchdog below would then park the car he sits in 1.5 km away. Every frame: remember his own car; if he is in a
+-- pool car, put him back into it.
+M.ownPlayerVid = nil
+function M.guardPlayer()
+  local ok, id = pcall(function() return be:getPlayerVehicleID(0) end)
+  if not ok or type(id) ~= 'number' or id < 0 then return end
+  if M.byVid[id] or M.byTrailer[id] then
+    local own = M.ownPlayerVid and world.getObj(M.ownPlayerVid)
+    if own and M.ownPlayerVid ~= id then
+      pcall(function() be:enterVehicle(0, own) end)
+      M.stats.playerRestored = (M.stats.playerRestored or 0) + 1
+      diag.log('W', 'real', 'the game put the player into pool car %d; put him back into his car %d', id, M.ownPlayerVid)
+    end
+  else
+    M.ownPlayerVid = id
+  end
+end
+
 -- Parked cars must stay parked: if anything (the game's traffic or vehicle pooling) switched one back on or moved
 -- it, park it again. Traffic cars the game spawned after the takeover are taken over too. Every 1 s.
 local function watchdog(t)
+  M.guardPlayer()
   if t - (M.watchT or -1e9) < 1.0 then return end
   M.watchT = t
   for _, e in ipairs(M.pool) do

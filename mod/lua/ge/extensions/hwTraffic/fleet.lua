@@ -288,12 +288,36 @@ end
 
 -- every frame while the mod is on and a corridor is loaded. covered: the loading screen is up (main.lua, the level
 -- start): one spawn a frame, nobody is driving
+-- The next queued item to spawn now, taken off the queue (nil: wait). A semi with a dry van config makes its meshes
+-- first (ensureSemiAssets); when that wrote files, no semi spawns for semiAssetsSettle_s: the game hot-reloads the
+-- us_semi folder a moment after the write and reloads every us_semi already there, which took the player into a
+-- parked pool semi (run 20261207_135840). Other kinds spawn meanwhile.
+M.semiHoldUntil = nil
+function M.nextItem(now)
+  local it = M.queue[1]
+  if not it then return nil end
+  if it.semi and it.configDv then
+    if M.semiAssets == nil then
+      M.ensureSemiAssets()
+      if M.semiAssets and M.semiAssets.copied then M.semiHoldUntil = now + (config.v.semiAssetsSettle_s or 8) end
+    end
+    if M.semiHoldUntil and now < M.semiHoldUntil then
+      for i = 2, #M.queue do
+        if not M.queue[i].semi then return table.remove(M.queue, i) end
+      end
+      return nil
+    end
+  end
+  return table.remove(M.queue, 1)
+end
+
 function M.update(now, covered)
   if M.state == 'idle' then M.start() end
   if M.state ~= 'spawning' then return end
   if not covered and now - (M.lastT or -1e9) < config.v.poolSpawnGap_s then return end
+  local it = M.nextItem(now)
+  if not it and #M.queue > 0 then return end     -- held (the semis wait for the reload after the mesh copy)
   M.lastT = now
-  local it = table.remove(M.queue, 1)
   if it then spawnOne(it) end
   if #M.queue == 0 then
     M.state = 'ready'

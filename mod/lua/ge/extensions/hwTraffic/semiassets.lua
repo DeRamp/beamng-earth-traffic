@@ -298,10 +298,14 @@ function M.install(io_, opts)
     io_.log('I', string.format('dry van meshes copied (%s): %d meshes, %d KB -> %s', reason, st.meshes,
       math.floor(#text / 1024), dae.dst))
   end
-  -- tell the game every time (a level loaded before the copy has the us_semi materials folder cached already)
-  io_.changed(res.files)
-  io_.loadMaterials(mt.dst)
-  io_.clearCache()
+  -- tell the game only when the files changed: a file change makes the game hot-reload the us_semi folder and every
+  -- us_semi in it a moment later (in-game run 20261207_135840: the pool semis reloaded and the player was put into
+  -- them). Files already up to date were there when the level loaded, so the vehicle manager found them by itself.
+  if res.copied then
+    io_.changed(res.files)
+    io_.loadMaterials(mt.dst)
+    io_.clearCache()
+  end
   return res
 end
 

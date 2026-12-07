@@ -86,4 +86,53 @@ function S.ensure_semi_assets_runs_once_and_falls_back_on_failure()
   end)
 end
 
+-- after the mesh copy no semi spawns for semiAssetsSettle_s (the game reloads every us_semi a moment after the write:
+-- run 20261207_135840 put the player into a pool semi); other kinds go first, an up-to-date copy holds nothing
+function S.semis_wait_for_the_reload_after_a_mesh_copy()
+  local savedQ, savedA, savedH, savedE = fleet.queue, fleet.semiAssets, fleet.semiHoldUntil, fleet.ensureSemiAssets
+  local semi = { variant = 'truck', semi = true, config = 'hwt_articulated', configDv = 'hwt_articulated_dv' }
+  local car = { variant = 'sedan' }
+  local ok, err = pcall(function()
+    fleet.semiAssets, fleet.semiHoldUntil = nil, nil
+    fleet.ensureSemiAssets = function() fleet.semiAssets = { ok = true, copied = true }; return true end
+    fleet.queue = { semi, car }
+    T.eq(fleet.nextItem(100), car, 'the car spawns while the semi waits')
+    T.eq(fleet.nextItem(101), nil, 'only the semi left: wait')
+    T.eq(#fleet.queue, 1, 'still queued')
+    T.eq(fleet.nextItem(100 + config.v.semiAssetsSettle_s), semi, 'after the settle time the semi spawns')
+    -- files already up to date (a later session): no hold
+    fleet.semiAssets, fleet.semiHoldUntil = nil, nil
+    fleet.ensureSemiAssets = function() fleet.semiAssets = { ok = true, copied = false }; return true end
+    fleet.queue = { semi }
+    T.eq(fleet.nextItem(200), semi, 'no copy, no wait')
+  end)
+  fleet.queue, fleet.semiAssets, fleet.semiHoldUntil, fleet.ensureSemiAssets = savedQ, savedA, savedH, savedE
+  if not ok then error(err, 0) end
+end
+
+-- a game-side vehicle reload can make a pool car the player's (run 20261207_135840): real.guardPlayer puts him back
+function S.player_put_into_a_pool_car_is_put_back()
+  local real = require('hwTraffic/real')
+  local own = E.newVehicle(vec3(0, 0, 0), vec3(0, 1, 0), 0)
+  local pool = E.newVehicle(vec3(1500, 0, 500), vec3(0, 1, 0), 0)
+  local savedP, savedB, savedO = E.player, real.byVid[pool.id], real.ownPlayerVid
+  local savedEnter = be.enterVehicle
+  local entered
+  be.enterVehicle = function(_, _, veh) entered = veh; E.player = veh end
+  local ok, err = pcall(function()
+    real.ownPlayerVid = nil
+    E.player = own
+    real.guardPlayer()
+    T.eq(real.ownPlayerVid, own.id, 'his own car is remembered')
+    real.byVid[pool.id] = { vid = pool.id }
+    E.player = pool
+    local n = real.stats.playerRestored or 0
+    real.guardPlayer()
+    T.eq(entered, own, 'put back into his own car')
+    T.eq(real.stats.playerRestored, n + 1, 'counted')
+  end)
+  E.player, real.byVid[pool.id], real.ownPlayerVid, be.enterVehicle = savedP, savedB, savedO, savedEnter
+  if not ok then error(err, 0) end
+end
+
 return S

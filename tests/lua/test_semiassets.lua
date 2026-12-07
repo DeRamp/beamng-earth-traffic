@@ -163,7 +163,9 @@ function S.install_is_idempotent_and_recopies_on_game_update()
   local r2 = M.install(io_)
   assert(r2.ok and not r2.copied and r2.reason == 'up to date', r2.reason)
   assert(log.writes == w, 'wrote again')
-  assert(log.mats == 2, 'materials are loaded every time')
+  -- up to date: no file-change trigger, no material load, no cache clear (a file change makes the game reload every
+  -- us_semi; in-game run 20261207_135840 put the player into a pool semi)
+  assert(log.changed == 1 and log.mats == 1 and log.clears == 1, 'nothing told to the game when nothing changed')
   -- a game update changes the source
   files[M.SRC_DAE] = DAE .. '<!-- patch -->'
   local r3 = M.install(io_)
