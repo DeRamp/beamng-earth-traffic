@@ -31,6 +31,13 @@ local S = main.S
 local CFG = 'hwt_articulated'
 -- the pool semi is the dry van one when semiassets made its meshes (fleet.semiConfig), else the plain one
 local CFGS = { hwt_articulated = true, hwt_articulated_dv = true }
+local function freeSemis()
+  local n = 0
+  for _, e in ipairs(real.pool or {}) do
+    if CFGS[e.config] and (e.state == 'parked' or e.state == 'standby') then n = n + 1 end
+  end
+  return n
+end
 local clock = os.clockhp or os.clock
 
 local function poolInfo()
@@ -81,6 +88,13 @@ if MODE == 'install' then
     trucks = {}, nTrucks = 0, swaps = 0, mismatch = 0, mismatchCars = {}, late = 0, nLateCars = 0, reach0 = 0,
     stale = 0, errN = 0, bindMs = {}, t0 = clock(), pause = false,
     misses0 = S.T and S.T.stats and S.T.stats.misses or 0 }
+  -- the truck share the suite set on the player's carriageway before install (summary checks it still holds)
+  do
+    local ms0 = S.W and S.playerCw and S.W.mic[S.playerCw]
+    G.wantShare = ms0 and ms0.truckShare
+    local st = package.loaded['hwTraffic/stream']
+    G.reloads0 = st and st.stats and st.stats.reloads
+  end
   -- the newest swap record already there: only records after it are read (real.swaps is a ring of 50)
   local sw0 = real.swaps or {}
   G.lastSwap = sw0[#sw0]
@@ -144,8 +158,11 @@ if MODE == 'install' then
       if not c.gap or (now and c.reachAt ~= now) then G.stale = G.stale + 1; goto continue end
       do
         local r = G.trucks[c.id]
+        -- only trucks within 300 m bumper gap are recorded (contrarian 21bd948: at truck share 0.2 the whole
+        -- carriageway window held ~200 trucks); a full table is counted and makes the run invalid
+        if not r and c.gap + cgap > 300 then goto continue end
         if not r then
-          if G.nTrucks >= 200 then goto continue end
+          if G.nTrucks >= 200 then G.capHits = (G.capHits or 0) + 1; goto continue end
           r = { id = c.id, first = t - G.t0, minGapModel = math.huge, minGapReal = math.huge }
           G.trucks[c.id] = r
           G.nTrucks = G.nTrucks + 1
@@ -158,7 +175,7 @@ if MODE == 'install' then
             local e = c.vid and real.byVid[c.vid]
             r.swapCfg = e and e.config or '?'
             G.swaps = G.swaps + 1
-            if not CFGS[r.swapCfg] then G.mismatch = G.mismatch + 1 end
+            if not CFGS[r.swapCfg] then G.mismatch = G.mismatch + 1; r.freeSemis = freeSemis() end
             -- this frame and the two before it (already in `recent`) count as post-swap
             if t >= postUntil then for _, d in ipairs(recent) do addPost(d) end end
             postUntil = t + 2
@@ -170,7 +187,7 @@ if MODE == 'install' then
           if inPath and bumper < LATE_GAP_M then
             G.late = G.late + 1
             if not r.late then
-              r.late = { t = t - G.t0, gap = bumper, reach = c.reachT, lat = c.lat - pm.lat }
+              r.late = { t = t - G.t0, gap = bumper, reach = c.reachT, lat = c.lat - pm.lat, freeSemis = freeSemis() }
               G.nLateCars = G.nLateCars + 1
             end
           end
@@ -201,7 +218,15 @@ local out = { frames = G.frames, dtMaxMs = math.floor(G.dtMax * 1000), over50 = 
     dtMaxMs = math.floor(G.postSwap.dtMax * 1000) },
   trucksSeen = G.nTrucks, swaps = G.swaps, mismatch = G.mismatch, lateFrames = G.late, lateCars = G.nLateCars,
   reach0Frames = G.reach0, staleSkips = G.stale, bindMs = G.bindMs, errN = G.errN, err = G.err, pool = poolInfo(),
-  misses = (S.T and S.T.stats and S.T.stats.misses or 0) - G.misses0, trucks = {} }
+  misses = (S.T and S.T.stats and S.T.stats.misses or 0) - G.misses0, trucks = {}, capHits = G.capHits or 0 }
+-- the share the suite set (truckShare 0.2) must still be in force: a corridor reload rebuilds the carriageways with
+-- the data's own share (contrarian 21bd948)
+local ms = S.W and S.playerCw and S.W.mic[S.playerCw]
+out.truckShare = ms and ms.truckShare
+out.wantShare = G.wantShare
+local stream = package.loaded['hwTraffic/stream']
+out.reloads = stream and stream.stats and stream.stats.reloads
+out.reloads0 = G.reloads0
 for i = 1, math.min(40, #list) do
   local r = list[i]
   out.trucks[i] = { id = r.id, first = r.first, minGapModel = r.minGapModel < math.huge and r.minGapModel or nil,
@@ -209,7 +234,8 @@ for i = 1, math.min(40, #list) do
     swapReach = r.swapReach, swapCfg = r.swapCfg, late = r.late, reach0 = r.reach0 }
 end
 -- verdict: valid only with enough semi swaps to judge; pass = no late semi, no mismatch, no probe errors
-out.valid = G.errN == 0 and G.frames > 0 and G.swaps >= 3
+out.shareOk = not G.wantShare or (out.truckShare ~= nil and math.abs(out.truckShare - G.wantShare) < 1e-6)
+out.valid = G.errN == 0 and G.frames > 0 and G.swaps >= 3 and (G.capHits or 0) == 0 and out.shareOk
 out.pass = out.valid and G.nLateCars == 0 and G.mismatch == 0
 out.framePass = G.postSwap.over100 == 0
 return out

@@ -2117,6 +2117,12 @@ if G.errN > 0 then error('semi pool: probe errors: ' .. tostring(G.err)) end
 if G.mismatch > 0 then error('semi pool: ' .. G.mismatch .. ' semi swap(s) with a non-semi on one side') end
 if G.nLateCars > 0 then error('semi pool: ' .. G.nLateCars .. ' model semi(s) still a model in the player path under 10 m bumper gap') end
 if G.swaps < 3 then error('INCONCLUSIVE: semi pool: only ' .. G.swaps .. ' semi swap(s), too few to judge') end
+if (G.capHits or 0) > 0 then error('INCONCLUSIVE: semi pool: truck table full (' .. G.capHits .. ' trucks not recorded)') end
+local main = rawget(_G, 'hwTraffic_main'); local S = main and main.S
+local ms = S and S.W and S.playerCw and S.W.mic[S.playerCw]
+if G.wantShare and not (ms and ms.truckShare and math.abs(ms.truckShare - G.wantShare) < 1e-6) then
+  error('INCONCLUSIVE: semi pool: truck share ' .. tostring(ms and ms.truckShare) .. ' at the end, set ' .. G.wantShare .. ' (corridor reloaded?)')
+end
 return { swaps = G.swaps, trucks = G.nTrucks }
 """
 _SEMIPOOL_PAUSE = "local G = rawget(_G, '__hwtSemiPool'); if G then G.pause = %s end; return G ~= nil"

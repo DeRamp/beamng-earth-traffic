@@ -36,7 +36,7 @@ local function stubs(opts)
   package.loaded['hwTraffic/world'] = { now = function() return 7 end }
   package.loaded['hwTraffic/cars'] = { truckLen = 21.3 }
   local cars = {}
-  local S_ = { W = { mic = { cw1 = { cars = cars } } }, onCorridor = true, playerCw = 'cw1',
+  local S_ = { W = { mic = { cw1 = { cars = cars, truckShare = opts.share } } }, onCorridor = true, playerCw = 'cw1',
     T = { pm = { lat = 0, width = 1.9 }, stats = { misses = 2 } } }
   rawset(_G, 'hwTraffic_main', { S = S_ })
   rawset(_G, '__hwtSemiPool', nil)
@@ -174,6 +174,21 @@ function S.fresh_by_newest_reach_stamp_not_world_now()
   st.fade.update(0.016)
   local o = run('summary')
   assert(o.trucksSeen == 1 and o.staleSkips == 1, 'seen ' .. o.trucksSeen .. ' stale ' .. o.staleSkips)
+  restore()
+end
+
+-- contrarian 21bd948: trucks beyond 300 m are not recorded; the share the suite set must still hold at the end
+function S.far_trucks_not_recorded_and_share_checked()
+  local st = stubs({ share = 0.2 })
+  run('install')
+  local far = truck('f', 400, 0, 20)
+  st.cars[1] = far
+  st.fade.update(0.016)
+  local o = run('summary')
+  assert(o.trucksSeen == 0 and o.capHits == 0 and o.shareOk, 'far truck not recorded, share ok')
+  rawget(_G, 'hwTraffic_main').S.W.mic.cw1.truckShare = 0.08     -- a corridor reload brought the data share back
+  o = run('summary')
+  assert(not o.shareOk and not o.valid, 'share lost: not a verdict')
   restore()
 end
 
