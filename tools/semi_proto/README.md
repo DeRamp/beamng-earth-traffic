@@ -15,6 +15,23 @@ Mod folder (unzipped layout): `hwt_semi_proto/`
 | `vehicles/us_semi/hwt_articulated.jbeam` | part `hwt_art_body`: tractor and box as one vehicle |
 | `vehicles/us_semi/hwt_articulated.pc`, `info_hwt_articulated.json` | config `hwt_articulated` (Type Truck, Population 500) |
 | `vehicles/us_semi/hwt_articulated_vbox.jbeam`, `.pc`, `info_...json` | look test: `hwt_articulated` with the common box-truck body (van_cargobox) stretched to 53 ft instead of the container (Population 0) |
+| `vehicles/us_semi/hwt_articulated_dv.jbeam`, `.pc`, `info_...json` | look test (2026-12-07 day): `hwt_articulated` with the stock dry van meshes, which `semiassets.lua` copies on the player's PC as `hwt_dryvan_*` (Population 0). Without that copy the box is not drawn |
+| `vehicles/us_semi/hwt_underride.dae` | our own hand-built mesh (gen.py `underride_dae`, no game file used): rear underride bar, two posts, rear sill, material `trailer_base` (common) |
+| `vehicles/us_semi/hwt_light2.pc`, `vehicles/dryvan/hwt_light53_2.pc` | light pair stop-shake / jump-pitch try: `$hwt_bspring` 150 (brake hold stiffness, default 10), `$hwt_rdamp` 25000 (rear damper, default 15000) |
+
+Runtime module (not in the mod, not wired into hwTraffic): `semiassets.lua`. Pure part (`plan`, `trimDae`, `material`,
+`needsCopy`; tests in `tests/lua/test_semiassets.lua`) and FS part (`install`, `cleanup`, with an injectable `io`
+table). It reads `/vehicles/dryvan/dryvan.dae` and `main.materials.json` through the game's FS, keeps the 11 meshes
+the 53 ft box uses, renames them `hwt_dryvan_*` and the material `hwt_dryvan` (paint off), writes
+`/vehicles/us_semi/hwt_dryvan.dae` + `hwt_dryvan.materials.json` into the user folder, stamps
+`/settings/hwTraffic/semiassets.json` (version, source size + hash) and calls `FS:triggerFilesChanged`,
+`loadJsonMaterialsFile`, `core_vehicles.clearCache`. Idempotent; a game update (size / hash) or a new `VERSION`
+rewrites. `install_test.py --remove` also deletes these runtime files from the TEST folder.
+
+Articulated rear end (2026-12-07 day): 3 underride bar nodes (`tubl`, `tubc`, `tubr`) beamed to the last two floor
+stations (breakable at 250 kN). Container / box-truck bodies: rear lamps raised 0.21 m and moved 6 cm back onto the
+box's rear face, the bar drawn by `hwt_underride.dae`. Dry van body: lamps at the stock dryvan places on the copied
+rear frame, the bar drawn by the copied rear guard.
 
 Build tools (not part of the mod): `build/gen.py` writes every file above; `build/validate.py` checks them. Edit `gen.py` and re-run it; do not hand-edit the generated files.
 

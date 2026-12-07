@@ -187,7 +187,8 @@ AREA_SUITES = {
 MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trace, no pass/fail
 # semi-*: vanilla-game benches for the light semi plan (no_mod: they never load hwTraffic, so no mod change needs them)
 MANUAL |= {'semi-bench', 'semi-crash', 'semi-static', 'semi-spike'}
-MANUAL |= {'semi-proto-dyn', 'semi-proto-crash', 'semi-proto-bench', 'semi-proto-shots', 'semi-proto-brake', 'semi-proto-bench-ab'}
+MANUAL |= {'semi-proto-dyn', 'semi-proto-crash', 'semi-proto-bench', 'semi-proto-shots', 'semi-proto-brake', 'semi-proto-bench-ab',
+          'semi-proto-assets', 'semi-proto-assets-end', 'semi-proto-dv', 'semi-proto-bench-dv', 'semi-proto-shake', 'semi-proto-render'}
 
 
 def git(*args):

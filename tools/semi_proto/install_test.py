@@ -1,7 +1,9 @@
 r"""Put the light semi prototype into the TEST user folder's mods as hwt_semi_proto.zip, or take it out again.
 
     python tools/semi_proto/install_test.py            # zip tools/semi_proto/hwt_semi_proto -> <test mods>/hwt_semi_proto.zip
-    python tools/semi_proto/install_test.py --remove   # delete that zip (and nothing else)
+    python tools/semi_proto/install_test.py --remove   # delete that zip, and the files semiassets.lua wrote at runtime
+                                                       # into the TEST user folder (vehicles/us_semi/hwt_dryvan.*,
+                                                       # temp/vehicles/us_semi/hwt_dryvan.*, settings/hwTraffic/semiassets.json)
     python tools/semi_proto/install_test.py --src DIR  # zip another unpacked copy
 
 Only the harness TEST folder (local.json user_root, never %LOCALAPPDATA%\BeamNG) is written. No stock file is
@@ -24,6 +26,18 @@ def mods_dir():
     return d
 
 
+def runtime_files():
+    cur = os.path.dirname(mods_dir())
+    out = []
+    for d in (os.path.join(cur, 'vehicles', 'us_semi'), os.path.join(cur, 'temp', 'vehicles', 'us_semi')):
+        if os.path.isdir(d):
+            out += [os.path.join(d, f) for f in os.listdir(d) if f.startswith('hwt_dryvan')]
+    st = os.path.join(cur, 'settings', 'hwTraffic', 'semiassets.json')
+    if os.path.isfile(st):
+        out.append(st)
+    return out
+
+
 def game_running():
     out = subprocess.run(['tasklist'], capture_output=True, text=True).stdout.lower()
     return 'beamng' in out
@@ -43,6 +57,9 @@ def main():
             print('removed', dst)
         else:
             print('not installed', dst)
+        for f in runtime_files():
+            os.remove(f)
+            print('removed', f)
         return
     if not os.path.isfile(os.path.join(a.src, 'vehicles', 'us_semi', 'hwt_light.pc')):
         sys.exit('refused: no prototype in ' + a.src)
