@@ -28,13 +28,18 @@ if MODE == 'clear' then
   return { cleared = true }
 end
 clear()
+if MODE == 'time' then
+  pcall(function()
+    local tod = core_environment.getTimeOfDay()
+    tod.time = ((HOUR - 12) / 24) %% 1
+    tod.play = false
+    core_environment.setTimeOfDay(tod)
+  end)
+  return { time = HOUR }
+end
 if not (imp and fl and paints and real and nm and world) then return { err = 'mod not loaded' } end
-pcall(function()
-  local tod = core_environment.getTimeOfDay()
-  tod.time = ((HOUR - 12) / 24) %% 1
-  tod.play = false
-  core_environment.setTimeOfDay(tod)
-end)
+-- (run 20261207_134515: the sky took the new time a frame later, so 'place' read the previous step's sun) the
+-- time is set by MODE 'time' a few seconds before
 -- the sun as the game gives it
 pcall(function()
   local names = scenetree.findClassObjects('ScatterSky')
@@ -71,13 +76,16 @@ do
   local pv = be:getPlayerVehicle(0)
   if pv then G.hidPlayer = pcall(function() pv:setMeshAlpha(0, '', false) end) end
 end
-local pv = be:getPlayerVehicle(0)
-local d = pv:getDirectionVector(); local pp = pv:getPosition()
-local fx, fy = d.x, d.y
+-- (run 20261207_134515: placed by the player's car, the row was out of the camera's view) placed by the camera:
+-- 20 m ahead along its view, the row across it
+local cp, cf = core_camera.getPosition(), core_camera.getForward()
+local fx, fy = cf.x, cf.y
 local n = math.sqrt(fx * fx + fy * fy); fx, fy = fx / n, fy / n
 local rx, ry = fy, -fx
-local cx, cy = pp.x + fx * 22, pp.y + fy * 22
-local pz = pp.z
+local cx, cy = cp.x + fx * 20, cp.y + fy * 20
+local pz = be:getSurfaceHeightBelow(vec3(cx, cy, cp.z + 1)) or (cp.z - 1.5)
+if pz < -1e5 then pz = cp.z - 1.5 end
+out.cam = { cp.x, cp.y, cp.z, fx, fy }
 local function groundZ(x, y)
   local z = be:getSurfaceHeightBelow(vec3(x, y, pz + 3))
   if not z or z < -1e5 or math.abs(z - pz) > 2.5 then z = pz end
@@ -90,7 +98,7 @@ local PAINTS = { { 'white', { 0.92, 0.92, 0.91 } }, { 'grey', { 0.30, 0.31, 0.32
 G.boxes = {}
 out.cars = {}
 for i, pdef in ipairs(PAINTS) do
-  local off = (i - 2) * 7.5
+  local off = (i - 2) * 6.5
   local x, y = cx + rx * off, cy + ry * off
   local ok, err = pcall(function()
     local o = createObject('TSStatic')
@@ -110,7 +118,7 @@ for i, pdef in ipairs(PAINTS) do
   out.cars[i] = { paint = pdef[1], ok = ok, err = not ok and tostring(err) or nil }
   -- the two boxes: 2.6 m in front of the car (towards the camera), lit on the left, flat on the right
   for k, mode in ipairs({ 'lit', 'flat' }) do
-    local bx, by = x - fx * 6 + rx * (k == 1 and -1.4 or 1.4), y - fy * 6 + ry * (k == 1 and -1.4 or 1.4)
+    local bx, by = x - fx * 5 + rx * (k == 1 and -1.5 or 1.5), y - fy * 5 + ry * (k == 1 and -1.5 or 1.5)
     G.boxes[#G.boxes + 1] = { x = bx, y = by, z = groundZ(bx, by), mode = mode, col = pdef[2] }
   end
 end

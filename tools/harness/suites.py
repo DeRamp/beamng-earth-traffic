@@ -1345,6 +1345,8 @@ _FARLOOK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'farloo
 SUITES['diag-farlook'] = {
     'steps': stock_start() + [{'sleep': 30}]
     + [step for i, h in enumerate((12.5, 17.6, 7.2, 19.3)) for step in (
+        {'do': 'lua', 'code': _FARLOOK % ('time', h), 'timeout': 30},
+        {'sleep': 3},
         {'do': 'lua', 'code': _FARLOOK % ('place', h), 'timeout': 30, 'save': 'farlook_%d' % i},
         {'sleep': 4},
         {'do': 'screenshot', 'name': 'farlook_%d' % i})]
