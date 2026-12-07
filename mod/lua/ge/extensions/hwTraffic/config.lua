@@ -384,6 +384,12 @@ M.t = {
   semis = false,                 -- semi trucks in the traffic and the pool (owner 2026-12-04: none for now, they broke
                                  -- apart, swapped in late and were driven through); true = as 0.9.2
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
+  -- the car pool (0.14, carpool.lua; ESC > Traffic > Advanced > Car pool):
+  poolCars = 'game',             -- 'game' the game's simplified traffic cars | 'packs' installed traffic packs' cars
+                                 -- (vehicleGroups/*/*.vehGroup.json, e.g. Agent's Simplified Realistic Traffic) where a
+                                 -- pack has the kind for the region, the game's for the rest | 'both' the two mixed
+  poolRegion = 'off',            -- 'off' every car | 'auto' the region under the player, the pool respawned behind the
+                                 -- loading screen when it changes | a fixed region (carpool.REGIONS)
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
                                   -- the first time mid-drive); false: behind the loading screen or at a calm moment

@@ -12,6 +12,7 @@ local diag = require('hwTraffic/diag')
 local paints = require('hwTraffic/paints')
 local world = require('hwTraffic/world')
 local real = require('hwTraffic/real')
+local carpool = require('hwTraffic/carpool')
 
 local M = {}
 
@@ -88,19 +89,57 @@ function M.buildCatalogue(names, readPc)
   return cat
 end
 
+-- infoOf(name) -> the config's info table (its Region tag), injectable for tests. tag = the game's Region tag to keep
+-- (carpool.stockTag), nil = every config.
+function M.buildRegionCatalogue(names, readPc, infoOf, tag)
+  if not tag then return M.buildCatalogue(names, readPc) end
+  local keep = {}
+  for _, n in ipairs(names) do
+    local info = infoOf(n)
+    local tags = carpool.regionsOfTag(type(info) == 'table' and info.Region)
+    for r in pairs(tags) do if carpool.stockTag(r) == tag then keep[#keep + 1] = n; break end end
+  end
+  return M.buildCatalogue(keep, readPc)
+end
+
+local simpleNames
+local function listSimple()
+  if simpleNames then return simpleNames end
+  local dir = '/vehicles/' .. config.SIMPLE_MODEL .. '/'
+  simpleNames = {}
+  for _, f in ipairs(world.findFiles(dir, '*.pc')) do
+    local n = f:match('([^/]+)%.pc$')
+    if n then simpleNames[#simpleNames + 1] = n end
+  end
+  return simpleNames
+end
+
 local function catalogue()
   if M.catalogue then return M.catalogue end
   local dir = '/vehicles/' .. config.SIMPLE_MODEL .. '/'
-  local names = {}
-  for _, f in ipairs(world.findFiles(dir, '*.pc')) do
-    local n = f:match('([^/]+)%.pc$')
-    if n then names[#names + 1] = n end
-  end
+  local names = listSimple()
   M.catalogue = M.buildCatalogue(names, function(n) return world.readJson(dir .. n .. '.pc') end)
   local nb = 0
   for _ in pairs(M.catalogue) do nb = nb + 1 end
   diag.log('I', 'fleet', 'simplified traffic models: %d configs found, %d bodies', #names, nb)
   return M.catalogue
+end
+
+-- The game's simplified configs tagged for a region (0.14 regional pool), built once per region.
+M.regionCats = {}
+local function regionCatalogue(region)
+  local tag = carpool.stockTag(region)
+  if not tag then return nil end
+  if M.regionCats[tag] then return M.regionCats[tag] end
+  local dir = '/vehicles/' .. config.SIMPLE_MODEL .. '/'
+  local names = listSimple()
+  local cat = M.buildRegionCatalogue(names, function(n) return world.readJson(dir .. n .. '.pc') end,
+    function(n) return world.readJson(dir .. 'info_' .. n .. '.json') end, tag)
+  local nb = 0
+  for _ in pairs(cat) do nb = nb + 1 end
+  diag.log('I', 'fleet', 'simplified traffic models for %s (%s): %d bodies', region, tag, nb)
+  M.regionCats[tag] = cat
+  return cat
 end
 
 -- The config of the simplified model for the k-th vehicle of a kind: its bodies' configs in turn (k = 1 the first
@@ -115,6 +154,31 @@ function M.pickSimple(bodies, k, cat)
   local list = avail[(k - 1) % #avail + 1]
   local round = math.floor((k - 1) / #avail)
   return list[round % #list + 1]
+end
+
+-- The model and config for the k-th vehicle of a pool kind (0.14): it = { variant, bodies, k }. region = the pool's
+-- region (carpool.wanted; nil = any). source = config.t.poolCars. Returns model, config, from ('pack' | 'game'), or
+-- nil (no simplified car: the kind's full models). cat / regionCat / packCars are injectable for tests.
+function M.pickFor(it, region, source, cat, regionCat, packCars)
+  local k = math.max(1, it.k or 1)
+  local pack = {}
+  if source == 'packs' or source == 'both' then
+    pack = (packCars or carpool.packCars)(it.variant, region) or {}
+  end
+  local game
+  if region and config.t.simplePool then
+    if regionCat == nil then regionCat = regionCatalogue(region) end
+    game = regionCat and M.pickSimple(it.bodies, k, regionCat)
+  end
+  game = game or M.pickSimple(it.bodies, k, cat)
+  if #pack > 0 and (source == 'packs' or not game or k % 2 == 1) then
+    -- 'both': odd vehicles of a kind from the packs, even ones the game's; 'packs': all from the packs
+    local idx = source == 'both' and math.floor((k - 1) / 2) or (k - 1)
+    local c = pack[idx % #pack + 1]
+    return c.model, c.config, 'pack'
+  end
+  if game then return config.SIMPLE_MODEL, game, 'game' end
+  return nil
 end
 
 -- How many of each kind for a pool of `total` vehicles (config.v.poolSize): one of each kind first, the rest by the
@@ -173,10 +237,20 @@ function M.start()
   M.items = {}
   M.state = 'spawning'
   M.lastT = -1e9
+  M.region = carpool.wanted(config.t.poolRegion, carpool.earthLatLon)
+  M.source = config.t.poolCars
+  diag.log('I', 'fleet', 'car pool: cars from %s, region %s%s', tostring(M.source), tostring(M.region or 'any'),
+    (M.source ~= 'game' and (' (' .. #carpool.scan().cars .. ' traffic pack cars installed)') or ''))
   diag.log('I', 'fleet', 'spawning our pool: %d vehicles', #M.queue)
   -- the factory paints of every pool model: model cars born from now on wear one of them (paints.lua)
   local names = { 'simple_traffic' }   -- the game's traffic models: the widest factory set
   for _, k in ipairs(config.POOL) do for _, m in ipairs(k.models or {}) do names[#names + 1] = m end end
+  if M.source ~= 'game' then   -- traffic pack models (0.14)
+    local seen = {}
+    for _, c in ipairs(carpool.scan().cars) do
+      if not seen[c.model] then seen[c.model] = true; names[#names + 1] = c.model end
+    end
+  end
   local n = paints.loadFromGame(names)
   diag.log('I', 'fleet', 'paints: %d factory paints from %d models (%d of %d colour families from the game)', n,
     paints.stats.models, paints.stats.familiesFromGame, #paints.FAMILIES)
@@ -203,8 +277,8 @@ end
 local function spawnOne(it)
   local rec = { variant = it.variant }
   M.items[#M.items + 1] = rec
-  rec.config = M.pickSimple(it.bodies, it.k)
-  if rec.config then rec.model = config.SIMPLE_MODEL else rec.model = pickModel(it.models) end
+  local pm, pc, from = M.pickFor(it, M.region, M.source)
+  if pm then rec.model, rec.config, rec.from = pm, pc, from else rec.model = pickModel(it.models) end
   if not rec.model then
     rec.err = 'none of these models is installed: ' .. table.concat(it.models or {}, ', ')
     M.stats.missingModels = M.stats.missingModels + 1
@@ -235,11 +309,11 @@ local function spawnOne(it)
     pcall(function() be:enterVehicle(0, player) end)
     diag.log('W', 'fleet', 'spawn of %s switched the player car; switched back', rec.model)
   end
-  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config })
+  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config, from = rec.from })
   if e then e.planned = it.variant end
   M.stats.spawned = M.stats.spawned + 1
   diag.event('fleetSpawn', { variant = it.variant, model = rec.model, config = rec.config, vid = rec.vid,
-    trailer = rec.trailerModel })
+    trailer = rec.trailerModel, from = rec.from, region = M.region })
 end
 
 -- every frame while the mod is on and a corridor is loaded. covered: the loading screen is up (main.lua, the level
@@ -300,7 +374,8 @@ end
 -- after real.release deleted our vehicles (mod off, level end): spawn again next time
 function M.reset()
   M.state, M.queue, M.items = 'idle', {}, {}
-  M.catalogue = nil
+  M.catalogue, M.regionCats, simpleNames = nil, {}, nil
+  carpool.packs = nil   -- a pack installed or removed since is found again
   M.stats = { spawned = 0, failed = 0, missingModels = 0 }
 end
 

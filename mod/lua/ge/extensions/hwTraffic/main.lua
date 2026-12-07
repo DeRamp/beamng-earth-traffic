@@ -1421,6 +1421,18 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   diag.run('usdata', followUS, t)
   diag.run('mapfallback', followMap, t)
   diag.run('farcorridor', followFar, t)
+  -- regional pool (0.14, carpool.lua): 'auto' follows the region under the player; a new region (two checks 5 s
+  -- apart, BeamNG.Earth teleports land there at once) spawns the pool again behind the loading screen
+  if config.t.ownPool and fleet.state == 'ready' and not S.cover and t - (S.regionT or 0) >= 5 then
+    S.regionT = t
+    local carpool = require('hwTraffic/carpool')
+    local here = carpool.wanted(config.t.poolRegion, carpool.earthLatLon)
+    if carpool.watch(S, config.t.poolRegion, fleet.region, here) then
+      diag.log('I', 'fleet', 'region %s -> %s: spawning the pool again', tostring(fleet.region), tostring(here))
+      diag.event('poolRegion', { from = fleet.region, to = here })
+      M.respawnPool()
+    end
+  end
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
   if S.cover then
     if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
@@ -1651,6 +1663,10 @@ local UI_SETTINGS = {
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10, preset = true },
   -- how soft bodies drive (0.12.1, Aidan: "both work great"): the game's traffic AI or our routes. Debug page.
   realDrive = { 't', 'realDrive', 'choice', { traffic = true, path = true } },
+  -- the car pool (0.14, carpool.lua): a change respawns the pool behind the loading screen
+  poolCars = { 't', 'poolCars', 'choice', { game = true, packs = true, both = true } },
+  poolRegion = { 't', 'poolRegion', 'choice', { off = true, auto = true, northAmerica = true, europe = true, japan = true,
+    asiaPacific = true, china = true, other = true } },
 }
 M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
@@ -1694,6 +1710,7 @@ function M.uiState()
       failed = nearbuild.lod1Stats.failed, shown = nearmodels.stats.farShown or 0 },
     pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
       failed = fleet.stats.failed, missing = missing },
+    carPool = M.carPoolState(),
     preset = config.preset, presets = config.PRESET_ORDER, values = vals,
     frameMs = S.frameMs or 0, autoScale = config.auto.scale,
     match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
@@ -1704,6 +1721,20 @@ function M.uiState()
     earthRoutes = earthroads.routesSummary(),
     privacy = M.privacyState(),
   }
+end
+
+-- The Advanced card's car pool choices (0.14): packs found, the region now and the one the pool was spawned for.
+function M.carPoolState()
+  local carpool = require('hwTraffic/carpool')
+  local okP, packs = pcall(carpool.summary)
+  local fromPack, fromGame = 0, 0
+  for _, it in ipairs(fleet.items) do
+    if it.from == 'pack' then fromPack = fromPack + 1 elseif it.from == 'game' then fromGame = fromGame + 1 end
+  end
+  local here = carpool.regionAt(carpool.earthLatLon())
+  return { packs = okP and packs or {}, here = here, hereLabel = here and carpool.LABELS[here] or nil,
+    poolRegion = fleet.region, poolRegionLabel = fleet.region and carpool.LABELS[fleet.region] or 'Any',
+    fromPack = fromPack, fromGame = fromGame, regions = carpool.REGIONS, labels = carpool.LABELS }
 end
 
 -- The Traffic card's "Bug reports and stats" part.
@@ -1742,6 +1773,10 @@ function M.uiSet(key, value)
   M.saveConfig(true)
   if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
   if key == 'realDrive' then real.driveModeChanged() end   -- cars already driving switch now
+  if key == 'poolCars' or key == 'poolRegion' then
+    require('hwTraffic/carpool').packs = nil   -- read the packs again (one installed since the game started)
+    if fleet.state ~= 'idle' and fleet.state ~= 'released' then M.respawnPool() end
+  end
   return M.uiState()
 end
 

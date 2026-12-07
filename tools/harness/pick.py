@@ -52,6 +52,7 @@ FILE_AREAS = [
     (EXT + 'real.lua', ['swap', 'perf']),
     (EXT + 'match.lua', ['swap']),
     (EXT + 'fleet.lua', ['swap']),
+    (EXT + 'carpool.lua', ['swap']),
     (EXT + 'motion.lua', ['swap']),
     (EXT + 'earthcompat.lua', ['swap']),
     (EXT + 'contactguard.lua', ['swap', 'looks']),   # draw-side guard: hides a model the player is about to reach

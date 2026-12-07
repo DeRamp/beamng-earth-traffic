@@ -65,6 +65,22 @@
       <p class="hw-warn" v-for="m in state.pool.missing" :key="m">{{ m }}</p>
       <BngButton label="Respawn pool" @click="set('respawnPool', true)" />
 
+      <template v-if="cp">
+        <label>Cars from</label>
+        <div class="hw-row">
+          <BngButton v-for="o in CARS" :key="o.id" :label="o.label" :disabled="o.id !== 'game' && !cp.packs.length"
+            :accent="v.poolCars === o.id ? ACCENTS.primary : undefined" @click="set('poolCars', o.id)" />
+        </div>
+        <p class="hw-note" v-if="cp.packs.length">Traffic packs found: {{ cp.packs.map(p => `${p.name} (${p.cars} cars)`).join(", ") }}.</p>
+        <p class="hw-note" v-else>No traffic packs installed. Packs that add vehicle groups, like Agent's Simplified Realistic Traffic, show up here.</p>
+        <label>Regional cars</label>
+        <div class="hw-row">
+          <BngButton v-for="o in regionOpts" :key="o.id" :label="o.label"
+            :accent="v.poolRegion === o.id ? ACCENTS.primary : undefined" @click="set('poolRegion', o.id)" />
+        </div>
+        <p class="hw-note">{{ regionLine }}</p>
+      </template>
+
       <BngCardHeading>Drawn now</BngCardHeading>
       <table class="hw-table">
         <tr><th>Level</th><th>Cars</th><th>Cap</th><th>Range</th><th>Max</th></tr>
@@ -80,7 +96,7 @@
 
 <script setup>
 import { computed, ref } from "vue"
-import { BngButton, BngCard, BngCardHeading, BngSlider } from "@/common/components/base"
+import { ACCENTS, BngButton, BngCard, BngCardHeading, BngSlider } from "@/common/components/base"
 import { useTraffic, KIND_LABEL } from "./useTraffic.js"
 
 const { state, set } = useTraffic()
@@ -93,6 +109,28 @@ const label = n => KIND_LABEL[n] || n
 const km = m => ((m || 0) / 1000).toFixed(1) + " km"
 const fps = computed(() => Math.round(1000 / (v.value.autoTargetFrame_ms || 16.7)))
 const nowFps = computed(() => (state.value && state.value.frameMs > 0 ? Math.round(1000 / state.value.frameMs) : "-"))
+const cp = computed(() => state.value && state.value.carPool)
+const CARS = [
+  { id: "game", label: "Game's traffic cars" },
+  { id: "packs", label: "Traffic packs" },
+  { id: "both", label: "Both" },
+]
+const regionOpts = computed(() => {
+  const c = cp.value
+  const out = [{ id: "off", label: "Off" }, { id: "auto", label: "By location" }]
+  if (c) for (const r of c.regions) out.push({ id: r, label: c.labels[r] || r })
+  return out
+})
+const regionLine = computed(() => {
+  const c = cp.value
+  if (!c) return ""
+  const r = v.value.poolRegion
+  if (r === "off") return "Every car, wherever you drive."
+  const here = c.hereLabel ? ` You are in ${c.hereLabel}.` : ""
+  const pool = `Pool spawned for: ${c.poolRegionLabel}.`
+  return r === "auto" ? `Cars from the region you are driving in; the pool changes when you move to another region.${here} ${pool}`
+    : pool
+})
 const poolLine = computed(() => {
   const p = state.value && state.value.pool
   if (!p) return ""
