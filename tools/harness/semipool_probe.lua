@@ -1,0 +1,198 @@
+-- Light semi in the pool (coordinator 2026-12-07, PR 135): with config.t.semis on, the pool's truck kind is us_semi
+-- config hwt_articulated (n 2). One chunk for the harness `lua {code}` command; MODE set by the suite:
+--   pool     changes nothing: does the game know the config, the pool's truck items (model, vid, error) and the pool
+--            entries of that config. Fails (error) unless the config exists, both truck items spawned without an
+--            error and both hwt_articulated entries are in the pool.
+--   install  wraps fade.update (the end of the mod's frame; wrap AFTER contact_probe's install so both run). Every frame,
+--            every model car with c.truck on the player's carriageway whose c.gap / c.reachT tiers.update refreshed
+--            this frame (c.reachAt == now; pinned model cars keep stale values and are skipped):
+--              bumper gap    c.gap + config.v.contactGap_m (c.gap already has the 12 m contact gap taken off)
+--              minGapModel   the smallest bumper gap (m) while it was still a model (not tier 'real')
+--              swap          the first frame it became 'real': bumper gap, reachT, the pool entry's config
+--              late          a model truck in the player's path (lateral overlap + 0.5 m) under LATE_GAP_M bumper gap.
+--                            reach0 (reachT <= 0 while a model, in the path) is recorded, not judged: the guard and
+--                            semiLead_s set 0 for trucks alongside too
+--            mismatch: a model semi bound to a non-semi pool entry, or a hwt_articulated entry bound to a non-truck car.
+--            Frame time: wall dt of every frame (not while G.pause: the suite pauses round its audit + screenshot);
+--            frames over 50 / 100 ms overall and in the 2 s from a semi swap (the 3 frames before the swap is seen
+--            are folded in: the bind's own hitch comes a frame or two before tier 'real'); bind ms of semi swaps.
+--            tiers' own miss count (a car within contact distance and still not real) at install, for the summary.
+--   summary  the counts, per-truck records (first 40) and the verdict fields; changes nothing
+-- Thresholds: late under 10 m bumper gap in the path; frame time is judged as framePass = no post-swap frame over
+-- 100 ms (reported, not gated: Earth tile streaming makes spikes of its own). Nothing in here changes what the mod
+-- does (fleet.resize is the suite's own step).
+local MODE = '%s'
+local LATE_GAP_M = 10
+local P = function(n) return package.loaded['hwTraffic/' .. n] end
+local fade, real, fleet, config, world = P('fade'), P('real'), P('fleet'), P('config'), P('world')
+local main = rawget(_G, 'hwTraffic_main')
+if not (fade and real and fleet and config and main and main.S) then return { err = 'mod not loaded' } end
+local S = main.S
+local CFG = 'hwt_articulated'
+local clock = os.clockhp or os.clock
+
+local function poolInfo()
+  local items, itemErr = {}, 0
+  for _, it in ipairs(fleet.items or {}) do
+    if it.variant == 'truck' then
+      items[#items + 1] = { model = it.model, config = it.config, vid = it.vid, err = it.err }
+      if it.err or not it.vid or it.config ~= CFG then itemErr = itemErr + 1 end
+    end
+  end
+  local entries, states = 0, {}
+  for _, e in ipairs(real.pool or {}) do
+    if e.config == CFG then
+      entries = entries + 1
+      states[#states + 1] = { vid = e.vid, state = e.state, len = e.len and math.floor(e.len * 10) / 10 }
+    end
+  end
+  local cars = package.loaded['hwTraffic/cars']
+  return { hasConfig = fleet.hasConfig and fleet.hasConfig('us_semi', CFG) or false, semis = config.t.semis,
+    fleetState = fleet.state, items = items, itemErr = itemErr, entries = entries, states = states,
+    queue = #(fleet.queue or {}), truckLen = cars and cars.truckLen, stats = fleet.stats }
+end
+
+if MODE == 'pool' then
+  local o = poolInfo()
+  if not o.hasConfig then error('semi pool: us_semi has no config ' .. CFG .. ' (hwt_semi_proto.zip not installed?)') end
+  if o.entries ~= 2 then error('semi pool: ' .. o.entries .. ' ' .. CFG .. ' in the pool, want 2 (fleet ' .. tostring(o.fleetState) .. ')') end
+  if #o.items ~= 2 or o.itemErr > 0 then
+    error('semi pool: truck items ' .. #o.items .. ', bad ' .. o.itemErr .. ': ' .. tostring(o.items[1] and o.items[1].err))
+  end
+  return o
+end
+
+if MODE == 'install' then
+  local G = { frames = 0, dtMax = 0, over50 = 0, over100 = 0, postSwap = { frames = 0, over50 = 0, over100 = 0, dtMax = 0 },
+    trucks = {}, nTrucks = 0, swaps = 0, mismatch = 0, mismatchCars = {}, late = 0, nLateCars = 0, reach0 = 0,
+    stale = 0, errN = 0, bindMs = {}, t0 = clock(), pause = false,
+    misses0 = S.T and S.T.stats and S.T.stats.misses or 0 }
+  -- the newest swap record already there: only records after it are read (real.swaps is a ring of 50)
+  local sw0 = real.swaps or {}
+  G.lastSwap = sw0[#sw0]
+  rawset(_G, '__hwtSemiPool', G)
+  local last = clock()
+  local postUntil = -1
+  local recent = {}           -- the last 3 frame dts
+  local function addPost(dt)
+    local ps = G.postSwap
+    ps.frames = ps.frames + 1
+    if dt > ps.dtMax then ps.dtMax = dt end
+    if dt > 0.05 then ps.over50 = ps.over50 + 1 end
+    if dt > 0.1 then ps.over100 = ps.over100 + 1 end
+  end
+  local function sample()
+    local t = clock()
+    local dt = t - last
+    last = t
+    if G.pause then recent = {}; return end
+    G.frames = G.frames + 1
+    if G.frames > 1 then
+      if dt > G.dtMax then G.dtMax = dt end
+      if dt > 0.05 then G.over50 = G.over50 + 1 end
+      if dt > 0.1 then G.over100 = G.over100 + 1 end
+      if t < postUntil then addPost(dt) end
+      recent[#recent + 1] = dt
+      if #recent > 3 then table.remove(recent, 1) end
+    end
+    -- new swap records of semi vids: walk back from the tail to the last one seen
+    local sw = real.swaps or {}
+    local k = #sw
+    while k > 0 and sw[k] ~= G.lastSwap do k = k - 1 end
+    for i = k + 1, #sw do
+      local r = sw[i]
+      local e = r.vid and real.byVid[r.vid]
+      if r.dir == 'in' and e and e.config == CFG and #G.bindMs < 60 then G.bindMs[#G.bindMs + 1] = r.ms or -1 end
+    end
+    G.lastSwap = sw[#sw]
+    if not (S.W and S.onCorridor and S.playerCw) then return end
+    local ms = S.W.mic[S.playerCw]
+    local pm = S.T and S.T.pm
+    if not (ms and pm) then return end
+    local now = world and world.now and world.now()
+    local cgap = config.v.contactGap_m or 0
+    for _, c in ipairs(ms.cars) do
+      if c.removed then goto continue end
+      if not c.truck then
+        -- a semi pool entry bound to a car that is no truck
+        if c.tier == 'real' and c.vid and not G.mismatchCars[c.id] then
+          local e = real.byVid[c.vid]
+          if e and e.config == CFG then
+            G.mismatchCars[c.id] = true
+            G.mismatch = G.mismatch + 1
+          end
+        end
+        goto continue
+      end
+      if not c.gap or (now and c.reachAt ~= now) then G.stale = G.stale + 1; goto continue end
+      do
+        local r = G.trucks[c.id]
+        if not r then
+          if G.nTrucks >= 200 then goto continue end
+          r = { id = c.id, first = t - G.t0, minGapModel = math.huge, minGapReal = math.huge }
+          G.trucks[c.id] = r
+          G.nTrucks = G.nTrucks + 1
+        end
+        local bumper = c.gap + cgap
+        if c.tier == 'real' then
+          if bumper < r.minGapReal then r.minGapReal = bumper end
+          if not r.swapT then
+            r.swapT, r.swapGap, r.swapReach = t - G.t0, bumper, c.reachT
+            local e = c.vid and real.byVid[c.vid]
+            r.swapCfg = e and e.config or '?'
+            G.swaps = G.swaps + 1
+            if r.swapCfg ~= CFG then G.mismatch = G.mismatch + 1 end
+            -- this frame and the two before it (already in `recent`) count as post-swap
+            if t >= postUntil then for _, d in ipairs(recent) do addPost(d) end end
+            postUntil = t + 2
+          end
+        else
+          if bumper < r.minGapModel then r.minGapModel = bumper end
+          local inPath = c.lat and pm.lat and math.abs(c.lat - pm.lat) < ((c.width or 2.6) + (pm.width or 1.9)) / 2 + 0.5
+          if inPath and c.reachT and c.reachT <= 0 then G.reach0 = G.reach0 + 1; r.reach0 = (r.reach0 or 0) + 1 end
+          if inPath and bumper < LATE_GAP_M then
+            G.late = G.late + 1
+            if not r.late then
+              r.late = { t = t - G.t0, gap = bumper, reach = c.reachT, lat = c.lat - pm.lat }
+              G.nLateCars = G.nLateCars + 1
+            end
+          end
+        end
+      end
+      ::continue::
+    end
+  end
+  if not rawget(_G, '__hwtSemiPoolOrig') then rawset(_G, '__hwtSemiPoolOrig', fade.update) end
+  local orig = rawget(_G, '__hwtSemiPoolOrig')
+  fade.update = function(dt, ...)
+    local r = orig(dt, ...)
+    local ok, err = pcall(sample)
+    if not ok then G.errN = G.errN + 1; G.err = tostring(err) end
+    return r
+  end
+  return { installed = true, pool = poolInfo() }
+end
+
+-- summary
+local G = rawget(_G, '__hwtSemiPool')
+if not G then return { err = 'not installed' } end
+local list = {}
+for _, r in pairs(G.trucks) do list[#list + 1] = r end
+table.sort(list, function(a, b) return a.first < b.first end)
+local out = { frames = G.frames, dtMaxMs = math.floor(G.dtMax * 1000), over50 = G.over50, over100 = G.over100,
+  postSwap = { frames = G.postSwap.frames, over50 = G.postSwap.over50, over100 = G.postSwap.over100,
+    dtMaxMs = math.floor(G.postSwap.dtMax * 1000) },
+  trucksSeen = G.nTrucks, swaps = G.swaps, mismatch = G.mismatch, lateFrames = G.late, lateCars = G.nLateCars,
+  reach0Frames = G.reach0, staleSkips = G.stale, bindMs = G.bindMs, errN = G.errN, err = G.err, pool = poolInfo(),
+  misses = (S.T and S.T.stats and S.T.stats.misses or 0) - G.misses0, trucks = {} }
+for i = 1, math.min(40, #list) do
+  local r = list[i]
+  out.trucks[i] = { id = r.id, first = r.first, minGapModel = r.minGapModel < math.huge and r.minGapModel or nil,
+    minGapReal = r.minGapReal < math.huge and r.minGapReal or nil, swapT = r.swapT, swapGap = r.swapGap,
+    swapReach = r.swapReach, swapCfg = r.swapCfg, late = r.late, reach0 = r.reach0 }
+end
+-- verdict: valid only with enough semi swaps to judge; pass = no late semi, no mismatch, no probe errors
+out.valid = G.errN == 0 and G.frames > 0 and G.swaps >= 3
+out.pass = out.valid and G.nLateCars == 0 and G.mismatch == 0
+out.framePass = G.postSwap.over100 == 0
+return out

@@ -141,3 +141,22 @@ Run each for `hwt_light` + `hwt_light53` coupled, and for `hwt_articulated`. Com
 - Tilt locks and slider-latch controllers are left out (the stock default state is unlocked too). The trailer is held by the kingpin coupler alone.
 - The cab has no interior; the windows show an empty cab.
 - Population 500 on all three configs: traffic may pick them once the mod is active. The tractor and articulated unit are Type `Truck`, not `PropTraffic`; change the info files once they pass the tests.
+
+## Moving it into the mod (prepared, not done)
+
+`python tools/semi_proto/promote_to_mod.py` (dry run) / `--apply` copies `hwt_articulated` (jbeam, pc, info with
+Population 0), our `hwt_underride.dae` and `semiassets.lua` into `mod/`. Run it only after in-game run L1
+(`semi-proto-assets`) shows the runtime-copied meshes load; `--dv` adds `hwt_articulated_dv`, which also needs
+`semiassets.install` wired into the mod before the pool spawns (not written yet). After `--apply`: add
+`hwTraffic/semiassets` to `tools/harness/pick.py`, run `python tools/check.py`, build with `make_zip.py --prs 135`.
+
+## In the pool (`semi-pool` suite)
+
+`python tools/harness/run.py --suite semi-pool --asked --baseline none` after `install_test.py` (the config comes
+from `hwt_semi_proto.zip` until the move): I-405 midday, `config.t.semis` on in memory only, the pool resized to
+take the two `hwt_articulated`, 5 min of autopilot. `tools/harness/semipool_probe.lua` (tests in
+`tests/lua/test_semipool_probe.lua`) judges: both semis in the pool, every model semi in the player's path swapped
+in before 10 m bumper gap, no swap with a non-semi on either side, at least 3 semi swaps (else INCONCLUSIVE);
+contact_probe.lua: the player never touches a model. Frame time is reported (post-swap frames over 100 ms).
+`make_zip.py --prs 135` only labels a zip (`buildinfo.lua`); the harness installs `mod/` unpacked from the
+commit, so the run needs no zip.

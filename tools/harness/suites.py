@@ -629,8 +629,11 @@ _MACRO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'macro_pr
 _WHEELS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_probe.lua'), encoding='utf-8').read()
 
 
-def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105, shoulder=None, after_load=()):
-    if QUICK:
+def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105, shoulder=None, after_load=(), around_audit=None,
+                keep_minutes=False):
+    # around_audit: (steps before, steps after) each audit + screenshot (semi-pool pauses its frame-time sampling)
+    pre, post = around_audit or ((), ())
+    if QUICK and not keep_minutes:
         minutes, audit_every_s = min(minutes, 3), 60
     # Owner, watching drive 4 (2026-12-03): the parked test car held traffic up before it drove, then met little of
     # it, and pulled out into a car. So the traffic is loaded afresh right before (no queue left behind the car), and
@@ -641,9 +644,10 @@ def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105, shoulder=None, afte
              {'do': 'perf', 'on': True}, {'mark': 'drive'},
              {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh, 'launch': not shoulder, 'shoulder': shoulder}]
     for k in range(max(1, int(minutes * 60 // audit_every_s))):
-        steps += [{'sleep': audit_every_s}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_d{k}'},
+        steps += [{'sleep': audit_every_s}] + list(pre) + [
+                  {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_d{k}'},
                   {'do': 'lua', 'code': _MACRO, 'timeout': 30, 'save': f'macro_d{k}'},
-                  {'do': 'screenshot', 'name': f'drive_{k}'}]
+                  {'do': 'screenshot', 'name': f'drive_{k}'}] + list(post)
     return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}]
 
 
@@ -2079,3 +2083,48 @@ SUITES['semi-proto-render'] = {'no_mod': True, 'steps': SEMI_PROTO_START
     + _render_phase('none', 'empty_noshadow_b', {'shadows': False}, spawn=False)
     + _render_phase('none', 'empty_near_b', spawn=False, cam='static_near')
     + [_sbp('pause', on=False), _sb('clearAll'), _sbp('uiShow')]}
+
+
+# ------------------------------------------------------------------ the light semi in hwTraffic's pool (PR 135)
+# Coordinator 2026-12-07: with config.t.semis on (in memory, this run only; config.lua keeps false), the pool's truck
+# kind is us_semi config hwt_articulated (n 2). Needs tools/semi_proto/install_test.py first (hwt_semi_proto.zip in
+# the TEST mods: the config is not in mod/ yet). BeamNG.Earth, I-405 midday (free flow, the most passing), about 5 min
+# of driving. Questions: do the semis spawn in the pool, do model semis swap in before the player reaches them, does
+# the player ever touch a model car, frame time. tools/harness/semipool_probe.lua; contact_probe.lua for touches.
+_SEMIPOOL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'semipool_probe.lua'), encoding='utf-8').read()
+_SEMIPOOL_RESIZE = ("local f = package.loaded['hwTraffic/fleet']; local c = package.loaded['hwTraffic/config']; "
+                    "if not (f and c) then error('mod not loaded') end; if not c.t.semis then error('t.semis not on') end; "
+                    "f.resize(); return { state = f.state, queue = #(f.queue or {}) }")
+_SEMIPOOL_READY = ("local f = package.loaded['hwTraffic/fleet']; "
+                   "return { done = f ~= nil and f.state == 'ready' and #(f.queue or {}) == 0, state = f and f.state }")
+_SEMIPOOL_GATE = """
+local G = rawget(_G, '__hwtSemiPool')
+if not G then error('semi pool: probe not installed') end
+if G.errN > 0 then error('semi pool: probe errors: ' .. tostring(G.err)) end
+if G.mismatch > 0 then error('semi pool: ' .. G.mismatch .. ' semi swap(s) with a non-semi on one side') end
+if G.nLateCars > 0 then error('semi pool: ' .. G.nLateCars .. ' model semi(s) still a model in the player path under 10 m bumper gap') end
+if G.swaps < 3 then error('INCONCLUSIVE: semi pool: only ' .. G.swaps .. ' semi swap(s), too few to judge') end
+return { swaps = G.swaps, trucks = G.nTrucks }
+"""
+_SEMIPOOL_PAUSE = "local G = rawget(_G, '__hwtSemiPool'); if G then G.pause = %s end; return G ~= nil"
+SUITES['semi-pool'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5))
+    + [{'do': 'config', 'preset': _PLAYER['preset'], 't': dict(_PLAYER['t'], semis=True)},
+       {'do': 'lua', 'code': _SEMIPOOL_RESIZE, 'timeout': 10, 'save': 'semipool_resize'},
+       {'poll': _SEMIPOOL_READY, 'every': 1, 'max_s': 120, 'save': 'semipool_ready'},
+       {'do': 'lua', 'code': _SEMIPOOL % 'pool', 'timeout': 10, 'save': 'semipool_pool'}]
+    + _WARM
+    # one audit + screenshot at the end only (each is a frame spike), with the frame-time sampling paused round it
+    + drive_steps(minutes=5, audit_every_s=300, keep_minutes=True, after_load=[
+        {'do': 'lua', 'code': _CONTACT % 'install', 'timeout': 30, 'save': 'semipool_contact_install'},
+        {'do': 'lua', 'code': _SEMIPOOL % 'install', 'timeout': 10, 'save': 'semipool_install'}],
+        around_audit=([{'do': 'lua', 'code': _SEMIPOOL_PAUSE % 'true', 'timeout': 10}],
+                      [{'do': 'lua', 'code': _SEMIPOOL_PAUSE % 'false', 'timeout': 10}]))
+    + [{'do': 'lua', 'code': _SEMIPOOL % 'summary', 'timeout': 10, 'save': 'semipool_summary'},
+       {'do': 'lua', 'code': _CONTACT % 'summary', 'timeout': 10, 'save': 'semipool_contact'},
+       {'do': 'lua', 'code': _SEMIPOOL % 'pool', 'timeout': 10, 'save': 'semipool_pool_end'},
+       {'do': 'lua', 'code': _CONTACT_GATE.replace('release smoke', 'semi pool'), 'timeout': 10,
+        'save': 'semipool_contact_gate'},
+       {'do': 'lua', 'code': _SEMIPOOL_GATE, 'timeout': 10, 'save': 'semipool_gate'}],
+}
