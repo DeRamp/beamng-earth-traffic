@@ -65,6 +65,7 @@ end
 
 local function reset()
   config.t.poolCars, config.t.poolRegion, config.t.poolGroup = 'game', 'any', ''
+  config.t.poolGroupMix, config.t.poolPicks = '', ''
   poolsource.here = { t = -1e9 }
 end
 
@@ -218,16 +219,64 @@ function S.agent_pack_kinds_and_regions()
   reset()
 end
 
-function S.round_robin_by_model()
+local function counts(list, n)
+  local c = {}
+  for k = 1, n do
+    local car = poolsource.draw(list, k)
+    c[car.config] = (c[car.config] or 0) + 1
+  end
+  return c
+end
+
+function S.each_car_family_shows_up_equally()
   local cars = {}
-  for _, c in ipairs({ { 'A', 'a1' }, { 'A', 'a2' }, { 'A', 'a3' }, { 'B', 'b1' } }) do
+  for _, c in ipairs({ { 'A', 'a_1' }, { 'A', 'a_2' }, { 'A', 'a_3' }, { 'B', 'b_1' } }) do
     cars[#cars + 1] = { model = c[1], config = c[2], kind = 1, region = 'EU' }
   end
   reset()
   local l = poolsource.candidates({ { name = 'g', cars = cars } }, 1, 'EU')
-  local s = {}
-  for _, c in ipairs(l) do s[#s + 1] = c.config end
-  T.eq(table.concat(s, ','), 'a1,b1,a2,a3', 'each model once before repeats')
+  T.eq(#l, 4, 'four configs')
+  local c = counts(l, 12)
+  T.eq(c.b_1, 6, 'car B (one trim) as common as car A (three trims together)')
+  T.eq((c.a_1 or 0) + (c.a_2 or 0) + (c.a_3 or 0), 6, 'car A: 6 of 12')
+  T.eq(c.a_1, 2, 'each A trim twice')
+  local first = {}
+  for k = 1, 2 do first[#first + 1] = poolsource.draw(l, k).model end
+  T.eq(table.concat(first, ','), 'B,A', 'a car just drawn waits its turn')
+end
+
+function S.weights_parse_format_and_set()
+  T.eq(poolsource.formatWeights(poolsource.parseWeights('b=0.1;a=0;c=1;bad;=3')), 'a=0;b=0.1', 'Common dropped, sorted')
+  T.eq(poolsource.setWeight('a=0', 'z/x', 0.5), 'a=0;z/x=0.5', 'add one')
+  T.eq(poolsource.setWeight('a=0;z/x=0.5', 'a', 1), 'z/x=0.5', 'back to Common removes it')
+  T.eq(poolsource.parseWeights('a=7').a, 1, 'clamped')
+  T.eq(poolsource.family('agent_traffic_jp2', 'am5crown220_rs'), 'agent_traffic_jp2/am5crown220', 'family')
+end
+
+function S.player_picks_and_group_weights()
+  local g1 = { name = 'EU', cars = { { model = 'M', config = 'golf_a', kind = 1, region = 'EU' },
+    { model = 'M', config = 'polo_a', kind = 1, region = 'EU' } } }
+  local g2 = { name = 'JP', cars = { { model = 'N', config = 'crown_a', kind = 1, region = 'EU' } } }
+  reset()
+  config.t.poolPicks = 'M/golf=0'
+  local l = poolsource.candidates({ g1, g2 }, 1, 'EU')
+  local keys = {}
+  for _, e in ipairs(l) do keys[#keys + 1] = e.car.config end
+  T.eq(table.concat(keys, ','), 'polo_a,crown_a', 'Off removes the car')
+  config.t.poolPicks = 'M/golf=0.1'
+  local c = counts(poolsource.candidates({ g1, g2 }, 1, 'EU'), 210)
+  T.eq(c.golf_a, 10, 'Rare: 1 in 10 of Common')
+  T.eq(c.polo_a, 100, 'Common')
+  config.t.poolPicks = ''
+  config.t.poolGroupMix = 'JP=0.5'
+  c = counts(poolsource.candidates({ g1, g2 }, 1, 'EU'), 50)
+  T.eq(c.crown_a, 10, 'Medium group: half as often')
+  config.t.poolGroupMix = 'JP=0;EU=0'
+  T.eq(#poolsource.candidates({ g1, g2 }, 1, 'EU'), 0, 'every list Off: no pack cars (game cars stand in)')
+  config.t.poolGroupMix = ''
+  config.t.poolGroup = 'JP'
+  T.eq(#poolsource.candidates({ g1, g2 }, 1, 'EU'), 1, 'old single-group setting still works')
+  reset()
 end
 
 function S.region_must_hold_before_the_pool_changes()

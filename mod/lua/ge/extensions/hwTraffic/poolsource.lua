@@ -159,6 +159,7 @@ local function infoOf(model, cfg)
   return {
     style = c['Body Style'] or base['Body Style'], type = base.Type, configType = c['Config Type'] or c.Type,
     text = tostring(c.Configuration or '') .. ' ' .. tostring(c.Description or ''),
+    name = c.Configuration or base.Name,
     extra = { large = c.isLarge and true or nil, japanType = c.japanType },
     country = c.Country or base.Country, region = c.Region or base.Region,
     population = tonumber(c.Population or base.Population),
@@ -221,7 +222,8 @@ function M.scan()
           if kind then
             local set, first = carRegions(gr.region, info)
             gr.cars[#gr.cars + 1] = { model = model, config = cfg, paint = e.paintName, kind = kind,
-              region = first, regions = set, population = info.population }
+              region = first, regions = set, population = info.population, fam = M.family(model, cfg),
+              name = info.name }
           elseif info then
             why[key] = 'no pool kind for body style ' .. tostring(info.style) .. ' / type ' .. tostring(info.type)
           end
@@ -249,7 +251,7 @@ function M.installed() return #M.list() > 0 end
 function M.names()
   local out = {}
   for _, g in ipairs(M.list()) do
-    out[#out + 1] = { name = g.name, region = g.region, cars = #g.cars }
+    out[#out + 1] = { name = g.name, region = g.region, cars = #g.cars, w = groupWeights(M.list())[g.name] or 1 }
   end
   return out
 end
@@ -299,46 +301,140 @@ function M.gameServes(regionSet, r)
 end
 
 -- ------------------------------------------------------------------ choosing pack cars (pure)
--- The pack cars for kind i in region r (nil = any), round-robin by car so a kind with several cars shows them all
--- before any repeats: { car, ... } (may be empty). A car is its model, or for a pack that keeps many cars in one model
--- (Agent's: 234 configs in 3 models) the config name's first part ('am5crown220_rs' -> am5crown220): in Japan the
--- pool drew 3 Jimnys, 3 CX-30s and 3 Corollas when it went by model (Station68 run F, 2026-12-07).
-function M.candidates(groups, i, r)
-  local byModel, models = {}, {}
+-- ------------------------------------------------------------------ the player's picks (2026-12-07)
+-- Aidan: "look at traffic pack UI and let users select what cars they want similar to how it works". Agent's tool
+-- (Station68 read of agentTrafficTool.lua) has no per-car list: a base group plus extra groups at Rare (10 %) /
+-- Medium (50 %) / Common (100 %), and each draw makes a config less likely so the mix spreads. Ours keeps that
+-- (a weight per group, same three steps plus Off) and adds what it lacks: a weight per car (Off / Rare / Medium /
+-- Common), shown with the game's own preview picture of the car from the player's install.
+--   config.t.poolGroupMix  'group name=w;...'   only groups not at Common are listed
+--   config.t.poolPicks     'model/family=w;...' only cars not at Common are listed
+-- A "car" is a family: the model, or for a pack with many cars in one model the config name's first part
+-- ('am5crown220_rs' -> am5crown220): its trims share the car's weight.
+M.STEPS = { off = 0, rare = 0.1, medium = 0.5, common = 1 }
+function M.family(model, cfg)
+  return tostring(model) .. '/' .. (tostring(cfg):match('^([^_]+)_') or '')
+end
+function M.parseWeights(str)
+  local out = {}
+  for item in tostring(str or ''):gmatch('[^;]+') do
+    local k, w = item:match('^(.-)=([%d%.]+)$')
+    if k and k ~= '' then out[k] = math.max(0, math.min(1, tonumber(w) or 1)) end
+  end
+  return out
+end
+function M.formatWeights(t)
+  local keys = {}
+  for k, w in pairs(t) do if w ~= 1 then keys[#keys + 1] = k end end
+  table.sort(keys)
+  local parts = {}
+  for _, k in ipairs(keys) do parts[#parts + 1] = k .. '=' .. tostring(t[k]) end
+  return table.concat(parts, ';')
+end
+-- one entry changed ('key=w'), the rest kept: the card sends single changes
+function M.setWeight(str, key, w)
+  local t = M.parseWeights(str)
+  t[key] = math.max(0, math.min(1, tonumber(w) or 1))
+  return M.formatWeights(t)
+end
+
+-- a group's weight: poolGroupMix, or the older single-group choice (poolGroup: that group only)
+local function groupWeights(groups)
+  local gw = M.parseWeights(config.t.poolGroupMix)
   local want = config.t.poolGroup
   if want and want ~= '' then
     local found = false
     for _, g in ipairs(groups or {}) do if g.name == want then found = true; break end end
-    if not found then want = nil end     -- the chosen pack is gone: every group found
+    if found then
+      for _, g in ipairs(groups or {}) do gw[g.name] = (g.name == want) and 1 or 0 end
+    end
   end
+  return gw
+end
+
+-- The pack cars for kind i in region r (nil = any) with their weights: { { car, w }, ... } sorted by key (may be
+-- empty). w = the group's weight x the car's weight / the number of its trims here, so a car with 8 trims is as
+-- common as a car with one; a car in two groups takes the larger group weight.
+function M.candidates(groups, i, r)
+  local gw = groupWeights(groups)
+  local pw = M.parseWeights(config.t.poolPicks)
+  local by, famN = {}, {}
   for _, g in ipairs(groups or {}) do
-    if want == nil or want == '' or g.name == want then
-      for _, c in ipairs(g.cars) do
-        if c.kind == i and (r == nil or c.region == r or (c.regions and c.regions[r])) then
-          local key = c.model .. '/' .. tostring(c.config)
-          local fam = c.model .. '/' .. (tostring(c.config):match('^([^_]+)_') or '')
-          if not byModel[fam] then byModel[fam] = {}; models[#models + 1] = fam end
-          local l = byModel[fam]
-          local dup = false
-          for _, x in ipairs(l) do if x.model .. '/' .. tostring(x.config) == key then dup = true; break end end
-          if not dup then l[#l + 1] = c end
+    local gwt = gw[g.name] or 1
+    for _, c in ipairs(g.cars) do
+      if c.kind == i and (r == nil or c.region == r or (c.regions and c.regions[r])) then
+        local key = c.model .. '/' .. tostring(c.config)
+        local e = by[key]
+        if not e then
+          e = { car = c, g = 0 }
+          by[key] = e
+          local fam = c.fam or M.family(c.model, c.config)
+          famN[fam] = (famN[fam] or 0) + 1
         end
+        if gwt > e.g then e.g = gwt end
       end
     end
   end
-  table.sort(models)
-  for _, m in ipairs(models) do table.sort(byModel[m], function(a, b) return tostring(a.config) < tostring(b.config) end) end
-  local out, round = {}, 1
-  while true do
-    local any = false
-    for _, m in ipairs(models) do
-      local c = byModel[m][round]
-      if c then out[#out + 1] = c; any = true end
-    end
-    if not any then break end
-    round = round + 1
+  local out = {}
+  for key, e in pairs(by) do
+    local fam = e.car.fam or M.family(e.car.model, e.car.config)
+    local w = e.g * (pw[fam] or 1) / famN[fam]
+    if w > 0 then out[#out + 1] = { car = e.car, w = w, key = key } end
   end
+  table.sort(out, function(a, b) return a.key < b.key end)
   return out
+end
+
+-- the k-th draw from weighted candidates: smooth weighted round robin (each car comes up in proportion to its weight,
+-- and a car just drawn waits its turn: the "less likely each time" of Agent's tool, without randomness, so a pool
+-- of the same settings is the same pool)
+function M.draw(list, k)
+  if #list == 0 then return nil end
+  local total, cur = 0, {}
+  for j, e in ipairs(list) do total = total + e.w; cur[j] = 0 end
+  local pick
+  for _ = 1, math.max(1, k or 1) do
+    pick = nil
+    for j, e in ipairs(list) do
+      cur[j] = cur[j] + e.w
+      if not pick or cur[j] > cur[pick] + 1e-9 then pick = j end
+    end
+    cur[pick] = cur[pick] - total
+  end
+  return list[pick].car
+end
+
+-- The pack's cars for the card's "Choose cars" list: one row per car (family) with its name, type, regions, preview
+-- picture (the game's own <config>.jpg next to the config, from the player's install) and the player's weight.
+function M.carList()
+  local pw = M.parseWeights(config.t.poolPicks)
+  local rows, byFam = {}, {}
+  for _, g in ipairs(M.list()) do
+    for _, c in ipairs(g.cars) do
+      local fam = c.fam or M.family(c.model, c.config)
+      local row = byFam[fam]
+      if not row then
+        row = { key = fam, name = c.name or c.config, kind = config.POOL[c.kind] and config.POOL[c.kind].variant,
+          preview = '/vehicles/' .. c.model .. '/' .. tostring(c.config) .. '.jpg', w = pw[fam] or 1, trims = 0,
+          regions = {} }
+        byFam[fam] = row
+        rows[#rows + 1] = row
+      end
+      row.trims = row.trims + 1
+      for rg in pairs(c.regions or {}) do row.regions[rg] = true end
+    end
+  end
+  for _, row in ipairs(rows) do
+    local l = {}
+    for rg in pairs(row.regions) do l[#l + 1] = rg end
+    table.sort(l)
+    row.regions = table.concat(l, ' ')
+  end
+  table.sort(rows, function(a, b)
+    if a.kind ~= b.kind then return tostring(a.kind) < tostring(b.kind) end
+    return tostring(a.name) < tostring(b.name)
+  end)
+  return rows
 end
 
 -- The k-th pack car of kind i for region r, with the fallbacks above. Returns car, how ('region' | 'fallback' |
@@ -349,7 +445,7 @@ function M.pick(groups, i, k, r)
   if r then tries[#tries + 1] = { nil, 'anyRegion' } end
   for _, t in ipairs(tries) do
     local l = M.candidates(groups, i, t[1])
-    if #l > 0 then return l[(math.max(1, k or 1) - 1) % #l + 1], t[2] end
+    if #l > 0 then return M.draw(l, k), t[2] end
   end
   return nil
 end

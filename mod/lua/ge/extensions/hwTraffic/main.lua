@@ -1648,6 +1648,8 @@ local UI_SETTINGS = {
   poolRegion = { 't', 'poolRegion', 'choice', { any = true, auto = true, NA = true, EU = true, JP = true, OC = true,
     KR = true, CN = true, LA = true, ME = true, RU = true, IN = true, SEA = true, AF = true } },
   poolGroup = { 't', 'poolGroup', 'text', 120 },
+  poolGroupMix = { 't', 'poolGroupMix', 'text', 4000 },
+  poolPicks = { 't', 'poolPicks', 'text', 16000 },
   poolMixCars = { 'v', 'poolMixCars', 'num', 0, 3 },
   poolMixSuvs = { 'v', 'poolMixSuvs', 'num', 0, 3 },
   poolMixPickups = { 'v', 'poolMixPickups', 'num', 0, 3 },
@@ -1741,7 +1743,8 @@ function M.poolSourceState()
   local fallback = 0     -- pool cars with no local version: from another region (the card says so)
   for _, it in ipairs(fleet.items) do if it.fallback then fallback = fallback + 1 end end
   return { groups = ok and groups or {}, here = poolsource.here.region, hereIso = poolsource.here.iso,
-    active = poolsource.activeRegion(), fromPack = fromPack, fallback = fallback }
+    active = poolsource.activeRegion(), fromPack = fromPack, fallback = fallback,
+    cars = (ok and #groups > 0) and poolsource.carList() or {} }
 end
 
 -- The Traffic card's "Bug reports and stats" part.
@@ -1759,6 +1762,25 @@ function M.uiSet(key, value)
   if key == 'enabled' then M.setEnabled(value and true or false); return M.uiState() end
   if key == 'preset' then config.applyPreset(tostring(value)); M.saveConfig(true); return M.uiState() end
   if key == 'respawnPool' then M.respawnPool(); return M.uiState() end
+  if key == 'resetPoolMix' then M.resetPoolMix(); return M.uiState() end
+  -- one car's or one pack group's weight ('key=w'), merged into the saved list; 'resetPoolPicks' clears both
+  if key == 'poolPick' or key == 'poolGroupWeight' then
+    local k, w = tostring(value or ''):match('^(.-)=([%d%.]+)$')
+    if k and k ~= '' then
+      local field = key == 'poolPick' and 'poolPicks' or 'poolGroupMix'
+      config.t[field] = poolsource.setWeight(config.t[field], k, w)
+      if key == 'poolGroupWeight' then config.t.poolGroup = '' end
+      M.saveConfig(true)
+      fleet.retarget(key)
+    end
+    return M.uiState()
+  end
+  if key == 'resetPoolPicks' then
+    config.t.poolPicks, config.t.poolGroupMix, config.t.poolGroup = '', '', ''
+    M.saveConfig(true)
+    fleet.retarget(key)
+    return M.uiState()
+  end
   if key == 'resetDefaults' then M.resetDefaults(); return M.uiState() end
   if key == 'stats' then stats.setConsent(value and true or false); return M.uiState() end
   if key == 'installHelper' then helperinstall.start(helper); return M.uiState() end
@@ -1781,7 +1803,9 @@ function M.uiSet(key, value)
   if d.preset then config.preset = 'Custom' end      -- a preset value changed by hand
   M.saveConfig(true)
   if key == 'poolSize' or key:sub(1, 7) == 'poolMix' then fleet.resize() end    -- grow or shrink the pool now
-  if key == 'poolCars' or key == 'poolRegion' or key == 'poolGroup' then fleet.retarget(key) end   -- other cars now
+  if key == 'poolCars' or key == 'poolRegion' or key == 'poolGroup' or key == 'poolGroupMix' or key == 'poolPicks' then
+    fleet.retarget(key)
+  end   -- other cars now
   if key == 'realDrive' then real.driveModeChanged() end   -- cars already driving switch now
   return M.uiState()
 end
@@ -1799,6 +1823,15 @@ function M.resetDefaults()
   if config.v.poolSize ~= pool then fleet.resize() end
   msg('settings reset to defaults')
   return true
+end
+
+-- "Reset types to normal" (Aidan 2026-12-07): the car / SUV / pickup / van mix back to the defaults, saved, and the
+-- pool resized to it
+function M.resetPoolMix()
+  local D = M.DEFAULTS and M.DEFAULTS.v or {}
+  for _, k in ipairs({ 'poolMixCars', 'poolMixSuvs', 'poolMixPickups', 'poolMixVans' }) do config.v[k] = D[k] or 1 end
+  M.saveConfig(true)
+  fleet.resize()
 end
 
 -- delete our pool and spawn it again (after a pool size change)

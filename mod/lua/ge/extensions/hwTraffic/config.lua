@@ -401,6 +401,8 @@ M.t = {
   poolCars = 'auto',
   poolRegion = 'auto',
   poolGroup = '',
+  poolGroupMix = '',             -- 'group=w;...': a pack group's weight, Off 0 / Rare 0.1 / Medium 0.5 (Common 1 not listed)
+  poolPicks = '',                -- 'model/family=w;...': a pack car's weight, same steps (the card's "Choose cars")
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
                                   -- the first time mid-drive); false: behind the loading screen or at a calm moment
