@@ -161,4 +161,20 @@ function S.frame_times_counted()
   restore()
 end
 
+-- tiers stamps reachAt with main's frame clock, which differs from world.now() at fade time (run 20261207_142500
+-- skipped every truck): the newest reachAt on the carriageway is this frame's
+function S.fresh_by_newest_reach_stamp_not_world_now()
+  local st = stubs()
+  run('install')
+  local a = truck('a', 80, 0, 6)
+  a.reachAt = 3.25                -- world.now() says 7
+  local old = truck('o', 80, 0, 6)
+  old.reachAt = 3.0
+  st.cars[1], st.cars[2] = a, old
+  st.fade.update(0.016)
+  local o = run('summary')
+  assert(o.trucksSeen == 1 and o.staleSkips == 1, 'seen ' .. o.trucksSeen .. ' stale ' .. o.staleSkips)
+  restore()
+end
+
 return S

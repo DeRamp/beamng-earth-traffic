@@ -5,7 +5,7 @@
 --            plans for the pool size (2 at 24, 3 at Medium) spawned without an error and are in the pool.
 --   install  wraps fade.update (the end of the mod's frame; wrap AFTER contact_probe's install so both run). Every frame,
 --            every model car with c.truck on the player's carriageway whose c.gap / c.reachT tiers.update refreshed
---            this frame (c.reachAt == now; pinned model cars keep stale values and are skipped):
+--            this frame (c.reachAt == the newest reachAt there; pinned model cars keep stale values and are skipped):
 --              bumper gap    c.gap + config.v.contactGap_m (c.gap already has the 12 m contact gap taken off)
 --              minGapModel   the smallest bumper gap (m) while it was still a model (not tier 'real')
 --              swap          the first frame it became 'real': bumper gap, reachT, the pool entry's config
@@ -123,7 +123,10 @@ if MODE == 'install' then
     local ms = S.W.mic[S.playerCw]
     local pm = S.T and S.T.pm
     if not (ms and pm) then return end
-    local now = world and world.now and world.now()
+    -- this frame's tiers time: the newest c.reachAt on the carriageway (tiers.update stamps the cars it refreshed with
+    -- main's frame clock, not world.now() at fade time: run 20261207_142500 skipped every truck as stale)
+    local now
+    for _, c in ipairs(ms.cars) do if c.reachAt and (not now or c.reachAt > now) then now = c.reachAt end end
     local cgap = config.v.contactGap_m or 0
     for _, c in ipairs(ms.cars) do
       if c.removed then goto continue end

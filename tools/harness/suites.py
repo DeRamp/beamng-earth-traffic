@@ -2129,7 +2129,11 @@ SUITES['semi-pool'] = {
        {'do': 'lua', 'code': _SEMIPOOL % 'pool', 'timeout': 10, 'save': 'semipool_pool'}]
     + _WARM
     # one audit + screenshot at the end only (each is a frame spike), with the frame-time sampling paused round it
+    # truckShare 0.2 on every carriageway (one new car in five a semi; the pool has 3): run 20261207_142500 met 1 semi
+    # in 5 min at the data's own share, too few to judge
     + drive_steps(minutes=5, audit_every_s=300, keep_minutes=True, after_load=[
+        {'do': 'lua', 'code': _SEMI_SHARE.replace('truckShare = 0.5', 'truckShare = 0.2'), 'timeout': 10,
+         'save': 'semipool_share'},
         {'do': 'lua', 'code': _CONTACT % 'install', 'timeout': 30, 'save': 'semipool_contact_install'},
         {'do': 'lua', 'code': _SEMIPOOL % 'install', 'timeout': 10, 'save': 'semipool_install'}],
         around_audit=([{'do': 'lua', 'code': _SEMIPOOL_PAUSE % 'true', 'timeout': 10}],
