@@ -273,7 +273,9 @@ function M.observe(now, lat, lon)
   local h = M.here
   if r == h.region then h.pending, h.since = nil, nil; return false end
   if h.region == nil then
-    h.iso, h.region = iso, r
+    -- the first region too must be read twice in a row (a level start can report a stale position once)
+    if h.pending ~= r then h.pending, h.since = r, now; return false end
+    h.iso, h.region, h.pending, h.since = iso, r, nil, nil
     diag.log('I', 'pool', 'player region: %s (%s)', r, tostring(iso))
     return config.t.poolRegion == 'auto'
   end
@@ -297,8 +299,10 @@ function M.gameServes(regionSet, r)
 end
 
 -- ------------------------------------------------------------------ choosing pack cars (pure)
--- The pack cars for kind i in region r (nil = any), round-robin by model so a kind with several models shows them
--- all before any repeats: { car, ... } (may be empty).
+-- The pack cars for kind i in region r (nil = any), round-robin by car so a kind with several cars shows them all
+-- before any repeats: { car, ... } (may be empty). A car is its model, or for a pack that keeps many cars in one model
+-- (Agent's: 234 configs in 3 models) the config name's first part ('am5crown220_rs' -> am5crown220): in Japan the
+-- pool drew 3 Jimnys, 3 CX-30s and 3 Corollas when it went by model (Station68 run F, 2026-12-07).
 function M.candidates(groups, i, r)
   local byModel, models = {}, {}
   local want = config.t.poolGroup
@@ -312,8 +316,9 @@ function M.candidates(groups, i, r)
       for _, c in ipairs(g.cars) do
         if c.kind == i and (r == nil or c.region == r or (c.regions and c.regions[r])) then
           local key = c.model .. '/' .. tostring(c.config)
-          if not byModel[c.model] then byModel[c.model] = {}; models[#models + 1] = c.model end
-          local l = byModel[c.model]
+          local fam = c.model .. '/' .. (tostring(c.config):match('^([^_]+)_') or '')
+          if not byModel[fam] then byModel[fam] = {}; models[#models + 1] = fam end
+          local l = byModel[fam]
           local dup = false
           for _, x in ipairs(l) do if x.model .. '/' .. tostring(x.config) == key then dup = true; break end end
           if not dup then l[#l + 1] = c end

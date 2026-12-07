@@ -1426,6 +1426,9 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   if t - (S.regionT or -1e9) >= 5 then
     S.regionT = t
     diag.run('poolregion', function()
+      -- only once Earth is ready and not moving its origin: at level start the pose read France for 36 s before the
+      -- player landed on I-405 (Station68 run 2026-12-07)
+      if not world.earthReady() or world.rebasing() then return end
       local p = world.pose()
       if poolsource.observe(t, p and p.lat, p and p.lon) and config.t.ownPool then fleet.retarget('region') end
     end)

@@ -226,9 +226,11 @@ end
 function S.region_must_hold_before_the_pool_changes()
   reset()
   config.t.poolRegion = 'auto'
-  T.eq(poolsource.observe(0, 47.6, -122.2), true, 'first region known: retarget')
+  T.eq(poolsource.observe(-5, 52.5, 13.4), false, 'a stale first reading (France at level start): wait')
+  T.eq(poolsource.observe(0, 47.6, -122.2), false, 'a different one: still wait')
+  T.eq(poolsource.observe(5, 47.6, -122.2), true, 'read twice: retarget')
   T.eq(poolsource.activeRegion(), 'NA', 'NA')
-  T.eq(poolsource.observe(5, 49.5, -123), false, 'still NA (Canada is NA too)')
+  T.eq(poolsource.observe(8, 49.5, -123), false, 'still NA (Canada is NA too)')
   T.eq(poolsource.observe(10, 52.5, 13.4), false, 'Europe seen once: wait')
   T.eq(poolsource.observe(20, 47.6, -122.2), false, 'back in NA: the pending change is dropped')
   T.eq(poolsource.observe(25, 52.5, 13.4), false, 'Europe again: wait')
