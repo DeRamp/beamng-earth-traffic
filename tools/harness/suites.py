@@ -2126,6 +2126,13 @@ end
 return { swaps = G.swaps, trucks = G.nTrucks }
 """
 _SEMIPOOL_PAUSE = "local G = rawget(_G, '__hwtSemiPool'); if G then G.pause = %s end; return G ~= nil"
+# every carriageway the mod builds from now on gets truckShare 0.2 from the start (micro.new wrapped, in memory): the
+# drive's corridor reload then fills its traffic at that share. Setting it after the load (run 20261207_143721)
+# only changed cars inserted at the window's far ends: 0 trucks met in 5 min.
+_SEMIPOOL_SHARE_NEW = ("local m = package.loaded['hwTraffic/micro']; if not m then error('mod not loaded') end; "
+                       "m.__hwtNewOrig = m.__hwtNewOrig or m.new; local o = m.__hwtNewOrig; "
+                       "m.new = function(...) local ms = o(...); if ms then ms.truckShare = 0.2 end; return ms end; "
+                       "return true")
 SUITES['semi-pool'] = {
     'earth': True,
     'steps': earth_start(**dict(I405_BUSY_US, hour=12.5))
@@ -2133,7 +2140,7 @@ SUITES['semi-pool'] = {
        {'do': 'lua', 'code': _SEMIPOOL_RESIZE, 'timeout': 10, 'save': 'semipool_resize'},
        {'poll': _SEMIPOOL_READY, 'every': 1, 'max_s': 120, 'save': 'semipool_ready'},
        {'do': 'lua', 'code': _SEMIPOOL % 'pool', 'timeout': 10, 'save': 'semipool_pool'}]
-    + _WARM
+    + _WARM + [{'do': 'lua', 'code': _SEMIPOOL_SHARE_NEW, 'timeout': 10, 'save': 'semipool_share_new'}]
     # one audit + screenshot at the end only (each is a frame spike), with the frame-time sampling paused round it
     # truckShare 0.2 on every carriageway (one new car in five a semi; the pool has 3): run 20261207_142500 met 1 semi
     # in 5 min at the data's own share, too few to judge
