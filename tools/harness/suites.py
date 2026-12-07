@@ -1922,18 +1922,19 @@ SUITES['semi-proto-crash'] = {'no_mod': True, 'steps': SEMI_PROTO_START + _proto
 # frame cost, N = 2 / 4 / 6 of stock pair, light pair, articulated, as semi-bench (same route, camera, phases)
 SUITES['semi-proto-bench'] = {'no_mod': True, 'steps': _proto_bench_steps()}
 # render A/B: the prototype with the hidden meshes dropped (lpair, art) against the same with every mesh (F) and with
-# the body shell only (B, a floor: how much render cost no mesh cut can remove)
-SUITES['semi-proto-bench-ab'] = {'no_mod': True, 'steps': _proto_bench_steps(('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB'))}
+# the body shell only (B, a floor: how much render cost no mesh cut can remove), and the box-body look test (artv)
+SUITES['semi-proto-bench-ab'] = {'no_mod': True, 'steps': _proto_bench_steps(('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB',
+                                                                                      'artv'))}
 
 
 # look: one parked light pair and one articulated unit, 3 views each from ~15 m at a car driver's eye height, UI hidden
 # (screenshots in <TEST user folder>/screenshots/hwt_semi/); the stock pair as the reference
-def _proto_shots():
-    steps = list(SEMI_PROTO_START)
-    for kind, ln in (('lpair', 21), ('art', 21), ('artv', 21), ('pair', 21)):
+def _proto_shots(kinds=('lpair', 'art', 'artv', 'pair'), views=('rear', 'front', 'side'), start=True):
+    steps = list(SEMI_PROTO_START) if start else []
+    for kind, ln in ((k, 21) for k in kinds):
         steps += [_sbp('staticSpawn', timeout=120, save=f'shot_spawn_{kind}', kind=kind, n=1),
                   _sb_poll('ready', max_s=40), _sbp('parkAll'), {'sleep': 5}]
-        for view in ('rear', 'front', 'side'):
+        for view in views:
             steps += [_sbp('shotCam', save=f'shotcam_{kind}_{view}', view=view, len=ln), {'sleep': 3},
                       _sbp('shot', save=f'shot_{kind}_{view}', name=f'{kind}_{view}'), {'sleep': 2}]
     return steps + [_sb('clearAll')]

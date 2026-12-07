@@ -885,10 +885,11 @@ function SB.shotCam(a)
     tgt = p - dir * 5 + up * 1.6
     fov = 60
   elseif a.view == 'side' then
+    -- 3/4 from the right-hand lanes (16 m abeam put the camera in the barrier, run 2026-12-07 04:19)
     local mid = (front + back) * 0.5
-    camPos = mid + right * 16 + up * 1.3
-    tgt = mid + up * 1.8
-    fov = 75
+    camPos = mid + right * 9 - dir * 14 + up * 1.3
+    tgt = mid + dir * 2 + up * 1.8
+    fov = 70
   else
     camPos = back - dir * 13 + right * 7 + up * 1.3
     tgt = back + dir * 6 + up * 1.8

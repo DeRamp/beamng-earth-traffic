@@ -123,7 +123,7 @@ def bench_table(recs):
             out.append(f"| 0 | {name} | {f(g(r, 'cols', 'ms', 'mean'), 2)} / {f(g(r, 'cols', 'ms', 'p95'), 2)} | "
                        f"{f(g(r, 'cols', 'phys', 'mean'), 2)} | {f(g(r, 'cols', 'sim', 'mean'), 3)} | - | - | - |")
     for n in (2, 4, 6):
-        for k in ('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB'):
+        for k in ('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB', 'artv'):
             r = ph.get(f'{k}_{n}')
             if not r:
                 continue
@@ -140,7 +140,7 @@ def bench_table(recs):
         out.append('')
         out.append('Marginal cost per rig (slope over N = 0/2/4/6, ms): frame / physics / render CPU / GPU / GE Lua')
         out.append('')
-        for k in ('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB'):
+        for k in ('pair', 'lpair', 'lpairF', 'lpairB', 'art', 'artF', 'artB', 'artv'):
             res = []
             for c in ('ms', 'phys', 'rend', 'gpu', 'lua'):
                 pts = [(0, sum(col(x, c) for x in e0) / len(e0))] if all(col(x, c) is not None for x in e0) else []
