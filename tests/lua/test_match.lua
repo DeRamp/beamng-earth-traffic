@@ -83,9 +83,22 @@ function S.paint_breaks_ties()
 end
 
 -- the swap itself: real.bind picks by look, the model car takes the real car's look, a semi lands with its trailer
+-- The tractor + dryvan pair as the pool's semi (the pool used it up to 0.13; the light one-vehicle semi replaced it,
+-- PR 135): these tests keep the trailer handling covered. Returns a function that restores the pool.
+local function legacySemi(config)
+  for i, k in ipairs(config.POOL) do
+    if k.variant == 'truck' then
+      config.POOL[i] = { variant = 'truck', n = 1, models = { 'us_semi' }, trailer = { 'dryvan' } }
+      return function() config.POOL[i] = k; config.t.semis = false end
+    end
+  end
+  return function() end
+end
+
 function S.bind_adopts_look_and_places_the_trailer()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
+  local restore = legacySemi(config)
   config.t.semis = true            -- these check the semi's own handling (semis are off by default since 0.9.3)
   local real = require('hwTraffic/real')
   local model = require('hwTraffic/model')
@@ -165,12 +178,14 @@ function S.bind_adopts_look_and_places_the_trailer()
   T.ok(semi.solo and math.abs(trailer.pos.x - 4000) > 100, 'trailer stays parked')
   real.unbind(c2)
   for _, e in ipairs(only) do e.state = 'parked' end
+  restore()
 end
 
 -- the pool size setting: counts per kind add up, one of each kind at least; resize spawns and deletes at once
 function S.pool_size_setting()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
+  local restore = legacySemi(config)
   config.t.semis = true            -- these check the semi's own handling (semis are off by default since 0.9.3)
   local real = require('hwTraffic/real')
   local fleet = require('hwTraffic/fleet')
@@ -196,6 +211,7 @@ function S.pool_size_setting()
   for _, v in pairs(E.vehicles) do if v.model and v.model ~= 'dryvan' then n = n + 1 end end
   T.eq(n, 12, 'spare vehicles deleted from the world')
   config.v.poolSize = 17
+  restore()
 end
 
 -- standby goes to the kinds that are about to be needed
@@ -209,7 +225,9 @@ function S.standby_follows_what_comes_next()
   E.player = E.newVehicle(vec3(0, 0, 0.5), vec3(0, 1, 0), 0)
   config.v.poolSpawnGap_s = 0
   for _ = 1, 40 do E.frame = E.frame + 1; fleet.update(E.frame) end
-  local wants = { car('truck', { id = 1, tier = 'puppet' }), car('van', { id = 2, tier = 'puppet' }) }
+  -- model semis take the pool semi's length once it is spawned (real.adopt sets cars.truckLen)
+  local tl = require('hwTraffic/cars').truckLen
+  local wants = { car('truck', { id = 1, tier = 'puppet', len = tl }), car('van', { id = 2, tier = 'puppet' }) }
   for _ = 1, 120 do
     E.frame = E.frame + 1
     for _, v in pairs(E.vehicles) do if v.resetAt and E.frame >= v.resetAt then v.resetAt = nil; real.onVehicleResetted(v.id) end end
@@ -218,6 +236,7 @@ function S.standby_follows_what_comes_next()
   local ready = {}
   for _, e in ipairs(real.pool) do if e.state == 'standby' then ready[#ready + 1] = e.variant.name end end
   table.sort(ready)
+  config.t.semis = false
   T.eq(table.concat(ready, ','), 'truck,van', 'the semi and the van are on standby')
 end
 

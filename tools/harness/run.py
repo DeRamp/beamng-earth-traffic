@@ -171,16 +171,26 @@ def mod_worktree(cfg, ref, log):
     return os.path.join(wt, 'mod'), sha
 
 
-def install(cfg, sha, log, mod_src=None, overlay=()):
+def install(cfg, sha, log, mod_src=None, overlay=(), no_mod=False):
     """Copies mod/ (or mod_src: another commit's, --mod-from) and mod_dev/ as unpacked mods into the TEST user folder
-    (never anywhere else). overlay: files of this working tree (paths under mod/) copied over it afterwards."""
+    (never anywhere else). overlay: files of this working tree (paths under mod/) copied over it afterwards.
+    no_mod (suite key 'no_mod', the vanilla-game benches): hwTraffic's files are copied without its modScript, so
+    hwTraffic_main never loads; the harness still finds the plain modules it requires (hwTraffic/diag)."""
     mods = find_mods_dir(cfg)
+    base_ignore = shutil.ignore_patterns('*.pyc', '__pycache__', '.*')
+
+    def no_script(d, names):
+        skip = set(base_ignore(d, names))
+        if os.path.normcase(d).endswith(os.path.normcase(os.path.join('scripts', 'hwTraffic'))):
+            skip.add('modScript.lua')
+        return skip
     for name, src in (('hwTraffic', mod_src or os.path.join(ROOT, 'mod')), ('hwTrafficDev', os.path.join(ROOT, 'mod_dev'))):
         dst = os.path.join(mods, 'unpacked', name)
         if os.path.isdir(dst):
             shutil.rmtree(dst)
-        shutil.copytree(src, dst, ignore=shutil.ignore_patterns('*.pyc', '__pycache__', '.*'))
-        log(f'installed {name} -> {dst}' + (f' (from {src})' if name == 'hwTraffic' and mod_src else ''))
+        shutil.copytree(src, dst, ignore=no_script if (no_mod and name == 'hwTraffic') else base_ignore)
+        log(f'installed {name} -> {dst}' + (f' (from {src})' if name == 'hwTraffic' and mod_src else '')
+            + (' WITHOUT its modScript (no_mod: hwTraffic_main does not load)' if no_mod and name == 'hwTraffic' else ''))
     for rel in overlay or ():
         rel = rel.replace('\\', '/')
         inner = rel[4:] if rel.startswith('mod/') else rel
@@ -443,7 +453,8 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
         if mod_from:
             mod_src, meta['mod_sha'] = mod_worktree(cfg, mod_from, log)
         if not skip_install:
-            install(cfg, meta['sha'], log, mod_src=mod_src, overlay=overlay)
+            install(cfg, meta['sha'], log, mod_src=mod_src, overlay=overlay, no_mod=bool(suite.get('no_mod')))
+        meta['no_mod'] = bool(suite.get('no_mod'))
         if not attach:
             meta['mod_enabled_forced'] = force_mod_enabled(cfg, log)
             if suite.get('fresh_privacy'):
@@ -497,12 +508,20 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
     return code, out_dir
 
 
+def game_of(name):
+    """What a launch is: the game (BeamNG.Earth or not) and whether hwTraffic is loaded (suite key 'no_mod')."""
+    return (bool(SUITES[name].get('earth')), bool(SUITES[name].get('no_mod')))
+
+
 def group_by_game(names):
-    """A batch in one launch per game: the suites of the game named first, then the other's, each in the order given
-    (a, earth1, b, earth2 ran 4 launches, about 1-1.5 min each; now 2)."""
-    first = bool(SUITES[names[0]].get('earth')) if names else False
-    return [n for n in names if bool(SUITES[n].get('earth')) == first] + \
-        [n for n in names if bool(SUITES[n].get('earth')) != first]
+    """A batch in one launch per game: the suites of the game named first, then the others', each in the order given
+    (a, earth1, b, earth2 ran 4 launches, about 1-1.5 min each; now 2). A no_mod suite needs a launch of its own kind
+    (hwTraffic not loaded)."""
+    order = []
+    for n in names:
+        if game_of(n) not in order:
+            order.append(game_of(n))
+    return [n for g in order for n in names if game_of(n) == g]
 
 
 def main(argv=None):
@@ -563,7 +582,7 @@ def main(argv=None):
         last = k == len(names) - 1
         # a batch: the first suite launches the game, the rest attach to it; only the last one closes it. If a suite
         # crashed the game, the next one launches it again.
-        same_game = k > 0 and bool(SUITES[name].get('earth')) == bool(SUITES[names[k - 1]].get('earth'))
+        same_game = k > 0 and game_of(name) == game_of(names[k - 1])
         if k > 0 and not same_game and not a.attach and game_running(cfg):
             kill_game(cfg, None, print)
         attach = a.attach or (same_game and game_running(cfg))

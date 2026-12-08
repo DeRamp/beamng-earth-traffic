@@ -54,6 +54,7 @@ FILE_AREAS = [
     (EXT + 'fleet.lua', ['swap']),
     (EXT + 'poolsource.lua', ['swap']),         # where pool cars come from: game configs or traffic packs, by region
     (EXT + 'regions.lua', ['swap']),            # player's country / region from Earth lat-lon (pool region)
+    (EXT + 'semiassets.lua', ['swap']),         # the light semi's dry van meshes, made on the player's PC (pool semi)
     (EXT + 'motion.lua', ['swap']),
     (EXT + 'earthcompat.lua', ['swap']),
     (EXT + 'contactguard.lua', ['swap', 'looks']),   # draw-side guard: hides a model the player is about to reach
@@ -81,6 +82,7 @@ FILE_AREAS = [
     # and takes the lod0 / lod1 / materials screenshots
     (EXT + 'capture.lua', ['looks', 'core']),
     ('mod/art/*', ['looks']),
+    ('mod/vehicles/*', ['swap', 'looks']),      # the light semi (hwt_articulated, pool truck kind)
     # where the road and its lanes are
     (EXT + 'corridor.lua', ['road', 'sim']),
     (EXT + 'ground.lua', ['road']),
@@ -187,6 +189,10 @@ AREA_SUITES = {
 }
 # never picked by a change, and left out of --release: setup-only suites to look round by hand
 MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trace, no pass/fail
+# semi-*: vanilla-game benches for the light semi plan (no_mod: they never load hwTraffic, so no mod change needs them)
+MANUAL |= {'semi-bench', 'semi-crash', 'semi-static', 'semi-spike'}
+MANUAL |= {'semi-proto-dyn', 'semi-proto-crash', 'semi-proto-bench', 'semi-proto-shots', 'semi-proto-brake', 'semi-proto-bench-ab',
+          'semi-proto-assets', 'semi-proto-assets-end', 'semi-proto-dv', 'semi-proto-bench-dv', 'semi-proto-shake', 'semi-proto-render', 'semi-pool', 'semi-proto-assets-quick'}
 
 
 def git(*args):

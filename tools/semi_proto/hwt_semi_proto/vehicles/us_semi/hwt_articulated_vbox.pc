@@ -1,0 +1,6 @@
+{
+  "format": 2,
+  "model": "us_semi",
+  "mainPartName": "hwt_artv_body",
+  "parts": {}
+}

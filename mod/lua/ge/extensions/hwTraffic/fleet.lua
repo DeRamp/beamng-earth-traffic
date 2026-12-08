@@ -158,7 +158,7 @@ function M.counts(total)
   local P = config.POOL
   -- owner 2026-12-04: no semis for now (config.t.semis): the one tractor + trailer in the pool was yanked between
   -- model semis 110 m apart, and players drove through semis swapped in too late
-  local function off(k) return k.trailer and not config.t.semis end
+  local function off(k) return (k.trailer or k.semi) and not config.t.semis end
   local nOn = 0
   for _, k in ipairs(P) do if not off(k) then nOn = nOn + 1 end end
   total = math.max(nOn, math.floor(total or config.v.poolSize or 24))
@@ -198,6 +198,11 @@ function M.item(i, j, cat, groups)
   local k = config.POOL[i]
   local it = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = j }
   if k.trailer then return it end
+  -- a kind with its own config (PR 135 light semi): spawnOne picks that config, never a pack's or simplified car
+  if k.config then
+    it.config, it.configDv, it.semi, it.ownConfig = k.config, k.configDv, k.semi, true
+    return it
+  end
   local region = poolsource.activeRegion()
   if groups and #groups > 0 then
     local car, how = poolsource.pick(groups, i, j, region)
@@ -239,6 +244,15 @@ end
 -- the key two spawn items or pool vehicles share when they are the same car
 function M.key(model, cfg) return tostring(model) .. '/' .. tostring(cfg or '') end
 
+-- the retarget key of a vehicle: a kind with its own config (the light semi, PR 135) is one key whichever of its
+-- configs (plain or dry van) spawned, so a retarget keeps it (merge of PR 134 + 135)
+local function poolKey(model, cfg)
+  for _, k in ipairs(config.POOL) do
+    if k.config and (cfg == k.config or cfg == k.configDv) then return 'own/' .. k.config end
+  end
+  return M.key(model, cfg)
+end
+
 function M.start()
   if M.state ~= 'idle' then return end
   M.queue = M.plan()
@@ -276,6 +290,43 @@ local function spawn(name, pos, cfg)
   return veh
 end
 
+-- does the game know config `cfg` of model `name` (our light semi ships in mod/vehicles; another mod or an old zip
+-- may lack it)
+function M.hasConfig(name, cfg)
+  local c = cv()
+  local ok, md = pcall(function() return c and c.getModel and c.getModel(name) end)
+  return ok and md and md.configs and md.configs[cfg] ~= nil or false
+end
+
+-- The dry van look for the light semi (semiassets.lua): its meshes are made from the game's own dryvan.dae on this PC
+-- (never shipped), written once into the user folder; later sessions find them up to date. Once per session, before
+-- the first semi spawns. true when the files are there (copied now or already up to date).
+M.semiAssets = nil          -- the install result this session (nil: not tried yet)
+M.assetsIO = nil            -- tests: a fake io for semiassets.install (nil: the game's)
+function M.ensureSemiAssets()
+  if M.semiAssets then return M.semiAssets.ok == true end
+  local ok, res = pcall(function()
+    local sa = require('hwTraffic/semiassets')
+    return sa.install(M.assetsIO or sa.gameIO())
+  end)
+  if not ok then res = { ok = false, err = tostring(res) } end
+  M.semiAssets = res or { ok = false, err = 'no result' }
+  if M.semiAssets.ok then
+    diag.log('I', 'fleet', 'semi dry van meshes: %s', M.semiAssets.copied and 'copied' or 'up to date')
+  else
+    diag.log('W', 'fleet', 'semi dry van meshes not made (%s): the plain light semi instead', tostring(M.semiAssets.err))
+  end
+  return M.semiAssets.ok == true
+end
+
+-- the config to spawn for a kind with its own config: the dry van one when its meshes are there and the game knows
+-- it, else the plain one, else nil (the kind is skipped)
+function M.semiConfig(model, it)
+  if it.configDv and M.ensureSemiAssets() and M.hasConfig(model, it.configDv) then return it.configDv end
+  if M.hasConfig(model, it.config) then return it.config end
+  return nil
+end
+
 local function spawnOne(it)
   local rec = { variant = it.variant, fallback = it.fallback }
   M.items[#M.items + 1] = rec
@@ -288,6 +339,12 @@ local function spawnOne(it)
     -- a pack's car whose model is gone (the pack was turned off): the game's config for the kind instead
     rec.config = M.pickSimple(it.bodies, it.k, nil, poolsource.activeRegion())
     rec.model = rec.config and config.SIMPLE_MODEL or pickModel(it.models)
+  end
+  -- a kind with its own config (the light semi): only that config of its model, never the model's default (a stock
+  -- semi without its trailer would be no semi)
+  if not rec.config and it.ownConfig and rec.model then
+    local cfg = M.semiConfig(rec.model, it)
+    if cfg then rec.config = cfg else rec.model = nil end
   end
   if not rec.model then
     rec.err = 'none of these models is installed: ' .. table.concat(it.models or {}, ', ')
@@ -320,7 +377,8 @@ local function spawnOne(it)
     diag.log('W', 'fleet', 'spawn of %s switched the player car; switched back', rec.model)
   end
   rec.from = (rec.model ~= config.SIMPLE_MODEL and it.pack and rec.model == it.model) and 'pack' or 'game'
-  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config, from = rec.from })
+  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config, from = rec.from,
+    semi = it.semi })
   if e then e.planned = it.variant end
   M.stats.spawned = M.stats.spawned + 1
   diag.event('fleetSpawn', { variant = it.variant, model = rec.model, config = rec.config, vid = rec.vid,
@@ -329,13 +387,37 @@ end
 
 -- every frame while the mod is on and a corridor is loaded. covered: the loading screen is up (main.lua, the level
 -- start): one spawn a frame, nobody is driving
+-- The next queued item to spawn now, taken off the queue (nil: wait). A semi with a dry van config makes its meshes
+-- first (ensureSemiAssets); when that wrote files, no semi spawns for semiAssetsSettle_s: the game hot-reloads the
+-- us_semi folder a moment after the write and reloads every us_semi already there, which took the player into a
+-- parked pool semi (run 20261207_135840). Other kinds spawn meanwhile.
+M.semiHoldUntil = nil
+function M.nextItem(now)
+  local it = M.queue[1]
+  if not it then return nil end
+  if it.semi and it.configDv then
+    if M.semiAssets == nil then
+      M.ensureSemiAssets()
+      if M.semiAssets and M.semiAssets.copied then M.semiHoldUntil = now + (config.v.semiAssetsSettle_s or 8) end
+    end
+    if M.semiHoldUntil and now < M.semiHoldUntil then
+      for i = 2, #M.queue do
+        if not M.queue[i].semi then return table.remove(M.queue, i) end
+      end
+      return nil
+    end
+  end
+  return table.remove(M.queue, 1)
+end
+
 function M.update(now, covered)
   if M.state == 'idle' then M.start() end
   if M.state ~= 'spawning' then return end
   local gap = M.slow and (config.v.poolRetargetGap_s or 4) or config.v.poolSpawnGap_s
   if not covered and now - (M.lastT or -1e9) < gap then return end
+  local it = M.nextItem(now)
+  if not it and #M.queue > 0 then return end     -- held (the semis wait for the reload after the mesh copy)
   M.lastT = now
-  local it = table.remove(M.queue, 1)
   if it then spawnOne(it) end
   if #M.queue == 0 then
     M.slow = nil
@@ -391,14 +473,14 @@ function M.retarget(why)
   if M.state == 'idle' or M.state == 'released' then return 0, 0 end
   local want, order = {}, {}
   for _, it in ipairs(M.plan()) do
-    local key = M.key(it.model, it.config)
+    local key = it.ownConfig and ('own/' .. it.config) or M.key(it.model, it.config)
     if not want[key] then want[key] = { n = 0, it = it }; order[#order + 1] = key end
     want[key].n = want[key].n + 1
   end
   local have = {}
   local keep = {}
   for _, it in ipairs(M.queue) do
-    local key = M.key(it.model, it.config)
+    local key = it.ownConfig and ('own/' .. it.config) or M.key(it.model, it.config)
     local w = want[key]
     if w and (have[key] or 0) < w.n then have[key] = (have[key] or 0) + 1; keep[#keep + 1] = it end
   end
@@ -407,7 +489,7 @@ function M.retarget(why)
   local free = {}
   for _, e in ipairs(real.pool) do
     if e.own and not e.trailer then
-      local key = M.key(e.model, e.config)
+      local key = poolKey(e.model, e.config)
       have[key] = (have[key] or 0) + 1
       if e.state == 'parked' then free[key] = free[key] or {}; table.insert(free[key], e) end
     end

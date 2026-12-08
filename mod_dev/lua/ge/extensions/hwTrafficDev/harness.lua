@@ -32,6 +32,7 @@ local st = {
   shaInstalled = nil,
 }
 M.st = st
+M.hooks, M.hookErr = {}, {}
 
 -- ------------------------------------------------------------------ files (real paths, plain io: no VFS cache)
 local function encode(v) return require('hwTraffic/diag').json(v) end
@@ -501,6 +502,12 @@ function M.onUpdate(dtReal, dtSim)
   if tele.on then tele.update(dtReal, mainS()) end
   if perf.on then perf.update(dtReal, mainS()) end
   if autopilot.on then pcall(autopilot.update, dtReal) end
+  -- per-frame hooks a probe chunk installs (tools/harness/semi_bench.lua): M.hooks[name] = fn(dtReal, dtSim). A hook
+  -- that errors is removed, its error kept in M.hookErr[name] (read back with a lua command)
+  for name, fn in pairs(M.hooks) do
+    local ok, err = pcall(fn, dtReal, dtSim)
+    if not ok then M.hooks[name] = nil; M.hookErr[name] = tostring(err) end
+  end
   st.beatT = st.beatT + dtReal
   if st.beatT >= M.BEAT_S then
     st.beatT = 0
