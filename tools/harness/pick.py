@@ -52,6 +52,8 @@ FILE_AREAS = [
     (EXT + 'real.lua', ['swap', 'perf']),
     (EXT + 'match.lua', ['swap']),
     (EXT + 'fleet.lua', ['swap']),
+    (EXT + 'poolsource.lua', ['swap']),         # where pool cars come from: game configs or traffic packs, by region
+    (EXT + 'regions.lua', ['swap']),            # player's country / region from Earth lat-lon (pool region)
     (EXT + 'motion.lua', ['swap']),
     (EXT + 'earthcompat.lua', ['swap']),
     (EXT + 'contactguard.lua', ['swap', 'looks']),   # draw-side guard: hides a model the player is about to reach

@@ -50,7 +50,7 @@ local function indexPool(pool)
   local by, seen = {}, {}
   for _, e in ipairs(pool) do
     local vn = e.planned or (e.variant and e.variant.name)
-    local shape = e.config and e.model == config.SIMPLE_MODEL and e.nearShape
+    local shape = nearbuild.simplified(e) and e.nearShape
     if vn and shape then
       local key = vn .. '|' .. e.config
       if not seen[key] then
@@ -354,7 +354,7 @@ function M.checkMaterials(pool)
   M.countFree(pool)
   if M.materialsOk then return true end
   for _, e in ipairs(pool or {}) do
-    if e.model == config.SIMPLE_MODEL and e.vid then
+    if nearbuild.simplified(e) and e.vid then
       M.materialsOk = true
       diag.log('I', 'near', 'LOD 0 on: %s vehicle %d spawned, its materials are loaded', e.model, e.vid)
       return true

@@ -347,7 +347,26 @@ local function fail(cfg, why)
   diag.log('W', 'near', 'no LOD 0 model for %s: %s (those cars stay %s)', tostring(cfg), why, config.LOD.puppet)
 end
 
-local function buildJob(cfg, vid)
+-- Pack cars whose LOD 0 file came out over the cap (config.v.packNearMaxKB), kept across starts so they are not read
+-- and assembled again every session: /settings/hwTraffic/near_toobig.json { [file name] = KB }. The cap is part of
+-- the file's meaning: a new cap reads again (PACK_V).
+M.PACK_V = 1
+M.TOOBIG_PATH = '/settings/hwTraffic/near_toobig.json'
+local tooBigCache
+function M.tooBig()
+  if tooBigCache then return tooBigCache end
+  local t = world.readJson(M.TOOBIG_PATH)
+  tooBigCache = (type(t) == 'table' and t.cap == (config.v.packNearMaxKB or 12000) and type(t.files) == 'table')
+    and t.files or {}
+  return tooBigCache
+end
+function M.rememberTooBig(name, kb)
+  local t = M.tooBig()
+  t[name] = kb
+  pcall(world.writeJson, M.TOOBIG_PATH, { cap = config.v.packNearMaxKB or 12000, files = t })
+end
+
+local function buildJob(cfg, vid, model)
   local t0 = hptimer and hptimer()
   local vdata, err = vehicleData(vid)
   if not vdata then
@@ -364,14 +383,21 @@ local function buildJob(cfg, vid)
   M.lamps[cfg] = M.lampsOf(vdata)
   if #parts == 0 then return fail(cfg, 'the vehicle data lists no meshes') end
   local name = M.key(cfg, parts)
+  local pack = model ~= nil and model ~= config.SIMPLE_MODEL
+  -- a pack car's files carry a 'pk' mark: files built before the size cap (2026-12-07) are not reused unchecked
+  if pack then name = 'pk' .. M.PACK_V .. '_' .. name end
   local path = M.DIR .. name .. '.dae'
+  -- a pack car found too detailed on an earlier start: not read or built again
+  local big = pack and M.tooBig()[name]
+  if big then return fail(cfg, string.format('pack model too detailed for LOD 0 (%d KB, found earlier)', big)) end
   if exists(path) then
     M.done[cfg] = path
     M.stats.cached = M.stats.cached + 1
     diag.log('I', 'near', 'LOD 0 model for %s: %s (built earlier)', cfg, path)
     return
   end
-  local dir = '/vehicles/' .. config.SIMPLE_MODEL .. '/'
+  -- the model's own folder: simple_traffic's traffic_<body>.dae, or a traffic pack model's meshes (poolsource.lua)
+  local dir = '/vehicles/' .. (model or config.SIMPLE_MODEL) .. '/'
   local files = {}
   pcall(function() files = FS:findFiles(dir, '*.dae', 0, false, false) or {} end)
   if #files == 0 then return fail(cfg, 'no .dae files in ' .. dir) end
@@ -387,7 +413,10 @@ local function buildJob(cfg, vid)
     end
     if not p.ix then need[#need + 1] = p end
   end
-  if #need > 0 then
+  -- a traffic pack's model folder can hold hundreds of MB of detailed meshes (Agent's EU Standard 1: 43 files, 869 MB,
+  -- Station68 2026-12-07): reading every file when a guess missed was most of run E's stutter. Pack cars use the
+  -- guessed files only; what is not found there is left out of the LOD 0 model.
+  if #need > 0 and (model == nil or model == config.SIMPLE_MODEL) then
     for _, f in ipairs(files) do
       local ix = readIndex(f)
       coroutine.yield()
@@ -406,6 +435,14 @@ local function buildJob(cfg, vid)
   end
   if #found == 0 then return fail(cfg, 'none of its meshes is in ' .. dir) end
   local text, st = daetrim.build(found)
+  -- a pack car's LOD 0 file over the cap is not used (it stays LOD 1 until its soft body swaps in): loading one costs
+  -- 30-35 ms per MB on the frame it is first drawn (Station68 run F: a 21 MB file, a 741 ms frame); the game's own
+  -- traffic models trim to 7-13 MB
+  local capKB = config.v.packNearMaxKB or 12000
+  if pack and #text > capKB * 1024 then
+    M.rememberTooBig(name, math.floor(#text / 1024))
+    return fail(cfg, string.format('pack model too detailed for LOD 0 (%d KB > %d KB)', math.floor(#text / 1024), capKB))
+  end
   local nRen
   text, nRen = daetrim.renameMaterials(text, M.glowRenames(vdata, M.materialNames(text)))
   st.glowRenamed = nRen
@@ -499,6 +536,7 @@ function M.update(pool)
       if job.lod1 then lod1Fail(job.cfg, 'error: ' .. tostring(err)) else fail(job.cfg, 'error: ' .. tostring(err)) end
       job = nil
     elseif coroutine.status(job.co) == 'dead' then
+      M.dropPackIndexes()
       if job.lod1 then
         if M.lod1[job.cfg] == nil then M.lod1[job.cfg] = false end
       elseif M.done[job.cfg] == nil then M.done[job.cfg] = false end
@@ -506,11 +544,11 @@ function M.update(pool)
     end
   end
   for _, e in ipairs(pool or {}) do
-    if e.model == config.SIMPLE_MODEL and e.config and e.vid then
+    if M.simplified(e) and e.vid then
       local d = M.done[e.config]
       if d then e.nearShape = d
       elseif d == nil and not job then
-        job = { cfg = e.config, co = coroutine.create(function() buildJob(e.config, e.vid) end) }
+        job = { cfg = e.config, co = coroutine.create(function() buildJob(e.config, e.vid, e.model) end) }
       end
     end
   end
@@ -525,13 +563,30 @@ function M.update(pool)
   end
 end
 
+-- A pool car that gets a LOD 0 model: a config of the game's simplified traffic model or of a traffic pack's car
+-- (2026-12-07, poolsource.lua: fleet spawns those with a config; a full-model fallback has none). A pack model's
+-- meshes must be in its own vehicles/<model>/ folder, else it fails and stays LOD 1.
+function M.simplified(e)
+  return e.config ~= nil and e.model ~= nil and (e.model == config.SIMPLE_MODEL or e.from == 'pack')
+end
+
+-- A traffic pack's mesh files are not shared the way simple_traffic's body files are, and are large (Agent's EU cars:
+-- up to ~25 MB each): their indexes are dropped once a build is done, not kept for the session (Station68 run E,
+-- 2026-12-07: Lua memory went from 0.66 to 1.5 GB and stayed there).
+function M.dropPackIndexes()
+  local keep = 'vehicles/' .. config.SIMPLE_MODEL .. '/'
+  for k in pairs(indexCache) do
+    if not k:find(keep, 1, true) then indexCache[k] = nil end
+  end
+end
+
 function M.busy() return job ~= nil end
 
 -- Work left for the pool's configs: a LOD 0 model not yet built or found, or (lod1FromNear) a LOD 1 model.
 function M.pending(pool)
   if job then return true end
   for _, e in ipairs(pool or {}) do
-    if e.model == config.SIMPLE_MODEL and e.config and e.vid and M.done[e.config] == nil then return true end
+    if M.simplified(e) and e.vid and M.done[e.config] == nil then return true end
   end
   if config.t.lod1FromNear then
     for cfg, d in pairs(M.done) do if d and M.lod1[cfg] == nil then return true end end
