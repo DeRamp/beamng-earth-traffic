@@ -76,6 +76,7 @@ FILE_AREAS = [
     (EXT + 'shapes.lua', ['looks']),
     (EXT + 'paints.lua', ['looks']),
     (EXT + 'impostors.lua', ['looks', 'perf']),
+    (EXT + 'farlight.lua', ['looks', 'perf']),    # far boxes lit by the game's sun (0.13.1)
     (EXT + 'lineup.lua', ['looks']),
     (EXT + 'lampglow.lua', ['looks']),          # model-car lamps as glows (0.11.0, issue #40)
     # capture: in the per-frame draw path (main: not capture.running() and nearmodels.canDraw), moves the player,
@@ -166,7 +167,7 @@ AREA_SUITES = {
     'sim': ['drive-i405', 'drive-i405-noon', 'drive-i405-early', 'drive-i5-am', 'stall-i405', 'drive-shoulder-jam',
             'drive-median-jam', 'jitter-i405', 'long-i405', 'contact-noon'],
     'looks': ['materials', 'lod0', 'lod1', 'lod-cycle', 'drive-i405-night', 'perf-parked', 'perf-parts',
-              'jitter-i405', 'first-load', 'diag-paint'],
+              'jitter-i405', 'first-load', 'diag-paint', 'diag-farlook'],
     'road': ['audit-i90', 'audit-i405', 'audit-i40-abq', 'audit-i40-hops', 'gap-i90', 'structures', 'bridge-ramps',
              'drive-ut-i80', 'drive-ut-i215', 'drive-i5-lanes', 'lanes-i405', 'lanes-ut-i80', 'lanes-i5',
              'diag-ut-edges', 'diag-i405-edges', 'grade-swaps', 'diag-ramps-i405', 'diag-ramps-ut-i80',

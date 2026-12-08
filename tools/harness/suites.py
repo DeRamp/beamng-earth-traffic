@@ -1342,6 +1342,20 @@ SUITES['diag-paint'] = {
         {'do': 'screenshot', 'name': 'paint_%d' % i})]
     + [{'do': 'lua', 'code': _PAINT % ('clear', 0), 'timeout': 30}],
 }
+# Far-look calibration (2026-12-07; Aidan, 0.13.0 at sunset: far LOD boxes pale, flat, front-lit). Three real LOD 0
+# model cars (white, grey, red) with LOD 2 boxes of the same paint in front of each: lit (farlight, 0.13.1) on the
+# left, flat (0.13.0) on the right; noon, low sun and dusk. tools/harness/farlook_probe.lua. One launch, ~4 min.
+_FARLOOK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'farlook_probe.lua'), encoding='utf-8').read()
+SUITES['diag-farlook'] = {
+    'steps': stock_start() + [{'sleep': 30}]
+    + [step for i, h in enumerate((12.5, 17.6, 7.2, 19.3)) for step in (
+        {'do': 'lua', 'code': _FARLOOK % ('time', h), 'timeout': 30},
+        {'sleep': 3},
+        {'do': 'lua', 'code': _FARLOOK % ('place', h), 'timeout': 30, 'save': 'farlook_%d' % i},
+        {'sleep': 4},
+        {'do': 'screenshot', 'name': 'farlook_%d' % i})]
+    + [{'do': 'lua', 'code': _FARLOOK % ('clear', 0), 'timeout': 30}],
+}
 # #57 diagnostic (2026-12-06): lanes-ut-i80 with a longer drive and every miss kept, each with lanefix's target, free
 # pick, candidates and stuck pick (lanecheck_probe.lua), to see why the oncoming carriageway held 0.8 m short
 SUITES['diag-lanefix-ut-i80'] = {

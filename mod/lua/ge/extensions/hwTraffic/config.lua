@@ -437,6 +437,8 @@ M.t = {
   -- car looks (tools/make_meshes.py lookalike meshes, debug window > Models)
   puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
   impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near
+  farShade = true,               -- day impostors lit by the game's sun and sky, roof / side / end each its own shade
+                                 -- (farlight.lua); off = the flat unlit paint of 0.13.0
   -- all-US highway data (us/ folder, tools/build_us.py): load the road under the player when BeamNG.Earth is ready,
   -- and move the corridor along with the player in 1 km chunks (stream.lua: the traffic is carried over)
   autoLoadUS = true,
