@@ -1,0 +1,40 @@
+12:48:35 installed hwTraffic -> C:\BeamNGTest\current\mods\unpacked\hwTraffic
+12:48:35 installed hwTrafficDev -> C:\BeamNGTest\current\mods\unpacked\hwTrafficDev
+12:48:35 launch: C:\Program Files (x86)\Steam\steamapps\common\BeamNG.drive\BeamNG.drive.exe -userpath C:\BeamNGTest
+12:48:44   step 0: {"do": "config", "v": {"autoEnabled": false}, "t": {"showUI": false, "showOverlays": false}, "seed": (0.1 s) -> {"cmd": "config", "ok": true, "rejected": {}, "seq": 1, "set": {"seed": 4242, "t.showOverlays": false, "t.showUI": false, "v.autoEnabled": false}}
+12:48:45   step 1: {"do": "lua"} (0.1 s) -> {"cmd": "lua", "ok": true, "result": false, "results": [false], "seq": 2}
+12:48:45   step 2: {"do": "lua", "timeout": 60} (0.5 s) -> {"cmd": "lua", "ok": true, "result": true, "results": [true], "seq": 3}
+12:49:29   step 3: {"wait": "player", "timeout": 300} (43.9 s)
+12:49:34   step 4: {"sleep": 5} (5.0 s)
+12:49:34   step 5: {"do": "lua", "save": "freeway"} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"dx": -0.69265459, "dy": -0.72118205, "speedLimit": 33.333333, "x": -484.96507, "y": -92.720596, "z": 108.21172}, "results": [{"dx": -0.69265459, "dy": -0.7211820
+12:49:34   step 6: {"do": "teleport", "args_from": "freeway"} (0.1 s) -> {"cmd": "teleport", "ok": true, "seq": 5, "x": -484.96507, "y": -92.720596, "z": 108.21172, "zFrom": "given"}
+12:49:39   step 7: {"sleep": 5} (5.0 s)
+12:49:39   step 8: {"do": "buildHere", "ahead": 8000, "behind": 3000} (0.2 s) -> {"cmd": "buildHere", "ok": true, "seq": 6, "status": "corridor \"here\": 2 carriageways, 15.2 km, model clock 08:52, warmed 5.9 h in 55 ms"}
+12:49:41   step 9: {"sleep": 2} (2.0 s)
+12:49:41   step 10: {"do": "teleport", "s": "here", "shoulder": true} (0.2 s) -> {"cmd": "teleport", "ok": true, "seq": 7, "x": -495.07972, "y": -87.913264, "z": 98.777008, "zFrom": "profile"}
+12:49:41   step 11: {"do": "freeze", "on": true} (0.2 s) -> {"cmd": "freeze", "ok": true, "seq": 8}
+12:49:43   step 12: {"wait": "ready", "timeout": 120} (1.5 s)
+12:50:13   step 13: {"sleep": 30} (30.0 s)
+12:50:13   step 14: {"do": "lua", "timeout": 30} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"time": 12.5}, "results": [{"time": 12.5}], "seq": 9}
+12:50:16   step 15: {"sleep": 3} (3.0 s)
+12:50:16   step 16: {"do": "lua", "timeout": 30, "save": "farlook_0"} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"cam": {"1": -499.63863, "2": -91.983093, "3": 101.3615, "4": 0.68243196, "5": 0.73094912}, "cars": {"1": {"ok": true, "paint": "white"}, "2": {"ok": true, "paint
+12:50:20   step 17: {"sleep": 4} (4.0 s)
+12:50:20   step 18: {"do": "screenshot", "name": "farlook_0"} (0.2 s) -> {"cmd": "screenshot", "file": "/settings/hwTraffic/harness/runs/20261208_124834_diagfarlook/farlook_0.jpg", "ok": true, "seq": 11}
+12:50:20   step 19: {"do": "lua", "timeout": 30} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"time": 17.6}, "results": [{"time": 17.6}], "seq": 12}
+12:50:23   step 20: {"sleep": 3} (3.0 s)
+12:50:23   step 21: {"do": "lua", "timeout": 30, "save": "farlook_1"} (0.2 s) -> {"cmd": "lua", "ok": true, "result": {"cam": {"1": -499.63863, "2": -91.983101, "3": 101.3615, "4": 0.68243046, "5": 0.73095052}, "cars": {"1": {"ok": true, "paint": "white"}, "2": {"ok": true, "paint
+12:50:27   step 22: {"sleep": 4} (4.0 s)
+12:50:28   step 23: {"do": "screenshot", "name": "farlook_1"} (0.2 s) -> {"cmd": "screenshot", "file": "/settings/hwTraffic/harness/runs/20261208_124834_diagfarlook/farlook_1.jpg", "ok": true, "seq": 14}
+12:50:28   step 24: {"do": "lua", "timeout": 30} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"time": 7.2}, "results": [{"time": 7.2}], "seq": 15}
+12:50:31   step 25: {"sleep": 3} (3.0 s)
+12:50:31   step 26: {"do": "lua", "timeout": 30, "save": "farlook_2"} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"cam": {"1": -499.63861, "2": -91.983116, "3": 101.3615, "4": 0.68242722, "5": 0.73095355}, "cars": {"1": {"ok": true, "paint": "white"}, "2": {"ok": true, "paint
+12:50:35   step 27: {"sleep": 4} (4.0 s)
+12:50:35   step 28: {"do": "screenshot", "name": "farlook_2"} (0.1 s) -> {"cmd": "screenshot", "file": "/settings/hwTraffic/harness/runs/20261208_124834_diagfarlook/farlook_2.jpg", "ok": true, "seq": 17}
+12:50:35   step 29: {"do": "lua", "timeout": 30} (0.2 s) -> {"cmd": "lua", "ok": true, "result": {"time": 19.3}, "results": [{"time": 19.3}], "seq": 18}
+12:50:38   step 30: {"sleep": 3} (3.0 s)
+12:50:38   step 31: {"do": "lua", "timeout": 30, "save": "farlook_3"} (0.1 s) -> {"cmd": "lua", "ok": true, "result": {"cam": {"1": -499.63861, "2": -91.983121, "3": 101.3615, "4": 0.6824267, "5": 0.73095403}, "cars": {"1": {"ok": true, "paint": "white"}, "2": {"ok": true, "paint"
+12:50:42   step 32: {"sleep": 4} (4.0 s)
+12:50:42   step 33: {"do": "screenshot", "name": "farlook_3"} (0.1 s) -> {"cmd": "screenshot", "file": "/settings/hwTraffic/harness/runs/20261208_124834_diagfarlook/farlook_3.jpg", "ok": true, "seq": 20}
+12:50:42   step 34: {"do": "lua", "timeout": 30} (0.2 s) -> {"cmd": "lua", "ok": true, "result": {"cleared": true}, "results": [{"cleared": true}], "seq": 21}
+12:50:42 suite done
+12:50:44 game closed

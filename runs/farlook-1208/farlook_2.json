@@ -1,0 +1,70 @@
+{
+ "cam": {
+  "1": -499.63861,
+  "2": -91.983116,
+  "3": 101.3615,
+  "4": 0.68242722,
+  "5": 0.73095355
+ },
+ "cars": {
+  "1": {
+   "ok": true,
+   "paint": "white"
+  },
+  "2": {
+   "ok": true,
+   "paint": "grey"
+  },
+  "3": {
+   "ok": true,
+   "paint": "red"
+  }
+ },
+ "drawTriSolid": true,
+ "hour": 7.2,
+ "layout": "per paint (white, grey, red, left to right): the real model car, and in front of it two half-size boxes: left lit (0.13.1), right flat (0.13.0)",
+ "light": {
+  "haze": {
+   "1": 0.74609647,
+   "2": 0.77788844,
+   "3": 0.85608469
+  },
+  "l": {
+   "1": 0.91725299,
+   "2": 0.31260849,
+   "3": 0.24682561
+  },
+  "sky": {
+   "1": 0.46021427,
+   "2": 0.49682222,
+   "3": 0.57526784
+  },
+  "sun": {
+   "1": 0.51378246,
+   "2": 0.46276316,
+   "3": 0.41774517
+  }
+ },
+ "readSun": {
+  "az": 71.180405,
+  "el": 14.289747,
+  "src": "sky"
+ },
+ "skies": 1,
+ "sky": {
+  "ambientScale": "1 0.894117653 0.78039217 1",
+  "azimuth": "71.1804047",
+  "brightness": "1",
+  "colorize": "0.215686277 0.349019617 0.603921592 1",
+  "colorizeAmount": "0",
+  "elevation": "14.2897472",
+  "exposure": "1",
+  "fogScale": "0.396078438 0.666666687 1 1",
+  "skyBrightness": "220",
+  "sunScale": "0.996078432 0.839215696 0.745098054 1",
+  "useNightCubemap": "0"
+ },
+ "tod": {
+  "time": 0.80000001
+ }
+}
