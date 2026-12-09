@@ -32,7 +32,41 @@ M.onBindFailed = nil -- function(car, err)
 M.onSwapFailed = nil -- function(car, entry): a swapped-in car kept slewing off the road; main demotes it
 M.stats = { binds = 0, slowBinds = 0, releases = 0, failed = 0, routeCalls = 0, speedCalls = 0, lost = 0, blocked = 0,
   reparked = 0, lateTakeovers = 0, poolRemoved = 0, badNodes = 0, noMatch = 0, forcedMismatch = 0, matchCost = 0,
-  matched = 0, sameBody = 0, standbySwaps = 0, playerRestored = 0 }
+  matched = 0, sameBody = 0, standbySwaps = 0, playerRestored = 0, disowned = 0, playerCarsSkipped = 0 }
+
+-- ------------------------------------------------------------------ the player's own cars
+-- 2026-12-09 (Aidan): with several cars of his own spawned and switching between them, the mod treated one of his
+-- cars as a traffic car: it went missing (parked 2 km away, switched off), new spawns did not work (they replaced
+-- that parked car), and turning the mod off deleted it and left him in a game taxi. The mod only ever uses cars it
+-- spawned itself or the game's traffic spawned; any car the player has driven is his, for good:
+--   * playerCars: every vehicle he has sat in that was not one of ours at that moment (guardPlayer, every frame,
+--     and the game's onVehicleSwitched). takeover / late takeover / worldtraffic never touch these.
+--   * a pool car he ends up in is given back to him (disown) when his own car is gone, when he replaced it from
+--     the vehicle menu (its model or config changed), or when the mod would park, delete or hand it to traffic.
+--   * our pool cars are marked not player-usable, so switching cars (Tab) skips them (UNVERIFIED field name
+--     playerUsable, pcall'd; guardPlayer still covers it).
+M.playerCars = {}       -- vid -> true
+function M.isPlayerCar(id) return id ~= nil and M.playerCars[id] == true end
+
+local function setUsable(veh, on)
+  if not veh then return end
+  pcall(function() veh.playerUsable = on end)
+end
+M.setUsable = setUsable
+
+-- is the player in vehicle id right now (asked live: playerVid is last frame's) or has he driven it
+function M.isPlayerIn(id)
+  if M.playerCars[id] then return true end
+  local ok, pid = pcall(function() return be:getPlayerVehicleID(0) end)
+  if ok and type(pid) == 'number' then return pid == id end
+  return id == M.playerVid
+end
+
+local function markPlayerCar(id)
+  if type(id) ~= 'number' or id < 0 or M.byVid[id] or M.byTrailer[id] then return end
+  M.playerCars[id] = true
+end
+M.markPlayerCar = markPlayerCar
 
 local function now() return world.now() end
 
@@ -104,6 +138,7 @@ end
 
 local function take(id)
   if M.byVid[id] then return end
+  if M.playerCars[id] then M.stats.playerCarsSkipped = M.stats.playerCarsSkipped + 1; return end
   local veh = world.getObj(id)
   if not veh then return end
   local gt = rawget(_G, 'gameplay_traffic')
@@ -135,15 +170,17 @@ local function take(id)
   local okM, mdl = pcall(function() return veh:getJBeamFilename() end)
   e.model = okM and mdl or '?'
   classify(e, veh)
+  setUsable(veh, false)
   M.pool[#M.pool + 1] = e
   M.byVid[id] = e
   ensureVE(veh)
   M.park(e)
 end
 
--- Delete one of our own free vehicles (fleet.resize): the semi's trailer too.
+-- Delete one of our own free vehicles (fleet.resize): the semi's trailer too. Never the car the player is in.
 function M.remove(e)
   if not e or not e.own or (e.state ~= 'parked' and e.state ~= 'standby') then return false end
+  if M.isPlayerIn(e.vid) then M.disown(e, 'remove'); return false end
   for i, x in ipairs(M.pool) do if x == e then table.remove(M.pool, i); break end end
   M.byVid[e.vid] = nil
   if e.trailer then
@@ -168,6 +205,7 @@ function M.adopt(id, opts)
   local e = { vid = id, state = 'new', since = now(), clear = 0.5, own = true }
   local okM, mdl = pcall(function() return veh:getJBeamFilename() end)
   e.model = okM and mdl or '?'
+  setUsable(veh, false)
   if opts.trailer then
     local tr = world.getObj(opts.trailer)
     local tLen = world.vehLength(veh)
@@ -209,7 +247,9 @@ function M.takeover()
   local n = 0
   for _, id in ipairs(list) do
     -- (Traffic driver styles' mod cars are its own: tdscompat.lua)
-    if id ~= me and not M.byVid[id] and not tdscompat.isTheirModCar(id) then take(id); n = n + 1 end
+    if id ~= me and not M.byVid[id] and not M.playerCars[id] and not tdscompat.isTheirModCar(id) then
+      take(id); n = n + 1
+    end
   end
   M.taken = #M.pool > 0
   M.gameTaken = true
@@ -218,13 +258,24 @@ function M.takeover()
   return n
 end
 
--- Give every vehicle back to the game's traffic.
+-- Give every vehicle back to the game's traffic. Ours are deleted, except the car the player sits in (his now).
 function M.release()
   local gt = rawget(_G, 'gameplay_traffic')
+  local okP, pid = pcall(function() return be:getPlayerVehicleID(0) end)
+  pid = okP and pid or M.playerVid
   for _, e in ipairs(M.pool) do
     if e.tdsOn then tdscompat.unequip(e.vid, e.tdsOn); e.tdsOn = nil end
     local veh = world.getObj(e.vid)
-    if e.own then
+    if e.vid == pid or M.playerCars[e.vid] then
+      -- the player's car: switched on and left to him, never deleted nor handed to traffic
+      if veh then
+        pcall(function() veh:setActive(1) end)
+        setUsable(veh, true)
+        pcall(function() veh:queueLuaCommand('ai.setMode("disabled")') end)
+      end
+      M.playerCars[e.vid] = true
+      veh = nil
+    elseif e.own then
       -- ours: delete (the semi's trailer too); the pool is spawned again when the mod turns back on
       if e.trailer then local tr = world.getObj(e.trailer.vid); if tr then pcall(function() tr:delete() end) end end
       if veh then pcall(function() veh:delete() end) end
@@ -232,6 +283,7 @@ function M.release()
     end
     if veh then
       pcall(function() veh:setActive(1) end)
+      setUsable(veh, true)
       pcall(function()
         if (config.t.takeoverMode or 'remove') == 'remove' then gt.insertTraffic(e.vid)
         else gt.unprotectNonReservedVehicle(e.vid) end
@@ -406,6 +458,9 @@ end
 
 function M.park(e)
   if e.tdsOn then tdscompat.unequip(e.vid, e.tdsOn); e.tdsOn = nil end
+  -- the car the player is in is never parked (2 km away, switched off: "my vehicle despawned"): it is his now.
+  -- (A car just spawned or taken, state 'new', is parked at once: guardPlayer sorts out a spawn that took him in.)
+  if e.state ~= 'new' and M.isPlayerIn(e.vid) then M.disown(e, 'park'); return end
   local veh = world.getObj(e.vid)
   if not veh then e.state = 'lost'; return end
   if e.trailer then couple(e, false); trailerDo(e, 'park') end
@@ -1478,27 +1533,101 @@ end
 -- The player must never end up in one of our pool cars: a game-side reload of a vehicle (the us_semi folder hot
 -- reload after semiassets wrote its files, run 20261207_135840) makes the reloaded vehicle the player's, and the
 -- watchdog below would then park the car he sits in 1.5 km away. Every frame: remember his own car; if he is in a
--- pool car, put him back into it.
+-- pool car, put him back into it. If he cannot be put back (his own car is gone, or the switch does not take within
+-- GUARD_GIVEUP_S), or he replaced the pool car from the vehicle menu, the pool car becomes his (disown).
 M.ownPlayerVid = nil
 M.playerVid = nil         -- the player's vehicle id this frame (the watchdog never parks it)
+M.GUARD_GIVEUP_S = 1.5
+
+-- the pool car's model is not the one we spawned or took: the player replaced it (vehicle menu). Model only: the
+-- part config string may be rewritten by the game after a spawn, and a false call would drain the pool.
+function M.replacedByPlayer(e, veh)
+  veh = veh or world.getObj(e.vid)
+  if not veh then return false end
+  local okM, mdl = pcall(function() return veh:getJBeamFilename() end)
+  if okM and type(mdl) == 'string' and e.model and e.model ~= '?' and mdl ~= e.model then return true end
+  return false
+end
+
+-- A pool car is the player's from now on: out of the pool (like a destroyed one: its model car loses its stand-in),
+-- switched on, AI off, player-usable, never taken again. The fleet spawns a replacement on its next resize.
+function M.disown(e, why)
+  if not e or e.disowned then return end
+  e.disowned = true
+  local vid = e.vid
+  local veh = world.getObj(vid)
+  if e.tdsOn then tdscompat.unequip(vid, e.tdsOn); e.tdsOn = nil end
+  if e.trailer then
+    M.byTrailer[e.trailer.vid] = nil
+    -- our own semi's trailer goes with the pool (he never drove it)
+    if e.own then local tr = world.getObj(e.trailer.vid); if tr then pcall(function() tr:delete() end) end end
+    e.trailer = nil
+  end
+  if e.car then e.car.vid = nil; e.car = nil end
+  M.byVid[vid] = nil
+  for i, x in ipairs(M.pool) do if x == e then table.remove(M.pool, i); break end end
+  local wasOwn = e.own
+  e.own, e.state = false, 'lost'
+  M.playerCars[vid] = true
+  if veh then
+    pcall(function() veh:setActive(1) end)
+    setUsable(veh, true)
+    pcall(function() veh:queueLuaCommand('ai.setMode("disabled")') end)
+    pcall(function()
+      veh:queueLuaCommand('if hwTrafficVE and hwTrafficVE.scrubControls then hwTrafficVE.scrubControls() end')
+    end)
+  end
+  M.taken = #M.pool > 0
+  M.stats.disowned = M.stats.disowned + 1
+  diag.log('W', 'real', 'pool car %d is the player\'s now (%s): out of the pool, never used again', vid, tostring(why))
+  diag.event('disown', { vid = vid, why = why })
+  if wasOwn and why ~= 'remove' then
+    local fleet = package.loaded['hwTraffic/fleet']
+    if fleet and fleet.resize then pcall(fleet.resize) end      -- a new pool car instead of the one he took
+  end
+end
+
 function M.guardPlayer()
   local ok, id = pcall(function() return be:getPlayerVehicleID(0) end)
   if not ok or type(id) ~= 'number' or id < 0 then M.playerVid = nil; return end
   M.playerVid = id
-  if M.byVid[id] or M.byTrailer[id] then
+  local e = M.byVid[id] or M.byTrailer[id]
+  if e then
+    local t = now()
+    if M.replacedByPlayer(e) then M.guardSince = nil; M.disown(e, 'replaced from the vehicle menu'); return end
     local ownId = M.ownPlayerVid
     local own = ownId and ownId ~= id and not M.byVid[ownId] and not M.byTrailer[ownId] and world.getObj(ownId)
-    local t = now()
-    if own and t - (M.guardT or -1e9) > 0.5 then
+    if not own then M.guardSince = nil; M.disown(e, 'his own car is gone'); return end
+    M.guardSince = M.guardSince or t
+    if t - M.guardSince > M.GUARD_GIVEUP_S then
+      M.guardSince = nil
+      M.disown(e, 'could not put him back into his car')
+      return
+    end
+    if t - (M.guardT or -1e9) > 0.5 then
       M.guardT = t
       local okE = pcall(function() be:enterVehicle(0, own) end)
       M.stats.playerRestored = (M.stats.playerRestored or 0) + 1
-      diag.log('W', 'real', 'the game put the player into pool car %d; %s his car %d', id,
+      diag.log('W', 'real', 'the player got into pool car %d; %s his car %d', id,
         okE and 'put him back into' or 'could not put him back into', ownId)
     end
   else
+    M.guardSince = nil
     M.ownPlayerVid = id
+    markPlayerCar(id)
   end
+end
+
+-- the game's hooks (main.lua): a vehicle he switches into or out of that is not ours is his; a pool car that was
+-- respawned as another model (vehicle menu "replace" keeps the object id) is his
+function M.onVehicleSwitched(oldId, newId)
+  markPlayerCar(oldId)
+  markPlayerCar(newId)
+end
+
+function M.onVehicleSpawned(vid)
+  local e = M.byVid[vid]
+  if e and M.replacedByPlayer(e) then M.disown(e, 'replaced from the vehicle menu') end
 end
 
 -- Parked cars must stay parked: if anything (the game's traffic or vehicle pooling) switched one back on or moved
@@ -1531,7 +1660,7 @@ local function watchdog(t)
   if M.gameTaken and gt and gt.getTrafficList then
     local me = be:getPlayerVehicleID(0)
     for _, id in ipairs(gt.getTrafficList() or {}) do
-      if id ~= me and not M.byVid[id] and not tdscompat.isTheirModCar(id) then
+      if id ~= me and not M.byVid[id] and not M.playerCars[id] and not tdscompat.isTheirModCar(id) then
         take(id); M.stats.lateTakeovers = M.stats.lateTakeovers + 1
       end
     end
@@ -1647,6 +1776,7 @@ function M.vehicleDestroyed(vid)
     te.len = te.tractorLen or te.len
     te.variant = match.classify({ len = te.len, height = te.height }).variant
   end
+  M.playerCars[vid] = nil
   local e = M.byVid[vid]
   if not e then return end
   if e.trailer then M.byTrailer[e.trailer.vid] = nil end
