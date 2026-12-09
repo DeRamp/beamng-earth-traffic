@@ -137,7 +137,9 @@ function S.player_put_into_a_pool_car_is_put_back()
     real.guardPlayer()
     T.eq(entered, nil, 'no car to go back to')
     T.eq(real.playerVid, pool.id, 'the watchdog knows which car he is in (never parked)')
+    T.eq(real.byVid[pool.id], nil, 'and it is his now: out of the pool (2026-12-09, test_player_cars)')
   end)
+  real.playerCars[pool.id], real.guardSince = nil, nil
   E.player, real.byVid[pool.id], real.ownPlayerVid, be.enterVehicle = savedP, savedB, savedO, savedEnter
   if not ok then error(err, 0) end
 end

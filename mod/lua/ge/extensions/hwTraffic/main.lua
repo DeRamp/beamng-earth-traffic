@@ -813,6 +813,7 @@ local function stepWorld(now)
     ourNeed = S.onCorridor and math.max(nReal, T.nWant or 0) or nReal,
     ownVid = function(id) return real.byVid[id] ~= nil or real.byTrailer[id] ~= nil end,
     playerVid = pv and pv:getID() or nil,
+    isPlayerCar = real.isPlayerCar,
     cam = world.camera(),
     -- start once a level and the player's car are there (on Earth: once the world is ready)
     canStart = pv ~= nil and (world.earth() == nil or world.earthReady()),
@@ -1471,6 +1472,9 @@ end
 -- ------------------------------------------------------------------ hooks
 function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then probes.onReset(vid) end end
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
+-- the player's own cars are never traffic (real.playerCars); a pool car replaced from the vehicle menu is his
+function M.onVehicleSwitched(oldId, newId) real.onVehicleSwitched(oldId, newId) end
+function M.onVehicleSpawned(vid) real.onVehicleSpawned(vid) end
 -- the game's road graph was rebuilt (BeamNG.Earth: every 150 m the player moves): soft bodies lost their routes
 function M.onNavgraphReloaded() real.onNavgraphReloaded() end
 function M.onBeamNGEarthRebased(info)

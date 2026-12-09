@@ -175,6 +175,14 @@ function M.start()
 end
 
 -- Off (switch off, mod off, level unloaded): unpin every guest; the game's traffic we started is removed.
+-- any car the player is in or has driven (real.playerCars): never deleted or parked by us
+local function playersCar(id)
+  local r = package.loaded['hwTraffic/real']
+  if r and r.isPlayerCar and r.isPlayerCar(id) then return true end
+  local ok, pid = pcall(function() return be:getPlayerVehicleID(0) end)
+  return ok and pid == id
+end
+
 function M.stop(W)
   for vid in pairs(M.guests) do unpin(vid) end
   if W then scrub(W) end
@@ -182,13 +190,22 @@ function M.stop(W)
   M.handed = {}
   for id in pairs(M.parked) do
     local veh = world.getObj(id)
-    if veh then
+    if veh and playersCar(id) then pcall(function() veh:setActive(1) end)
+    elseif veh then
       if M.ours then pcall(function() veh:delete() end)     -- out of the game's list: deleteVehicles misses it
       else call('insertTraffic', id); pcall(function() veh:setActive(1) end) end
     end
   end
   M.parked = {}
   if M.ours then
+    -- his cars out of the game's list first: deleteVehicles deletes every car in it
+    local g = gt()
+    local okL, list = pcall(function() return g and g.getTrafficList() end)
+    if okL and type(list) == 'table' then
+      local his = {}
+      for _, id in ipairs(list) do if playersCar(id) then his[#his + 1] = id end end
+      for _, id in ipairs(his) do call('removeTraffic', id, true) end
+    end
     call('deactivate', true)
     call('deleteVehicles')
     diag.log('I', 'world', 'removed the game traffic we started')
@@ -267,7 +284,8 @@ local function followHanded(cam)
 end
 
 -- ------------------------------------------------------------------ per update (5 Hz from main)
--- ctx = { W (model or nil), cor, onHighway, ourNeed, ownVid = function(vid) -> true if ours, playerVid, cam }
+-- ctx = { W (model or nil), cor, onHighway, ourNeed, ownVid = function(vid) -> true if ours, playerVid, cam,
+--         isPlayerCar = function(vid) -> true for any car the player has driven (never parked: real.playerCars) }
 function M.update(ctx)
   local g = gt()
   if not g then return end
@@ -294,13 +312,24 @@ function M.update(ctx)
   for _, id in ipairs(list) do ids[#ids + 1] = id end
   local seen = {}
   local cam = ctx.cam
+  local function his(id) return id == ctx.playerVid or (ctx.isPlayerCar and ctx.isPlayerCar(id)) end
+  -- a car we parked that he got into or has driven (switching cars): his, switched back on where it is
+  for id in pairs(M.parked) do
+    if his(id) then
+      M.parked[id] = nil
+      local veh = world.getObj(id)
+      if veh then pcall(function() veh:setActive(1) end) end
+      M.stats.unparkedPlayer = (M.stats.unparkedPlayer or 0) + 1
+      diag.event('worldUnpark', { vid = id, why = 'player' })
+    end
+  end
   local actives = {}       -- { id, veh, d, hidden } of the game's active cars (not parked this update)
   for _, id in ipairs(ids) do
     if ctx.ownVid and ctx.ownVid(id) then
       -- one of ours ended up in the game's list (its spawner, its pooling): out again, AI left as it is
       call('removeTraffic', id, false)
       M.stats.unlisted = M.stats.unlisted + 1
-    elseif id ~= ctx.playerVid and not M.parked[id] then
+    elseif not his(id) and not M.parked[id] then
       local veh = world.getObj(id)
       if veh and vehActive(veh, id) then
         local c = world.vehCentre(veh)
@@ -382,7 +411,7 @@ function M.update(ctx)
   end
   M.active, M.total = #actives + stuck, #actives + n
   for _, id in ipairs(ids) do
-    if not M.parked[id] and id ~= ctx.playerVid and not (ctx.ownVid and ctx.ownVid(id)) then
+    if not M.parked[id] and not his(id) and not (ctx.ownVid and ctx.ownVid(id)) then
       local veh = world.getObj(id)
       if veh and not vehActive(veh, id) then M.total = M.total + 1 end
     end
