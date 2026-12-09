@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.13.0'
+M.VERSION = '0.14.0'
 -- Test-build label (workflow rules, Aidan 2026-12-06): `tools/make_zip.py --prs 86,87` writes hwTraffic/buildinfo.lua
 -- into the zip, e.g. '0.12.1-test+86.87@abc1234', shown on the ESC Traffic page and in the debug window title. A
 -- release zip has no buildinfo, so BUILD is the version. Checked with FS first so a release logs no missing-module error.

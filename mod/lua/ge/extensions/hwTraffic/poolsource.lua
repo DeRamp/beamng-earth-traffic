@@ -247,11 +247,14 @@ end
 
 function M.installed() return #M.list() > 0 end
 
+local groupWeights     -- below (the pack groups' weights)
+
 -- names of the groups found, for the settings card
 function M.names()
   local out = {}
+  local gw = groupWeights(M.list())
   for _, g in ipairs(M.list()) do
-    out[#out + 1] = { name = g.name, region = g.region, cars = #g.cars, w = groupWeights(M.list())[g.name] or 1 }
+    out[#out + 1] = { name = g.name, region = g.region, cars = #g.cars, w = gw[g.name] or 1 }
   end
   return out
 end
@@ -339,7 +342,7 @@ function M.setWeight(str, key, w)
 end
 
 -- a group's weight: poolGroupMix, or the older single-group choice (poolGroup: that group only)
-local function groupWeights(groups)
+function groupWeights(groups)   -- the local declared above M.names
   local gw = M.parseWeights(config.t.poolGroupMix)
   local want = config.t.poolGroup
   if want and want ~= '' then

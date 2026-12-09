@@ -120,6 +120,19 @@ function S.main_runs_on_fake_engine()
   T.eq(main.uiSet('realDrive', 'path').values.realDrive, 'path', 'Debug page switches to our routes')
   T.eq(main.uiSet('realDrive', 'bogus').values.realDrive, 'path', 'an unknown mode is refused')
   T.eq(main.uiSet('realDrive', 'traffic').values.realDrive, 'traffic', 'and back to the game traffic mode')
+  -- semis: off by default, a dev switch on the Debug page that resizes the pool (0.14, Aidan 2026-12-09)
+  local function poolSemis()
+    local n = 0
+    for _, e in ipairs(real.pool) do if e.own and e.planned == 'truck' then n = n + 1 end end
+    for _, it in ipairs(fleet.queue) do if it.variant == 'truck' then n = n + 1 end end
+    return n
+  end
+  T.eq(config.t.semis, false, 'semis off by default')
+  T.eq(poolSemis(), 0, 'no light semi in the pool or queued while semis are off')
+  T.eq(main.uiSet('semis', true).values.semis, true, 'Debug page turns semis on')
+  T.ok(poolSemis() >= 2, 'semis on: light semis queued for the pool: ' .. poolSemis())
+  T.eq(main.uiSet('semis', false).values.semis, false, 'and off again')
+  T.eq(poolSemis(), 0, 'semis off: the queued semis are dropped')
   T.ok(puppets.stats.objects > 10, 'puppet objects: ' .. puppets.stats.objects)
   T.ok((E.calls.setPosRot or 0) > 1000, 'puppets moved: ' .. tostring(E.calls.setPosRot))
   T.ok(S2.T.stats.promotions > 3, 'promotions: ' .. S2.T.stats.promotions)

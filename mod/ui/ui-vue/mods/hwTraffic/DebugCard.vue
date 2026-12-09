@@ -17,6 +17,11 @@
       </BngSwitch>
       <p class="hw-note">On: the game's traffic AI drives soft bodies. Off: they follow the mod's routes.</p>
 
+      <BngCardHeading>Semi trucks (dev)</BngCardHeading>
+      <BngSwitch :modelValue="!!v.semis" @update:modelValue="x => set('semis', x)">Semi trucks</BngSwitch>
+      <p class="hw-note">Dev feature, still being tested. Off: trucks in the traffic data drive as cars.
+        Semis already on the road stay until they leave; Respawn pool for a clean start.</p>
+
       <BngCardHeading>Car matching</BngCardHeading>
       <BngSwitch :modelValue="!!v.matchCars" @update:modelValue="x => set('matchCars', x)">
         Swap in the same kind of car

@@ -1677,6 +1677,9 @@ local UI_SETTINGS = {
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10, preset = true },
   -- how soft bodies drive (0.12.1, Aidan: "both work great"): the game's traffic AI or our routes. Debug page.
   realDrive = { 't', 'realDrive', 'choice', { traffic = true, path = true } },
+  -- semi trucks (0.14, Aidan 2026-12-09: off by default, a dev feature on the Debug page). Off: the data's truck share
+  -- drives as cars (micro.lua), no semi in the pool or far away. Changing it resizes the pool (fleet.counts).
+  semis = { 't', 'semis', 'bool' },
 }
 M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
@@ -1802,7 +1805,7 @@ function M.uiSet(key, value)
   config[d[1]][d[2]] = value
   if d.preset then config.preset = 'Custom' end      -- a preset value changed by hand
   M.saveConfig(true)
-  if key == 'poolSize' or key:sub(1, 7) == 'poolMix' then fleet.resize() end    -- grow or shrink the pool now
+  if key == 'poolSize' or key:sub(1, 7) == 'poolMix' or key == 'semis' then fleet.resize() end    -- grow or shrink the pool now
   if key == 'poolCars' or key == 'poolRegion' or key == 'poolGroup' or key == 'poolGroupMix' or key == 'poolPicks' then
     fleet.retarget(key)
   end   -- other cars now

@@ -279,6 +279,21 @@ function S.player_picks_and_group_weights()
   reset()
 end
 
+-- the Advanced card's pack list (main.poolSourceState calls names() in a pcall, so an error there only showed as no
+-- packs installed: luacheck found names() calling groupWeights before it was declared, 0.14 release prep)
+function S.names_lists_groups_with_weights()
+  reset()
+  local saved = poolsource.groups
+  poolsource.groups = { { name = 'EU', region = 'EU', cars = { {}, {} } }, { name = 'JP', region = 'JP', cars = { {} } } }
+  config.t.poolGroupMix = 'JP=0.5'
+  local n = poolsource.names()
+  T.eq(#n, 2, 'both groups listed')
+  T.eq(n[1].name .. '/' .. n[1].cars .. '/' .. n[1].w, 'EU/2/1', 'EU: two cars, default weight')
+  T.eq(n[2].name .. '/' .. n[2].w, 'JP/0.5', 'JP: its weight')
+  poolsource.groups = saved
+  reset()
+end
+
 function S.region_must_hold_before_the_pool_changes()
   reset()
   config.t.poolRegion = 'auto'
@@ -330,7 +345,7 @@ function S.mix_changes_counts_but_every_kind_keeps_one()
   local tot = 0
   for i, k in ipairs(config.POOL) do
     tot = tot + n[i]
-    if not k.trailer then T.ok(n[i] >= 1, k.variant .. ' keeps one') end
+    if not k.trailer and not (k.semi and not config.t.semis) then T.ok(n[i] >= 1, k.variant .. ' keeps one') end
   end
   T.eq(tot, 24, 'pool size kept')
   T.ok(n[idx('suv')] > base[idx('suv')], 'more SUVs')
