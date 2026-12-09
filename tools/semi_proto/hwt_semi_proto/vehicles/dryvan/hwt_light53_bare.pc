@@ -1,0 +1,9 @@
+{
+  "format": 2,
+  "model": "dryvan",
+  "mainPartName": "hwt_light53_body_bare",
+  "parts": {},
+  "vars": {
+    "$hwt_cargo": 0
+  }
+}

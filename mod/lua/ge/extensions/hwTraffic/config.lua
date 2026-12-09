@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.13.0'
+M.VERSION = '0.14.0'
 -- Test-build label (workflow rules, Aidan 2026-12-06): `tools/make_zip.py --prs 86,87` writes hwTraffic/buildinfo.lua
 -- into the zip, e.g. '0.12.1-test+86.87@abc1234', shown on the ESC Traffic page and in the debug window title. A
 -- release zip has no buildinfo, so BUILD is the version. Checked with FS first so a release logs no missing-module error.
@@ -134,8 +134,19 @@ M.v = {
                                   -- (17: 58 %, 32: 92 %; offline, parked player, 10 min). Parked cars cost no physics
   matchSemiMismatch = 20,         -- cost of a semi for a car or a car for a semi: only ever taken when forced
   poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
+  -- where the pool's cars come from (poolsource.lua, 2026-12-07): the player's mix per body (0..3, 1 = as built; ESC >
+  -- Traffic > Advanced > Car pool), how long a new region must hold before an 'auto' pool changes, and the gap between
+  -- spawns when the pool changes cars while driving (each spawn stalls the game a little; a region change is no hurry)
+  poolMixCars = 1, poolMixSuvs = 1, poolMixPickups = 1, poolMixVans = 1,
+  poolRegionHold_s = 30,
+  poolRetargetGap_s = 4,
+  packNearMaxKB = 12000,          -- a traffic pack car's LOD 0 file over this is not used (nearbuild.lua; load stalls)
   coverBuildMs = 40,              -- LOD 1 model building per frame while the pool's loading screen is up (main.lua)
   newObjectsPerFrame = 4,         -- new LOD 0 / LOD 1 static objects made a frame (each module); the first corridor wanted ~60 at once
+  semiLead_s = 1.5,               -- a semi counts as reached this much sooner: a 21 m box needs room and time to swap in
+  semiAssetsSettle_s = 8,         -- after semiassets wrote the dry van files: no semi spawn for this long. The game hot-reloads
+                                  -- the us_semi folder ~2 s after the write and reloads every us_semi there, which put the
+                                  -- player into a parked pool semi 1.5 km away (in-game run 20261207_135840)
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
   -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
   motionMinSpeed_ms = 1.5,        -- below this the body heading stands in for the direction of travel
@@ -315,7 +326,12 @@ M.POOL = {
   { variant = 'pickup_crew', n = 1, models = { 'pickup' }, bodies = { 'pickup_crew' } },
   { variant = 'van', n = 1, models = { 'van' }, bodies = { 'van' } },
   { variant = 'van_mini', n = 1, models = { 'lansdale' }, bodies = { 'lansdale' } },
-  { variant = 'truck', n = 1, models = { 'us_semi' }, trailer = { 'dryvan' } },
+  -- the semi: our light one-vehicle semi (tractor + 53 ft box hinged at the kingpin, mod/vehicles/us_semi/hwt_articulated,
+  -- drawn with the game's own semi meshes; 0.35 ms a frame against 0.70 for the stock tractor + dryvan pair, no coupler
+  -- to fail, no trailer left behind: semi prototype 2026-12-07, PR 135). Only with config.t.semis on.
+  -- configDv: the same unit with the real dry van box, used when semiassets.lua made its meshes on this PC (fleet.lua)
+  { variant = 'truck', n = 2, models = { 'us_semi' }, config = 'hwt_articulated', configDv = 'hwt_articulated_dv',
+    semi = true },
 }
 -- simplified configs never used for highway traffic (emergency and special vehicles), by name
 M.SIMPLE_SKIP = { '_parked', 'police', 'ambulance', 'fire', 'interceptor', 'sheriff', 'patrol', 'boxtruck', 'robotvan',
@@ -384,6 +400,18 @@ M.t = {
   semis = false,                 -- semi trucks in the traffic and the pool (owner 2026-12-04: none for now, they broke
                                  -- apart, swapped in late and were driven through); true = as 0.9.2
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
+  -- the pool's cars (poolsource.lua, 2026-12-07, Aidan: regional traffic packs, optionally by world location):
+  --   poolCars   'game' = the game's simplified traffic configs; 'pack' = cars from installed traffic packs (BeamNG
+  --              vehicle groups, e.g. Agent's Simplified Realistic Traffic), the game's configs for any kind they lack;
+  --              'auto' (default, Aidan 2026-12-07 "make defaults that make sense") = 'pack' when one is installed
+  --   poolRegion 'any' = no filter; 'auto' (default) = the region the player is in (BeamNG.Earth; no filter
+  --              elsewhere, nothing known); or a region code (regions.lua)
+  --   poolGroup  one vehicle group's name, '' = every group found
+  poolCars = 'auto',
+  poolRegion = 'auto',
+  poolGroup = '',
+  poolGroupMix = '',             -- 'group=w;...': a pack group's weight, Off 0 / Rare 0.1 / Medium 0.5 (Common 1 not listed)
+  poolPicks = '',                -- 'model/family=w;...': a pack car's weight, same steps (the card's "Choose cars")
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
                                   -- the first time mid-drive); false: behind the loading screen or at a calm moment
@@ -409,6 +437,8 @@ M.t = {
   -- car looks (tools/make_meshes.py lookalike meshes, debug window > Models)
   puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
   impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near
+  farShade = true,               -- day impostors lit by the game's sun and sky, roof / side / end each its own shade
+                                 -- (farlight.lua); off = the flat unlit paint of 0.13.0
   -- all-US highway data (us/ folder, tools/build_us.py): load the road under the player when BeamNG.Earth is ready,
   -- and move the corridor along with the player in 1 km chunks (stream.lua: the traffic is carried over)
   autoLoadUS = true,

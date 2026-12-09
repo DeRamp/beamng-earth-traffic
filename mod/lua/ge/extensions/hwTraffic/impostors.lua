@@ -12,6 +12,7 @@ local ground = require('hwTraffic/ground')
 local shapes = require('hwTraffic/shapes')
 local paints = require('hwTraffic/paints')
 local fade = require('hwTraffic/fade')
+local farlight = require('hwTraffic/farlight')
 
 local M = {}
 
@@ -37,7 +38,7 @@ local GOLD = 0.6180339887
 -- variant); under impostorCabin_m a second, narrower box on top gives the cabin (a pickup or a sedan reads as such
 -- from a few hundred metres). Macro pseudo-cars get a variant and a paint from a hash of their cell and index, so
 -- they keep the same look from frame to frame. `cur` is set before each draw() call.
-local cur = { vr = nil, col = nil, alpha = 1, prof = nil }
+local cur = { vr = nil, col = nil, alpha = 1, prof = nil, cam = nil, night = false }
 local TRAILER = { 0.82, 0.82, 0.82 }
 local BODY_SHARE = { 0.40, 0.30, 0.12, 0.10, 0.08 }   -- sedan-like, SUV, pickup, van, truck (macro pseudo-cars)
 
@@ -102,16 +103,68 @@ local function faded(c)
 end
 M.faded = faded
 
+-- 0.13.1 (Aidan, 0.13.0 at sunset: "do you notice how different the far lod models look?"): lit faces
+-- (config.t.farShade, farlight.lua). The debug drawer draws unlit, so each face gets the colour the engine's light
+-- would give it: the roof by the sky (and a high sun), the side and the end the camera sees by the sky's share for a
+-- wall and how much they face the sun. Nearer than impostorCabin_m the roof and the near end are thin slabs of their
+-- own colour on the body (the body made that much smaller, so the outline is the same as before); farther, a box is
+-- one colour, the mix of what the camera sees of its faces. Same boxes as before: no new shapes.
+local TOP, SIDE, ENDC, MIX = { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }
+local RTOP, CSIDE = { 0, 0, 0, 1 }, { 0, 0, 0, 1 }
+local function hazeShare(d) return math.max(0, math.min(M.HAZE_MAX, (d - M.HAZE_START_M) / (M.HAZE_FULL_M - M.HAZE_START_M) * M.HAZE_MAX)) end
+-- the paint after the saturation kept (SAT_LIT when lit)
+local SATP = { 0, 0, 0 }
+local function sat(p, k)
+  local L = (p[1] * 0.3 + p[2] * 0.59 + p[3] * 0.11)
+  SATP[1], SATP[2], SATP[3] = L + (p[1] - L) * k, L + (p[2] - L) * k, L + (p[3] - L) * k
+  return SATP
+end
+M.SAT_LIT = 0.85
+-- the side and end normals that face the camera (plan view), and how much of each face the camera sees
+local view = { sx = 0, sy = 0, ex = 0, ey = 0, ws = 0, we = 0, wt = 0 }
+local function faces(x, y, z, dx, dy, len, width, hgt)
+  local cam = cur.cam
+  local vx, vy, vz = (cam and cam.x or x) - x, (cam and cam.y or y) - y, (cam and cam.z or z + 2) - z - hgt * 0.5
+  local n = math.sqrt(vx * vx + vy * vy + vz * vz)
+  if n < 1e-6 then n, vz = 1, 1 end
+  vx, vy, vz = vx / n, vy / n, vz / n
+  local sx, sy = -dy, dx
+  local ds = vx * sx + vy * sy
+  if ds < 0 then sx, sy, ds = -sx, -sy, -ds end
+  local ex, ey = dx, dy
+  local de = vx * ex + vy * ey
+  if de < 0 then ex, ey, de = -ex, -ey, -de end
+  view.sx, view.sy, view.ex, view.ey = sx, sy, ex, ey
+  view.ws, view.we, view.wt = len * hgt * ds, width * hgt * de, len * width * math.max(0, vz)
+  return view
+end
+-- one box, lit: dst = the mix colour; TOP/SIDE/ENDC the face colours (paint p, dark, haze share h)
+local function litBox(dst, p, dark, h, v)
+  local fl = farlight
+  fl.face(TOP, p, dark, 0, 0, 1, h)
+  fl.face(SIDE, p, dark, v.sx, v.sy, 0, h)
+  fl.face(ENDC, p, dark, v.ex, v.ey, 0, h)
+  return fl.mix(dst, TOP, v.wt, SIDE, v.ws, ENDC, v.we)
+end
+local function lit() return config.t.farShade ~= false and not cur.night end
+
 local function dayCar(x, y, z, dx, dy, d, len, width, fallback, sc)
   local vr = cur.vr
   local A = cur.alpha or 1
   if not (config.t.impostorShapes and vr) then
-    world.drawBox(x, y, z, dx, dy, len * sc, width * sc, 1.5 * sc, faded(hazed(COL, fallback, d, 1)))
+    if lit() then
+      local v = faces(x, y, z, dx, dy, len * sc, width * sc, 1.5 * sc)
+      litBox(MIX, sat(fallback, M.SAT_LIT), 1, hazeShare(d), v)
+      world.drawBox(x, y, z, dx, dy, len * sc, width * sc, 1.5 * sc, faded(MIX))
+    else
+      world.drawBox(x, y, z, dx, dy, len * sc, width * sc, 1.5 * sc, faded(hazed(COL, fallback, d, 1)))
+    end
     return 1
   end
   local p = vr.body == 5 and TRAILER or (cur.col or fallback)
-  local col = hazed(COL, p, d, 0.95)
-  col[4] = A
+  local shade = lit()
+  local h = hazeShare(d)
+  local col
   -- the outline of the car's own model when LOD 1 was made from it (meshlod.profile): roof height, bonnet line,
   -- cabin length and place; else the lookalike variant's numbers
   local pr = cur.prof
@@ -120,19 +173,61 @@ local function dayCar(x, y, z, dx, dy, d, len, width, fallback, sc)
     len, width = len * sc, width * sc
     local h1 = pr and pr.belt and math.max(0.3 * sc, math.min(pr.belt * sc, hgt - 0.3 * sc))
       or math.min(hgt * 0.62, hgt - 0.35 * sc)
-    world.drawBox(x, y, z + 0.15 * sc, dx, dy, len, width, h1 - 0.15 * sc, col)
     local cabLen = (vr.body == 2 or vr.body == 4) and len * 0.72 or len * 0.48
     local shift = vr.body == 3 and len * 0.08 or (vr.body == 2 or vr.body == 4) and -len * 0.08 or -len * 0.04
     if pr and pr.cabLen and pr.len and pr.len > 0 then
       cabLen, shift = len * pr.cabLen / pr.len, len * (pr.cabShift or 0) / pr.len
     end
-    local cab = hazed(CAB, p, d, 0.72)
-    cab[4] = A
-    world.drawBox(x + dx * shift, y + dy * shift, z + h1, dx, dy, cabLen, width * 0.86, hgt - h1, cab)
-    return 2
+    if not shade then
+      col = hazed(COL, p, d, 0.95)
+      col[4] = A
+      world.drawBox(x, y, z + 0.15 * sc, dx, dy, len, width, h1 - 0.15 * sc, col)
+      local cab = hazed(CAB, p, d, 0.72)
+      cab[4] = A
+      world.drawBox(x + dx * shift, y + dy * shift, z + h1, dx, dy, cabLen, width * 0.86, hgt - h1, cab)
+      return 2
+    end
+    local pp = sat(p, M.SAT_LIT)
+    local v = faces(x, y, z, dx, dy, len, width, hgt)
+    local fl = farlight
+    -- lower body: its side colour; the near end a slab of its own colour; its top (bonnet, boot) a slab too
+    fl.face(SIDE, pp, 0.95, v.sx, v.sy, 0, h); SIDE[4] = A
+    fl.face(ENDC, pp, 0.95, v.ex, v.ey, 0, h); ENDC[4] = A
+    fl.face(TOP, pp, 0.95, 0, 0, 1, h); TOP[4] = A
+    local t = math.max(0.03, d * 0.0003)                -- slab thickness: under a pixel's worth at any distance
+    local bh = h1 - 0.15 * sc
+    local bl = len - t
+    -- the body, its near end cut back by t (the end slab fills it)
+    world.drawBox(x - v.ex * t / 2, y - v.ey * t / 2, z + 0.15 * sc, dx, dy, bl, width, bh - t, SIDE)
+    world.drawBox(x + v.ex * (len - t) / 2, y + v.ey * (len - t) / 2, z + 0.15 * sc, dx, dy, t, width, bh - t, ENDC)
+    world.drawBox(x, y, z + 0.15 * sc + bh - t, dx, dy, len, width, t, TOP)
+    -- cabin: glass all round (dark), its roof in the paint
+    fl.face(CSIDE, pp, 0.72, v.sx, v.sy, 0, h)
+    fl.face(MIX, pp, 0.72, v.ex, v.ey, 0, h)
+    fl.mix(CSIDE, CSIDE, v.ws, MIX, v.we, MIX, 0); CSIDE[4] = A
+    fl.face(RTOP, pp, 0.95, 0, 0, 1, h); RTOP[4] = A
+    local cx, cy = x + dx * shift, y + dy * shift
+    world.drawBox(cx, cy, z + h1, dx, dy, cabLen, width * 0.86, hgt - h1 - t, CSIDE)
+    world.drawBox(cx, cy, z + hgt - t, dx, dy, cabLen, width * 0.86, t, RTOP)
+    return 5
   end
+  if shade then
+    local v = faces(x, y, z, dx, dy, len * sc, width * sc, hgt)
+    col = litBox(COL, sat(p, M.SAT_LIT), 0.95, h, v)
+  else
+    col = hazed(COL, p, d, 0.95)
+  end
+  col[4] = A
   world.drawBox(x, y, z, dx, dy, len * sc, width * sc, hgt, col)
   return 1
+end
+
+-- harness only (tools/harness/farlook_probe.lua): one day car of this paint and size, drawn as LOD 2 draws it
+function M.drawProbeCar(x, y, z, dx, dy, cam, col, len, width, height)
+  cur.vr = { body = 1, len = len, width = width, height = height }
+  cur.col, cur.cam, cur.night, cur.alpha, cur.prof = col, cam, false, 1, nil
+  local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
+  return dayCar(x, y, z, dx, dy, d, len, width, col, 1)
 end
 
 local function colorFor(night, towards)
@@ -157,6 +252,8 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   local range = maxRange
   if config.t.adaptiveRange then range = math.min(maxRange, M.effRange or maxRange) end
   local t0 = world.now()
+  cur.cam, cur.night = cam, night and true or false
+  if not night and config.t.farShade ~= false then farlight.update(t0, M.HAZE) end
   local drawn, cells = 0, 0
   local dtPhase = math.max(0, math.min(1, t - (M.lastT or t)))
   M.lastT = t
@@ -195,7 +292,14 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
       local g = math.max(1, d / M.FAR_GROW_M) * sc
       local vr = cur.vr
       local p = (vr and vr.body == 5) and TRAILER or cur.col or DAY_GREY
-      world.drawBox(x, y, z, dx, dy, len * g, width * g, ((vr and vr.height) or 1.5) * g, faded(hazed(FAR, p, d, 0.95)))
+      local hh = ((vr and vr.height) or 1.5) * g
+      local c
+      if lit() then
+        c = litBox(FAR, sat(p, M.SAT_LIT), 0.95, hazeShare(d), faces(x, y, z, dx, dy, len * g, width * g, hh))
+      else
+        c = hazed(FAR, p, d, 0.95)
+      end
+      world.drawBox(x, y, z, dx, dy, len * g, width * g, hh, faded(c))
     end
     drawn = drawn + 1
   end

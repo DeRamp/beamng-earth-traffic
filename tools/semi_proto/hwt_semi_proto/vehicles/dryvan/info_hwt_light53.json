@@ -1,0 +1,12 @@
+{
+  "Configuration": "hwt light 53ft (prototype)",
+  "Description": "Coarse-node 53 ft dry van for traffic tests.",
+  "Type": "Trailer",
+  "Population": 500,
+  "Weight": 6500,
+  "Value": 30000,
+  "Config Type": "Custom",
+  "defaultPaintName1": "White",
+  "defaultPaintName2": "White",
+  "defaultPaintName3": "White"
+}

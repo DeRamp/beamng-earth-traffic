@@ -1,0 +1,16 @@
+{
+  "Configuration": "hwt light (prototype)",
+  "Description": "Coarse-node T82 day cab tractor for traffic tests.",
+  "Type": "Truck",
+  "Population": 500,
+  "Weight": 7200,
+  "Value": 60000,
+  "Config Type": "Custom",
+  "defaultPaintName1": "Solar Yellow",
+  "defaultPaintName2": "Black",
+  "defaultPaintName3": "Black",
+  "Drivetrain": "RWD",
+  "Transmission": "Automatic",
+  "Fuel Type": "Diesel",
+  "Body Style": "Fifth Wheel Truck"
+}

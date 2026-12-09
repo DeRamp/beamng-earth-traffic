@@ -17,6 +17,11 @@
       </BngSwitch>
       <p class="hw-note">On: the game's traffic AI drives soft bodies. Off: they follow the mod's routes.</p>
 
+      <BngCardHeading>Semi trucks (dev)</BngCardHeading>
+      <BngSwitch :modelValue="!!v.semis" @update:modelValue="x => set('semis', x)">Semi trucks</BngSwitch>
+      <p class="hw-note">Dev feature, still being tested. Off: trucks in the traffic data drive as cars.
+        Semis already on the road stay until they leave; Respawn pool for a clean start.</p>
+
       <BngCardHeading>Car matching</BngCardHeading>
       <BngSwitch :modelValue="!!v.matchCars" @update:modelValue="x => set('matchCars', x)">
         Swap in the same kind of car
@@ -29,6 +34,16 @@
       <BngSwitch :modelValue="!!v.autoTakeover" @update:modelValue="x => set('autoTakeover', x)">
         Borrow the game's traffic cars
       </BngSwitch>
+
+      <BngCardHeading>Car pool</BngCardHeading>
+      <table class="hw-table" v-if="pool.kinds && pool.kinds.length">
+        <tr><th>Kind</th><th>In pool</th><th>Free</th></tr>
+        <tr v-for="k in pool.kinds" :key="k.name">
+          <td>{{ label(k.name) }}</td><td>{{ k.total }}</td><td>{{ k.free }}</td>
+        </tr>
+      </table>
+      <p class="hw-warn" v-for="w in pool.missing || []" :key="w">{{ w }}</p>
+      <BngButton label="Respawn pool" @click="set('respawnPool', true)" />
 
       <BngCardHeading>Swaps</BngCardHeading>
       <table class="hw-table">
@@ -47,8 +62,8 @@
 
 <script setup>
 import { computed } from "vue"
-import { BngCard, BngCardHeading, BngSlider, BngSwitch } from "@/common/components/base"
-import { useTraffic } from "./useTraffic.js"
+import { BngButton, BngCard, BngCardHeading, BngSlider, BngSwitch } from "@/common/components/base"
+import { useTraffic, KIND_LABEL } from "./useTraffic.js"
 
 const { state, set } = useTraffic()
 // the slider's change event may not carry the value: keep the last one it reported
@@ -56,6 +71,8 @@ const last = {}
 const num = (x, k) => (typeof x === "number" ? x : last[k])
 const v = computed(() => (state.value && state.value.values) || {})
 const m = computed(() => (state.value && state.value.match) || {})
+const pool = computed(() => (state.value && state.value.pool) || {})
+const label = n => KIND_LABEL[n] || n
 const samePct = computed(() => (m.value.matched ? Math.round((100 * m.value.sameBody) / m.value.matched) + "%" : "-"))
 const strictLabel = computed(() => {
   const c = v.value.matchMaxCost || 4

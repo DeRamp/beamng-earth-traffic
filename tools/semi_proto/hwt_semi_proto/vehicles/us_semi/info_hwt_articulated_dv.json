@@ -1,0 +1,14 @@
+{
+  "Configuration": "hwt articulated, dry van (prototype)",
+  "Description": "Look test: stock dry van meshes copied at runtime.",
+  "Type": "Truck",
+  "Population": 0,
+  "Weight": 13382,
+  "Value": 90000,
+  "Config Type": "Custom",
+  "defaultPaintName1": "Solar Yellow",
+  "defaultPaintName2": "Black",
+  "defaultPaintName3": "Black",
+  "Drivetrain": "RWD",
+  "Transmission": "Automatic"
+}

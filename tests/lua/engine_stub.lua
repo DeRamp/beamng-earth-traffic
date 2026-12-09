@@ -260,7 +260,8 @@ E.models = {
   roamer = { style = 'SUV', half = { 0.95, 2.4, 0.92 } }, hopper = { style = 'Crossover', half = { 0.93, 2.3, 0.85 } },
   pickup = { style = 'Pickup', half = { 1.0, 2.8, 0.94 } }, van = { style = 'Van', half = { 1.0, 2.68, 1.04 } },
   lansdale = { style = 'Minivan', half = { 0.96, 2.52, 0.87 } },
-  us_semi = { style = 'Semi Truck', type = 'Truck', half = { 1.27, 3.3, 1.9 } },
+  us_semi = { style = 'Semi Truck', type = 'Truck', half = { 1.27, 3.3, 1.9 },
+    configs = { hwt_articulated = { style = 'Semi Truck', half = { 1.3, 10.6, 2.0 } } } },
   dryvan = { style = 'Trailer', type = 'Trailer', half = { 1.3, 7.3, 2.0 } },
 }
 core_vehicles = {

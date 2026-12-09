@@ -52,6 +52,9 @@ FILE_AREAS = [
     (EXT + 'real.lua', ['swap', 'perf']),
     (EXT + 'match.lua', ['swap']),
     (EXT + 'fleet.lua', ['swap']),
+    (EXT + 'poolsource.lua', ['swap']),         # where pool cars come from: game configs or traffic packs, by region
+    (EXT + 'regions.lua', ['swap']),            # player's country / region from Earth lat-lon (pool region)
+    (EXT + 'semiassets.lua', ['swap']),         # the light semi's dry van meshes, made on the player's PC (pool semi)
     (EXT + 'motion.lua', ['swap']),
     (EXT + 'earthcompat.lua', ['swap']),
     (EXT + 'contactguard.lua', ['swap', 'looks']),   # draw-side guard: hides a model the player is about to reach
@@ -73,12 +76,14 @@ FILE_AREAS = [
     (EXT + 'shapes.lua', ['looks']),
     (EXT + 'paints.lua', ['looks']),
     (EXT + 'impostors.lua', ['looks', 'perf']),
+    (EXT + 'farlight.lua', ['looks', 'perf']),    # far boxes lit by the game's sun (0.13.1)
     (EXT + 'lineup.lua', ['looks']),
     (EXT + 'lampglow.lua', ['looks']),          # model-car lamps as glows (0.11.0, issue #40)
     # capture: in the per-frame draw path (main: not capture.running() and nearmodels.canDraw), moves the player,
     # and takes the lod0 / lod1 / materials screenshots
     (EXT + 'capture.lua', ['looks', 'core']),
     ('mod/art/*', ['looks']),
+    ('mod/vehicles/*', ['swap', 'looks']),      # the light semi (hwt_articulated, pool truck kind)
     # where the road and its lanes are
     (EXT + 'corridor.lua', ['road', 'sim']),
     (EXT + 'ground.lua', ['road']),
@@ -162,7 +167,7 @@ AREA_SUITES = {
     'sim': ['drive-i405', 'drive-i405-noon', 'drive-i405-early', 'drive-i5-am', 'stall-i405', 'drive-shoulder-jam',
             'drive-median-jam', 'jitter-i405', 'long-i405', 'contact-noon'],
     'looks': ['materials', 'lod0', 'lod1', 'lod-cycle', 'drive-i405-night', 'perf-parked', 'perf-parts',
-              'jitter-i405', 'first-load', 'diag-paint'],
+              'jitter-i405', 'first-load', 'diag-paint', 'diag-farlook'],
     'road': ['audit-i90', 'audit-i405', 'audit-i40-abq', 'audit-i40-hops', 'gap-i90', 'structures', 'bridge-ramps',
              'drive-ut-i80', 'drive-ut-i215', 'drive-i5-lanes', 'lanes-i405', 'lanes-ut-i80', 'lanes-i5',
              'diag-ut-edges', 'diag-i405-edges', 'grade-swaps', 'diag-ramps-i405', 'diag-ramps-ut-i80',
@@ -185,6 +190,10 @@ AREA_SUITES = {
 }
 # never picked by a change, and left out of --release: setup-only suites to look round by hand
 MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trace, no pass/fail
+# semi-*: vanilla-game benches for the light semi plan (no_mod: they never load hwTraffic, so no mod change needs them)
+MANUAL |= {'semi-bench', 'semi-crash', 'semi-static', 'semi-spike'}
+MANUAL |= {'semi-proto-dyn', 'semi-proto-crash', 'semi-proto-bench', 'semi-proto-shots', 'semi-proto-brake', 'semi-proto-bench-ab',
+          'semi-proto-assets', 'semi-proto-assets-end', 'semi-proto-dv', 'semi-proto-bench-dv', 'semi-proto-shake', 'semi-proto-render', 'semi-pool', 'semi-proto-assets-quick'}
 
 
 def git(*args):

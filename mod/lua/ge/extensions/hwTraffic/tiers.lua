@@ -120,6 +120,8 @@ function M.reach(c, pm)
     local tp = predictContact(c, pm)
     if tp and tp < r then r = tp end
   end
+  -- a semi swaps in earlier: its 21 m box needs a clear spot and a moment to settle (2026-12-04: swapped in at reach 0)
+  if c.truck and r > 0 then r = max(0, r - (v.semiLead_s or 0)) end
   return r, gap
 end
 
