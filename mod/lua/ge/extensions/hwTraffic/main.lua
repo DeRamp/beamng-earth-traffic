@@ -1818,12 +1818,12 @@ end
 function M.resetDefaults()
   local D = M.DEFAULTS
   if not D then return false end
-  local pool = config.v.poolSize
+  local pool, semis = config.v.poolSize, config.t.semis
   for k, v in pairs(D.v) do config.v[k] = v end
   for k, v in pairs(D.t) do config.t[k] = v end
   config.applyPreset(config.DEFAULT_PRESET)
   M.saveConfig(true)
-  if config.v.poolSize ~= pool then fleet.resize() end
+  if config.v.poolSize ~= pool or config.t.semis ~= semis then fleet.resize() end   -- semis: the dev switch back off
   msg('settings reset to defaults')
   return true
 end
