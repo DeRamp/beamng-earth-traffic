@@ -2182,3 +2182,76 @@ SUITES['semi-pool'] = {
         'save': 'semipool_contact_gate'},
        {'do': 'lua', 'code': _SEMIPOOL_GATE, 'timeout': 10, 'save': 'semipool_gate'}],
 }
+
+
+# ------------------------------------------------------------------ motion lab (Gridmap, vanilla game)
+# Aidan 2026-12-11: "the LOD cars look like a lower FPS ... build a system for gridmap that compares movement so we can
+# quickly iterate", each test 1-2 minutes once the game is loaded, the game left open between tests (the lab is
+# reloaded by sending tools/harness/motionlab.lua again). Plan: https://claude.ai/artifact/VoUPJGeaQcZXWDxsWCb7YR
+# A soft-body car (lane A) and test meshes (TSStatic, lanes B and C) cross a static top-down camera at 60 mph; the
+# screen is recorded (run.py 'capture'). Results and the clip: python tools/harness/motionlab_report.py runs/<run>
+#   python tools/harness/run.py --suite motionlab-dyn --asked --keep-game     # first: launches Gridmap, stays open
+#   python tools/harness/run.py --suite motionlab-dyn --asked --attach        # then: each test in the open game
+_ML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'motionlab.lua'), encoding='utf-8').read()
+LEVEL_GRIDMAP = '/levels/gridmap_v2/main.level.json'
+ML_PASSES = 3
+
+
+def _ml(fn, save=None, timeout=60, check=False, **kw):
+    """A call into __motionLab (lanes as Lua tables: kw values that are dicts)."""
+    def val(v):
+        if isinstance(v, dict):
+            return '{' + ', '.join(f'{k} = {val(x)}' for k, x in v.items()) + '}'
+        return _lua_val(v)
+    code = f'local r = __motionLab.{fn}({val(kw)})\n'
+    if check:
+        code += "if type(r) == 'table' and r.ok == false then error(tostring(r.err or 'failed')) end\n"
+    step = {'do': 'lua', 'code': code + 'return r', 'timeout': timeout}
+    if save:
+        step['save'] = save
+    return step
+
+
+ML_START = [
+    # Aidan drives at 60 fps with vsync on (2026-12-11): the same here (TEST folder settings only); the unfocused-window
+    # 30 fps cap off
+    {'do': 'lua', 'code': "settings.setValue('fpsLimitBackgroundEnabled', false); settings.setValue('vsync', true); "
+                          "return { bg = settings.getValue('fpsLimitBackgroundEnabled'), vsync = settings.getValue('vsync'), "
+                          "limit = settings.getValue('fpsLimitEnabled') }", 'save': 'ml_settings'},
+    {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_GRIDMAP, 'timeout': 60},
+    {'poll': "local v = be:getPlayerVehicle(0); local l = getMissionFilename and getMissionFilename() or ''; "
+             "return { done = v ~= nil and l:find('gridmap_v2', 1, true) ~= nil, level = l }",
+     'every': 1, 'max_s': 300, 'save': 'level'},
+    {'do': 'setTime', 'hour': 12, 'play': False},
+    # (re)install the lab: this is the reload, the old lab's meshes are deleted first
+    {'do': 'lua', 'code': _ML + '\n', 'timeout': 30, 'save': 'ml_install'},
+    {'do': 'lua', 'code': "if rawget(_G, 'hwTraffic_main') then error('hwTraffic_main is loaded: not a vanilla run') "
+                          "end return true"},
+    _ml('setup', save='ml_setup', check=True, timeout=60),
+    {'sleep': 2},
+]
+
+
+def ml_case(name, B, C, passes=ML_PASSES):
+    """One case: the screen is recorded while lanes B and C run `passes` passes beside the soft-body car."""
+    return [{'capture': 'start', 'name': 'capture_' + name},
+            _ml('case', save='case_' + name, check=True, name=name, passes=passes, B=B, C=C),
+            {'poll': 'return __motionLab.done()', 'every': 1, 'max_s': 30 * passes + 20, 'save': 'done_' + name},
+            {'capture': 'stop'}]
+
+
+ML_CASES = {
+    # the dynamic flag (rendering research 2026-12-11: the game sets it on every TSStatic it moves smoothly; ours never)
+    'dyn': ({'dynamic': False}, {'dynamic': True}),
+    # the same with the lanes swapped: a lane-position effect cannot pass for the flag
+    'dyn-swap': ({'dynamic': True}, {'dynamic': False}),
+    # controls: B = known bad (moved every second frame: must read as ~50% fresh frames), C = moved in onUpdate on its
+    # dtSim (the mod's timing before PR 86)
+    'ctrl': ({'every': 2}, {'hook': 'upd'}),
+    # the markers alone (known good: drawn the frame they are queued)
+    'markers': ({'kind': 'marker'}, {'kind': 'marker'}),
+}
+for _n, (_b, _c) in ML_CASES.items():
+    SUITES['motionlab-' + _n] = {'no_mod': True, 'attach_no_install': True, 'steps': ML_START + ml_case(_n, _b, _c)}
+# setup only: launch Gridmap with the lab ready (then --attach the cases)
+SUITES['motionlab-setup'] = {'no_mod': True, 'attach_no_install': True, 'steps': ML_START}

@@ -52,6 +52,10 @@ DEFAULTS = {
     'heartbeat_timeout_s': 60,
     'start_timeout_s': 300,
     'runs_dir': os.path.join(ROOT, 'runs'),
+    # screen capture for 'capture' steps (the motion lab): ffmpeg on PATH or a full path; the input arguments (the
+    # desktop of the primary screen at 60 fps; ddagrab is an alternative on ffmpeg 6+)
+    'ffmpeg': 'ffmpeg',
+    'capture_input': ['-f', 'gdigrab', '-framerate', '60', '-draw_mouse', '0', '-i', 'desktop'],
 }
 
 
@@ -386,11 +390,45 @@ class Runner:
                 self.watch(st['sleep'])
             elif 'mark' in st:
                 self.mb.send('mark', name=st['mark'])
+            elif 'capture' in st:
+                # {'capture': 'start' | 'stop', 'name': file stem}: records the screen to the run folder (motion lab)
+                rec['capture'] = self.capture(st['capture'], st.get('name', 'capture'))
         finally:
             rec['dt'] = round(time.time() - rec['t0'], 1)
             self.steps.append(rec)
             self.log(f'  step {i}: {json.dumps(rec["step"])[:100]} ({rec["dt"]} s)'
                      + (f' -> {json.dumps(rec.get("reply"))[:200]}' if rec.get('reply') else ''))
+
+
+def _capture(self, what, name):
+    if what == 'start':
+        if getattr(self, 'cap', None):
+            self.capture('stop', None)
+        path = os.path.join(self.out, name + '.mp4')
+        cmd = [self.cfg['ffmpeg'], '-y', '-hide_banner', '-loglevel', 'error'] + list(self.cfg['capture_input']) + [
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '14', '-pix_fmt', 'yuv420p', path]
+        self.log('capture: ' + ' '.join(cmd))
+        try:
+            self.cap = (subprocess.Popen(cmd, stdin=subprocess.PIPE), path)
+        except OSError as e:
+            raise HarnessError(f'ffmpeg did not start ({e}): install it or set "ffmpeg" in local.json')
+        time.sleep(1.0)
+        if self.cap[0].poll() is not None:
+            raise HarnessError(f'ffmpeg exited at once (code {self.cap[0].returncode}): see the runner log')
+        return {'file': path}
+    cap = getattr(self, 'cap', None)
+    if not cap:
+        return {'err': 'no capture running'}
+    proc, path = cap
+    self.cap = None
+    try:
+        proc.communicate(b'q', timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    return {'file': path, 'code': proc.returncode, 'bytes': os.path.getsize(path) if os.path.isfile(path) else 0}
+
+
+Runner.capture = _capture
 
 
 def collect(cfg, mb, out_dir, log_offsets, log):
@@ -484,6 +522,8 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
         log('RUN FAILED: ' + crashed)
         log(traceback.format_exc())
     finally:
+        if getattr(r, 'cap', None):
+            r.capture('stop', None)
         if r.mb:
             try:
                 r.mb.send('record', on=False, timeout=5)
@@ -587,7 +627,8 @@ def main(argv=None):
             kill_game(cfg, None, print)
         attach = a.attach or (same_game and game_running(cfg))
         code, out = run_suite(cfg, name, asked=a.asked, attach=attach, keep_game=a.keep_game or not last,
-                              baseline=baseline, mod_from=a.mod_from, overlay=a.overlay, skip_install=attach and k > 0)
+                              baseline=baseline, mod_from=a.mod_from, overlay=a.overlay,
+                              skip_install=attach and (k > 0 or bool(SUITES[name].get('attach_no_install'))))
         print(open(os.path.join(out, 'report.md'), encoding='utf-8').read())
         worst = max(worst, code)
     if len(names) > 1 and not a.keep_game and game_running(cfg):

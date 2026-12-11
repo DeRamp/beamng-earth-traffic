@@ -33,6 +33,9 @@ local st = {
 }
 M.st = st
 M.hooks, M.hookErr = {}, {}
+-- per-frame hooks run in onPreRender (after this frame's physics, before it is drawn): M.preHooks[name] =
+-- fn(dtReal, dtSim, dtRaw). The motion lab (tools/harness/motionlab.lua) places its test meshes there, as the mod does.
+M.preHooks = {}
 
 -- ------------------------------------------------------------------ files (real paths, plain io: no VFS cache)
 local function encode(v) return require('hwTraffic/diag').json(v) end
@@ -516,6 +519,13 @@ function M.onUpdate(dtReal, dtSim)
     writeAtomic(M.path('heartbeat.json'), encode(hb))
     if tele.on then tele.write({ k = 'hb', t = clock(), fps = st.fps, frameMsMax = st.lastMax, ready = hb.ready,
       objects = hb.objects, auto = hb.auto, autoScale = hb.autoScale }) end
+  end
+end
+
+function M.onPreRender(dtReal, dtSim, dtRaw)
+  for name, fn in pairs(M.preHooks) do
+    local ok, err = pcall(fn, dtReal, dtSim, dtRaw)
+    if not ok then M.preHooks[name] = nil; M.hookErr[name] = tostring(err) end
   end
 end
 

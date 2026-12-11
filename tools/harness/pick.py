@@ -194,6 +194,8 @@ MANUAL = {'setup', 'i405-setup', 'frames-i405'}   # frames-i405: diagnostic trac
 MANUAL |= {'semi-bench', 'semi-crash', 'semi-static', 'semi-spike'}
 MANUAL |= {'semi-proto-dyn', 'semi-proto-crash', 'semi-proto-bench', 'semi-proto-shots', 'semi-proto-brake', 'semi-proto-bench-ab',
           'semi-proto-assets', 'semi-proto-assets-end', 'semi-proto-dv', 'semi-proto-bench-dv', 'semi-proto-shake', 'semi-proto-render', 'semi-pool', 'semi-proto-assets-quick'}
+# motionlab-*: the Gridmap motion lab (vanilla game, diagnostics with clips, run by hand: tools/harness/motionlab.lua)
+MANUAL |= {'motionlab-setup', 'motionlab-dyn', 'motionlab-dyn-swap', 'motionlab-ctrl', 'motionlab-markers'}
 
 
 def git(*args):
