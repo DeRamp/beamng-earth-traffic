@@ -27,7 +27,7 @@ rawset(_G, '__motionLab', ML)
 ML.SPEED = 26.8224          -- m/s, 60 mph
 ML.HALF = 150               -- m: a pass runs from 150 m before the camera's centre to 150 m after it
 ML.LANE_W = 8               -- m between lanes A (0), B (8), C (16); markers at +4 beside B and C
-ML.CAM_H = 80               -- m above the road
+ML.CAM_H = 55               -- m above the road (contrarian 2026-12-11: 80 m left a frame's step ~2.6 px)
 ML.CAM_FOV = 60
 ML.SETTLE_S = 1.0           -- s after the launch kick before a pass is recorded
 local COLS
@@ -165,6 +165,11 @@ local function meshPath(a)
   return '/art/shapes/hwTraffic/sedan.dae'
 end
 
+local function fileThere(p)
+  local ok, r = pcall(function() return FS:fileExists(p) end)
+  return ok and r
+end
+
 local function newMesh(shape, dynamic)
   local o = createObject('TSStatic')
   o:setField('shapeName', 0, shape)
@@ -214,6 +219,7 @@ function ML.case(a)
   if not vehObj() then return { ok = false, err = 'the lane A car is gone' } end
   ML.clearAll()
   local shape = meshPath(a)
+  if not fileThere(shape) then return { ok = false, err = 'mesh file not found: ' .. tostring(shape) } end
   ML.caseName, ML.passes, ML.pass = a.name or 'case', a.passes or 3, 0
   ML.speed = a.speed or ML.SPEED
   local rec = { k = 'case', name = ML.caseName, passes = ML.passes, speed = ML.speed, shape = shape, lanes = {} }
@@ -256,11 +262,15 @@ function ML.startPass()
   local veh = vehObj()
   local p = ML.at(-ML.HALF - ML.speed * ML.SETTLE_S - 10, 0, 0)
   local up = vec3(0, 0, 1)
+  -- the ref node's own height above the ground where the car stands now, kept at the start (no wheels in the ground)
+  local rx, ry, rz = refNode(veh)
+  local gz = groundZ(rx, ry, rz)
+  local hRef = gz and math.max(0.2, math.min(1.5, rz - gz)) or 0.6
   local okT, err = pcall(function()
     local curRot = quatFromDir(veh:getDirectionVector(), veh:getDirectionVectorUp())
     local tgtRot = quatFromDir(ML.u, up)
     local d = curRot:inversed() * tgtRot
-    veh:setClusterPosRelRot(-1, p.x, p.y, p.z + 0.4, d.x, d.y, d.z, d.w)
+    veh:setClusterPosRelRot(-1, p.x, p.y, p.z + hRef + 0.05, d.x, d.y, d.z, d.w)
     -- scale 0: the velocity it had is dropped, the set speed along the line is given (as real.teleVel)
     veh:applyClusterVelocityScaleAdd(-1, 0, ML.u.x * ML.speed, ML.u.y * ML.speed, 0)
   end)
@@ -372,7 +382,7 @@ function ML.preRender(dtReal, dtSim, dtRaw)
   local sA, latA = lineCoords(px, py)
   local row = { ML.pass, st.frame, r3(clock()), r3((dtReal or 0) * 1000), r3((st.updDt or 0) * 1000),
     r3((dtSim or 0) * 1000), r3((dtRaw or 0) * 1000), r3(sA), r3(latA) }
-  MARK_C = MARK_C or ColorF(1, 0, 1, 1)
+  MARK_C = MARK_C or ColorF(1, 1, 1, 1)     -- white: far from Gridmap's grey in every channel
   for _, key in ipairs({ 'B', 'C' }) do
     local L = ML.lanes[key]
     local called = L and L.calledThis or 0

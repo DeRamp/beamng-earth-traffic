@@ -9,7 +9,8 @@ numbers written on it).
 Needs numpy and ffmpeg (+ ffprobe) on PATH. Writes runs/<run>/motionlab.json, motionlab.md and clip_<case>.mp4.
 
 Video metrics (plan doc: https://claude.ai/artifact/VoUPJGeaQcZXWDxsWCb7YR, "Metrics and pass/fail"):
-  The camera never moves, so the background is the per-pixel median of the frames; each object is found in its own
+  The camera never moves, so the background is the per-pixel median of sampled frames (RGB, largest channel
+  difference); each object is found in its own
   horizontal band (lanes run along screen x: soft-body car A at the bottom, then B, B's marker, C, C's marker).
   V1 fresh: of the captured frames where the soft-body car moved, the share where the object moved too. A recorder
      that doubles or drops a frame does it to both, so the ratio is the object's own update rate against the car's.
@@ -29,7 +30,7 @@ import sys
 
 import numpy as np
 
-W_ANALYSE = 960          # frames are analysed at this width (gray)
+W_ANALYSE = 1280         # frames are analysed at this width (RGB)
 SPEED = 26.8224
 LAT = {'A': 0, 'B': 8, 'mB': 12, 'C': 16, 'mC': 20}   # m, for reference (motionlab.lua LANE_W)
 LABEL = {'A': 'soft body (physics)', 'B': 'lane B', 'mB': 'B marker', 'C': 'lane C', 'mC': 'C marker'}
@@ -89,14 +90,19 @@ def probe(path):
     return int(st['width']), int(st['height']), float(num) / float(den)
 
 
-def frames_gray(path, w, h):
-    """All frames as uint8 (n, h2, W_ANALYSE)."""
-    h2 = int(round(h * W_ANALYSE / w / 2)) * 2
-    p = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vf', f'scale={W_ANALYSE}:{h2}', '-f', 'rawvideo',
-                        '-pix_fmt', 'gray', '-'], capture_output=True)
-    buf = np.frombuffer(p.stdout, dtype=np.uint8)
-    n = len(buf) // (h2 * W_ANALYSE)
-    return buf[:n * h2 * W_ANALYSE].reshape(n, h2, W_ANALYSE), h2
+def _stream(path, w2, h2, select=None):
+    """Frames as uint8 (h2, w2, 3), one at a time (a 40 s capture does not fit in memory at once)."""
+    vf = (f"select='not(mod(n\\,{select}))'," if select else '') + f'scale={w2}:{h2}'
+    cmd = ['ffmpeg', '-v', 'error', '-i', path, '-vf', vf] + (['-vsync', '0'] if select else []) + \
+        ['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    n = w2 * h2 * 3
+    while True:
+        b = p.stdout.read(n)
+        if len(b) < n:
+            break
+        yield np.frombuffer(b, dtype=np.uint8).reshape(h2, w2, 3)
+    p.wait()
 
 
 def bands_of(mask_rows, min_h=3, gap=2):
@@ -116,35 +122,64 @@ def bands_of(mask_rows, min_h=3, gap=2):
     return out
 
 
-def track(fr, expected):
+def lateral_order_ok(bands, expected):
+    """The band centres must be spaced like the lanes' lateral offsets, in the order given (top of the screen first);
+    returns 'ok', 'reversed' (lanes run the other way up the screen) or 'bad'."""
+    c = np.array([(a + b) / 2 for a, b in bands])
+    lat = np.array([LAT[k] for k in expected], dtype=float)
+    if len(c) < 3:
+        return 'ok'
+    def fit(cc, ll):
+        g, l = np.diff(cc), np.abs(np.diff(ll))
+        r = g / l
+        return np.all(r > 0) and r.max() / r.min() < 1.35
+    if fit(c, lat):
+        return 'ok'
+    if fit(c, lat[::-1]):
+        return 'reversed'
+    return 'bad'
+
+
+def diff_mask(f, bg):
+    return np.abs(f.astype(np.int16) - bg).max(axis=2) > 30
+
+
+def track(path, w, h, expected):
     """expected: object keys present, top of the screen first (highest lateral offset first).
-    Returns ({key: x centroid per frame (nan when not fully in view)}, bands, note)."""
-    n, h, w = fr.shape
-    idx = np.linspace(0, n - 1, min(n, 240)).astype(int)
-    bg = np.median(fr[idx], axis=0).astype(np.int16)
-    act_rows = np.zeros(h, dtype=np.int64)
-    masks = []
-    for i in range(n):
-        m = np.abs(fr[i].astype(np.int16) - bg) > 28
-        masks.append(m)
-        act_rows += m.sum(axis=1)
-    # a row belongs to a lane when objects pass over it in a fair share of frames
+    Returns ({key: x centroid per frame (nan when not fully in view)}, bands, note, h2)."""
+    w2 = W_ANALYSE
+    h2 = int(round(h * w2 / w / 2)) * 2
+    sample = [f.astype(np.int16) for f in _stream(path, w2, h2, select=8)]
+    if not sample:
+        return {}, [], 'no frames', h2
+    idx = np.linspace(0, len(sample) - 1, min(len(sample), 160)).astype(int)
+    bg = np.median(np.stack([sample[i] for i in idx]), axis=0).astype(np.int16)
+    del sample
+    act_rows = np.zeros(h2, dtype=np.int64)
+    for f in _stream(path, w2, h2):
+        act_rows += diff_mask(f, bg).sum(axis=1)
     bands = bands_of(act_rows > max(30, 0.02 * act_rows.max()))
-    note = None
     if len(bands) != len(expected):
-        note = f'{len(bands)} bands found on screen for {len(expected)} objects ({bands}): tracking skipped'
-        return {}, bands, note
-    xs = {k: np.full(n, np.nan) for k in expected}
-    cols = np.arange(w, dtype=np.float64)
-    for i, m in enumerate(masks):
+        return {}, bands, f'{len(bands)} bands found on screen for {len(expected)} objects ({bands}): tracking skipped', h2
+    order = lateral_order_ok(bands, expected)
+    note = None
+    if order == 'reversed':
+        expected = expected[::-1]
+        note = 'lanes run up the screen the other way: band order reversed'
+    elif order == 'bad':
+        return {}, bands, f'band spacing does not match the lanes ({bands}): tracking skipped', h2
+    xs = {k: [] for k in expected}
+    cols = np.arange(w2, dtype=np.float64)
+    for f in _stream(path, w2, h2):
+        m = diff_mask(f, bg)
         for k, (r0, r1) in zip(expected, bands):
-            sub = m[r0:r1 + 1]
-            colw = sub.sum(axis=0).astype(np.float64)
+            colw = m[r0:r1 + 1].sum(axis=0).astype(np.float64)
             on = np.where(colw > 0)[0]
-            if len(on) < 3 or on[0] < 4 or on[-1] > w - 5:
-                continue          # not there, or cut by the frame's edge
-            xs[k][i] = float((colw * cols).sum() / colw.sum())
-    return xs, bands, note
+            if len(on) < 3 or on[0] < 4 or on[-1] > w2 - 5:
+                xs[k].append(np.nan)          # not there, or cut by the frame's edge
+            else:
+                xs[k].append(float((colw * cols).sum() / colw.sum()))
+    return {k: np.array(v) for k, v in xs.items()}, bands, note, h2
 
 
 def video_metrics(xs, fps):
@@ -162,11 +197,11 @@ def video_metrics(xs, fps):
         step = np.abs(d[ok])
         stepA = np.abs(dA[ok])
         fresh = float(np.mean(step >= 0.3 * stepA))
-        # steps against the soft-body car's median step in the same frames (an object that moves every second frame
-        # has a median step of 0 and a biggest step of 2 car steps)
+        # biggest step against the soft-body car's step IN THE SAME FRAME (contrarian 2026-12-11: a frame the recorder
+        # dropped doubles every object's step, the car's too; an object moved every second frame reads 2.0)
         med = float(np.median(stepA))
         out[k] = {'frames': int(ok.sum()), 'fresh': fresh, 'evenness': float(np.std(step) / max(1e-9, np.mean(step))),
-                  'maxStepRatio': float(np.max(step) / max(1e-9, med)), 'stepPx': med,
+                  'maxStepRatio': float(np.percentile(step / np.maximum(stepA, 1e-9), 99.5)), 'stepPx': med,
                   'drawnFps': fresh * fps}
     for mesh, mark in (('B', 'mB'), ('C', 'mC')):
         if mesh in xs and mark in xs:
@@ -261,7 +296,6 @@ def main(argv=None):
         caps = sorted(glob.glob(os.path.join(a.run, f'capture_{name}.mp4')))
         if caps:
             w, h, fps = probe(caps[0])
-            fr, h2 = frames_gray(caps[0], w, h)
             expected = []
             for k in ('mC', 'C', 'mB', 'B'):
                 lane = lanes.get(k[-1]) or {}
@@ -271,8 +305,17 @@ def main(argv=None):
                 elif not k.startswith('m') and kind == 'mesh':
                     expected.append(k)
             expected.append('A')
-            xs, bands, note = track(fr, expected)
+            xs, bands, note, h2 = track(caps[0], w, h, expected)
             vm = video_metrics(xs, fps)
+            # the run is valid only if the recording saw the soft-body car move in almost every frame (a recorder that
+            # repeats frames hides a mesh that skips them)
+            va = vm.get('A') or {}
+            nA = np.isfinite(xs['A']).sum() if 'A' in xs else 0
+            moving = float(np.mean(np.abs(np.diff(xs['A'])[np.isfinite(np.diff(xs['A']))]) >= 0.5)) if nA > 10 else 0.0
+            res['recordingFresh'] = moving
+            if moving < 0.95:
+                note = (note + '; ' if note else '') + (f'RUN NOT TRUSTED: the soft-body car moved in only '
+                                                         f'{moving * 100:.0f}% of recorded frames (recorder repeats frames)')
             for k in vm:
                 vm[k]['verdict'] = verdict(vm[k], vm.get('A', {})) if k != 'A' else 'reference'
             res.update({'video': vm, 'bands': bands, 'fps': fps, 'note': note, 'capture': os.path.basename(caps[0])})

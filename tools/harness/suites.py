@@ -2215,9 +2215,13 @@ def _ml(fn, save=None, timeout=60, check=False, **kw):
 ML_START = [
     # Aidan drives at 60 fps with vsync on (2026-12-11): the same here (TEST folder settings only); the unfocused-window
     # 30 fps cap off
+    # and the limiter at 60 (contrarian 2026-12-11: vsync alone on a 144 Hz screen gives 144 fps, more than the 60 fps
+    # recording sees); read back, so the report can tell
     {'do': 'lua', 'code': "settings.setValue('fpsLimitBackgroundEnabled', false); settings.setValue('vsync', true); "
+                          "settings.setValue('fpsLimitEnabled', true); settings.setValue('fpsLimit', 60); "
                           "return { bg = settings.getValue('fpsLimitBackgroundEnabled'), vsync = settings.getValue('vsync'), "
-                          "limit = settings.getValue('fpsLimitEnabled') }", 'save': 'ml_settings'},
+                          "limitOn = settings.getValue('fpsLimitEnabled'), limit = settings.getValue('fpsLimit') }",
+     'save': 'ml_settings'},
     {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_GRIDMAP, 'timeout': 60},
     {'poll': "local v = be:getPlayerVehicle(0); local l = getMissionFilename and getMissionFilename() or ''; "
              "return { done = v ~= nil and l:find('gridmap_v2', 1, true) ~= nil, level = l }",
