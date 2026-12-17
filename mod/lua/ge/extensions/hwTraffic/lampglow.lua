@@ -72,6 +72,8 @@ local function newItem()
   o:setField('decalType', 0, 'None')
   o:setField('castShadows', 0, 'false')
   o.useInstanceRenderData, o.canSave = true, false
+  local config = package.loaded['hwTraffic/config']
+  if config and config.markMoving then config.markMoving(o) end
   o:setField('instanceColor', 0, '1 1 1 0')
   o:setHidden(true)
   o:registerObject('')

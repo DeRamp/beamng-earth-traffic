@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.14.0'
+M.VERSION = '0.14.1'
 -- Test-build label (workflow rules, Aidan 2026-12-06): `tools/make_zip.py --prs 86,87` writes hwTraffic/buildinfo.lua
 -- into the zip, e.g. '0.12.1-test+86.87@abc1234', shown on the ESC Traffic page and in the debug window title. A
 -- release zip has no buildinfo, so BUILD is the version. Checked with FS first so a release logs no missing-module error.
@@ -420,6 +420,10 @@ M.t = {
                                  -- (micro.pose); off = 0.11.0's straight lines and sharp corners
   drawPreRender = true,          -- model cars are placed in onPreRender (after the frame's physics); off = in onUpdate
   playerClock = true,            -- ... at this frame's physics time, the player's (main.drawClock); off = the model's own time
+  movingModels = true,           -- model-car meshes are made with the engine's `dynamic` flag, as the game does for every
+                                 -- TSStatic it moves (arrowGPS.lua, trafficSignals.lua; BeamNG.Earth's own tiles): a
+                                 -- non-dynamic static is drawn as scenery (cached sun shadows), so a moved one steps.
+                                 -- Off = 0.14.0 behaviour. Set before registerObject; changing it remakes the meshes.
   modelTilt = true,              -- model cars pitch and roll with the ground under their wheels (ground.carTilt);
                                  -- off = drawn level as in 0.11.0
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
@@ -526,6 +530,13 @@ function M.autoUpdate(now, frameMs, dt)
   if a.over >= 1.0 and a.scale > 0.2 then change(-1, string.format('frame %.1f ms > %.1f', frameMs, target)); a.over = 0 end
   if a.under >= 5.0 and a.scale < 1.0 then change(1, string.format('frame %.1f ms < %.1f', frameMs, target)); a.under = 0 end
   return a.scale
+end
+
+-- Called by every maker of a moving TSStatic (puppets, nearmodels, lampglow) before registerObject.
+function M.markMoving(o)
+  if M.t.movingModels == false then return end
+  pcall(function() o.dynamic = true end)
+  pcall(function() o:setField('dynamic', 0, 'true') end)
 end
 
 function M.nearBudget() return M.v.nearCap end   -- never trimmed by auto mode: the range shrinks instead

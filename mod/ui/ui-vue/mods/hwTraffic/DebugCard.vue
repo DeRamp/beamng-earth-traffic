@@ -17,6 +17,13 @@
       </BngSwitch>
       <p class="hw-note">On: the game's traffic AI drives soft bodies. Off: they follow the mod's routes.</p>
 
+      <BngCardHeading>Model car motion (test)</BngCardHeading>
+      <BngSwitch :modelValue="v.movingModels !== false" @update:modelValue="x => set('movingModels', x)">
+        Mark model cars as moving
+      </BngSwitch>
+      <p class="hw-note">On: model cars are drawn like the game's own moving objects (smoother). Off: as in 0.14.0.
+        Switching remakes the model cars (a short hitch).</p>
+
       <BngCardHeading>Semi trucks (dev)</BngCardHeading>
       <BngSwitch :modelValue="!!v.semis" @update:modelValue="x => set('semis', x)">Semi trucks</BngSwitch>
       <p class="hw-note">Dev feature, still being tested. Off: trucks in the traffic data drive as cars.
