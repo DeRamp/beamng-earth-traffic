@@ -397,6 +397,7 @@ local function newObject(shape)
   o:setField('decalType', 0, 'None')
   o:setField('castShadows', 0, 'true')
   o.useInstanceRenderData, o.canSave = true, false
+  config.markMoving(o)
   o:setField('instanceColor', 0, '1 1 1 1')
   o:setHidden(true)
   o:registerObject('')

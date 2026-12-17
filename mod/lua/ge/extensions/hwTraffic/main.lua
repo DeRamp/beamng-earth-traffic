@@ -47,7 +47,7 @@ local earthroads = require('hwTraffic/earthroads')
 local mapstream = require('hwTraffic/mapstream')
 
 local M = {}
-M.dependencies = { 'ui_imgui' }
+M.dependencies = { 'ui_imgui', 'core_camera' }   -- our onPreRender after the camera's (as arrowGPS does)
 
 -- shared state (the debug window, overlays and probes read it)
 local S = {
@@ -1245,8 +1245,9 @@ local function coverEnd(why)
   S.cover = nil
   diag.driveStarts()     -- spikes and perf summaries from here on are the drive's own
   local t = config.t
-  diag.log('I', 'puppets', 'model motion: smoothMotion %s, modelTilt %s, drawPreRender %s, playerClock %s',
-    tostring(t.smoothMotion), tostring(t.modelTilt), tostring(t.drawPreRender), tostring(t.playerClock))
+  diag.log('I', 'puppets', 'model motion: smoothMotion %s, modelTilt %s, drawPreRender %s, playerClock %s, movingModels %s',
+    tostring(t.smoothMotion), tostring(t.modelTilt), tostring(t.drawPreRender), tostring(t.playerClock),
+    tostring(t.movingModels))
 end
 M.coverStart, M.coverEnd = coverStart, coverEnd
 
@@ -1680,6 +1681,8 @@ local UI_SETTINGS = {
   -- semi trucks (0.14, Aidan 2026-12-09: off by default, a dev feature on the Debug page). Off: the data's truck share
   -- drives as cars (micro.lua), no semi in the pool or far away. Changing it resizes the pool (fleet.counts).
   semis = { 't', 'semis', 'bool' },
+  -- model-car meshes flagged as moving (engine `dynamic`, config.markMoving), Debug page A/B. Changing it remakes them.
+  movingModels = { 't', 'movingModels', 'bool' },
 }
 M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
@@ -1809,7 +1812,11 @@ function M.uiSet(key, value)
   if key == 'poolCars' or key == 'poolRegion' or key == 'poolGroup' or key == 'poolGroupMix' or key == 'poolPicks' then
     fleet.retarget(key)
   end   -- other cars now
-  if key == 'realDrive' then real.driveModeChanged() end   -- cars already driving switch now
+  if key == 'realDrive' then real.driveModeChanged() end
+  if key == 'movingModels' then        -- the flag only counts when an object is registered: make the meshes again
+    pcall(puppets.clear); pcall(nearmodels.clear); pcall(lampglow.reset)
+    diag.log('I', 'puppets', 'movingModels %s: model meshes remade', tostring(value))
+  end   -- cars already driving switch now
   return M.uiState()
 end
 

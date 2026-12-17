@@ -11,6 +11,7 @@
 -- A pool of TSStatic objects (created a few a frame, reused, hidden when not needed), one per lamp drawn this frame.
 -- Off another level, without the shape, with config.t.lampGlow false, or once the pool is full, the caller draws the
 -- old sphere instead (M.lamp returns false). All engine calls are pcall'd; an error turns the glow off for the session.
+local config = require('hwTraffic/config')
 local M = {}
 
 M.SHAPE = '/levels/beamng_earth/art/shapes/beamngEarth/traffic/traffic.cdae'
@@ -72,6 +73,7 @@ local function newItem()
   o:setField('decalType', 0, 'None')
   o:setField('castShadows', 0, 'false')
   o.useInstanceRenderData, o.canSave = true, false
+  config.markMoving(o)
   o:setField('instanceColor', 0, '1 1 1 0')
   o:setHidden(true)
   o:registerObject('')
